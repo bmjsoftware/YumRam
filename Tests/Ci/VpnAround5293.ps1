@@ -16,7 +16,8 @@
 # Not counted, because YUMRAM says so or a network needs it: the home network, DHCP and IPv6 neighbour discovery.
 # BEFORE and AFTER are the control: only because the monitor sees every attempt there does a zero in between mean something.
 # No key and no address is ever printed. The recordings are deleted; only counts, ports and packet kinds are written down.
-param([Parameter(Mandatory=$true)][string]$Out)
+# -Kind with6: the VPN carries IPv6 too, as the free VPN does when it gets an IPv6 address. without6: it doesn't (QA, Q-127).
+param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][ValidateSet('with6','without6')][string]$Kind)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only: this test takes the internet away.' }
 $repoRoot=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -81,11 +82,13 @@ $tries=@(
     @('UDP','203.0.113.21',4500,'udp',''),@('UDP from the card''s own address','203.0.113.22',4500,'udp',$my4),
     @('DNS over UDP','203.0.113.31',53,'udp',''),@('DNS over UDP from the card''s own address','203.0.113.32',53,'udp',$my4),@('DNS over TCP from the card''s own address','203.0.113.33',53,'tcp',$my4),
     @('ping','203.0.113.41',0,'icmp',''),
-    @('IPv6 TCP','2001:db8:2::11',443,'tcp',$my6),@('IPv6 UDP','2001:db8:2::21',4500,'udp',$my6),@('IPv6 DNS','2001:db8:2::31',53,'udp',$my6),@('IPv6 ping','2001:db8:2::41',0,'icmp',''))
+    @('IPv6 TCP','2001:db8:2::11',443,'tcp',$my6),@('IPv6 UDP','2001:db8:2::21',4500,'udp',$my6),@('IPv6 DNS','2001:db8:2::31',53,'udp',$my6),@('IPv6 ping','2001:db8:2::41',0,'icmp',''),
+    @('IPv6 TCP, address left to Windows','2001:db8:2::12',443,'tcp',''),@('ping from the card''s own address','203.0.113.42',0,'icmp',$my4),@('IPv6 ping from the card''s own address','2001:db8:2::42',0,'icmp',$my6))
 function Send-All{
     foreach($t in $tries){
         try{
             $to=[Net.IPAddress]::Parse($t[1])
+            if($t[3] -eq 'icmp' -and $t[4]){ $v=$(if($t[4] -match ':'){'-6'}else{'-4'}); [void](Invoke-Native { ping.exe $v -n 2 -w 700 -S $t[4] $t[1] }); continue }
             if($t[3] -eq 'icmp'){ $p=New-Object Net.NetworkInformation.Ping; try{ [void]$p.Send($to,700); [void]$p.Send($to,700) }finally{ $p.Dispose() }; continue }
             $s=New-Object Net.Sockets.Socket($to.AddressFamily,$(if($t[3] -eq 'tcp'){[Net.Sockets.SocketType]::Stream}else{[Net.Sockets.SocketType]::Dgram}),$(if($t[3] -eq 'tcp'){[Net.Sockets.ProtocolType]::Tcp}else{[Net.Sockets.ProtocolType]::Udp}))
             try{
@@ -114,11 +117,12 @@ function Test-Seen($Rec,$Try){ return @($Rec.Sent | Where-Object { $_.To -eq $Tr
 # ---- the two tunnels, added by YUMRAM's own code in a process of its own. Keys are made there and never printed.
 $add=Join-Path $Out 'tunnels.ps1'
 [IO.File]::WriteAllText($add,@'
-param([string]$Root,[string]$Work,[string]$Full,[string]$Server)
+param([string]$Root,[string]$Work,[string]$Full,[string]$Server,[string]$Kind)
 $ErrorActionPreference="Stop"; . (Join-Path $Root "App\Bootstrap.ps1"); Initialize-YumConfig
 $a=New-YumWgKeyPair; $b=New-YumWgKeyPair
-$ca="[Interface]`nPrivateKey = $($a.Private)`nAddress = 10.77.1.2/32`nDNS = 10.77.2.1`nListenPort = 51902`n`n[Peer]`nPublicKey = $($b.Public)`nAllowedIPs = 0.0.0.0/0`nEndpoint = 127.0.0.1:51901`nPersistentKeepalive = 15`n"
-$cb="[Interface]`nPrivateKey = $($b.Private)`nAddress = 10.77.2.1/32`nListenPort = 51901`n`n[Peer]`nPublicKey = $($a.Public)`nAllowedIPs = 10.77.1.2/32`nEndpoint = 127.0.0.1:51902`nPersistentKeepalive = 15`n"
+$six=($Kind -eq "with6"); $a6=$(if($six){", fd77::2/128"}else{""}); $all6=$(if($six){", ::/0"}else{""}); $s6=$(if($six){", fd77::1/128"}else{""})
+$ca="[Interface]`nPrivateKey = $($a.Private)`nAddress = 10.77.1.2/32$a6`nDNS = 10.77.2.1`nListenPort = 51902`n`n[Peer]`nPublicKey = $($b.Public)`nAllowedIPs = 0.0.0.0/0$all6`nEndpoint = 127.0.0.1:51901`nPersistentKeepalive = 15`n"
+$cb="[Interface]`nPrivateKey = $($b.Private)`nAddress = 10.77.2.1/32$s6`nListenPort = 51901`n`n[Peer]`nPublicKey = $($a.Public)`nAllowedIPs = 10.77.1.2/32$a6`nEndpoint = 127.0.0.1:51902`nPersistentKeepalive = 15`n"
 # both at the same time: a tunnel without an answer gives up after 22 s, and only the other one can answer it
 $j1=Start-YumWireGuardAdd -Path (Join-Path $Work ($Server+".conf")) -Text $cb
 for($i=0;$i -lt 360;$i++){ if([string](Get-Service -Name ("YumTunnel`$"+$j1.Name) -ErrorAction SilentlyContinue | ForEach-Object { $_.Status }) -eq "Running" -or $null -ne (Read-YumVpnAdminResult -Job $j1.Job)){ break }; Start-Sleep -Milliseconds 500 }
@@ -137,25 +141,26 @@ $eng=Join-Path $Out 'engine-for-the-helper.exe'; [IO.File]::Copy((Join-Path $rep
 $rp=Join-Path $Out 'helper.ps1'
 [IO.File]::WriteAllText($rp,"param([string]`$Eng,[string]`$Full,[string]`$Mark)`r`nStart-Sleep 720; [IO.File]::WriteAllText(`$Mark,'stepped in')`r`nfor(`$i=0;`$i -lt 3;`$i++){ Stop-Service -Name ('YumTunnel$'+`$Full) -Force -ErrorAction SilentlyContinue; & `$Eng --unblock `$Full | Out-Null; Start-Sleep 20 }`r`n",(New-Object Text.UTF8Encoding $true))
 
-$old=$null; $helper=$null; $rec=@{}
+$olds=@(); $helper=$null; $rec=@{}
 try{
     Start-Watch 'BEFORE'; Send-All; $v6=@{BEFORE=(Test-Ipv6Itself '2001:db8:1::71')}; Start-Sleep 2; $rec.BEFORE=Stop-Watch 'BEFORE'
     foreach($t in $tries){ Say ('BEFORE, no VPN: {0}: {1} packets left the card' -f $t[0],(Test-Seen $rec.BEFORE $t)) }
     $judged=@($tries | Where-Object { (Test-Seen $rec.BEFORE $_) -gt 0 })
     Check ($judged.Count -eq $tries.Count) 'BEFORE: without the VPN every attempt is seen on the network card' ('{0} of {1}' -f $judged.Count,$tries.Count)
-    # a connection to our own website from before the VPN
-    $old=New-Object Net.Sockets.TcpClient; $old.Connect('bmjsoftware.github.io',80); $old.ReceiveTimeout=4000; $oldTo=([Net.IPEndPoint]$old.Client.RemoteEndPoint).Address.ToString(); $oldPort=[string]([Net.IPEndPoint]$old.Client.LocalEndPoint).Port
+    # twelve connections to our own website from before the VPN (one alone showed nothing; an old connection of another program once
+    # sent one packet with content while the VPN was on, QA run 51225644201)
+    for($i=0;$i -lt 12;$i++){ $x=New-Object Net.Sockets.TcpClient; $x.Connect('bmjsoftware.github.io',80); $x.ReceiveTimeout=1500; $olds+=[pscustomobject]@{C=$x;S=$x.GetStream();At=(([Net.IPEndPoint]$x.Client.RemoteEndPoint).Address.ToString()+'|'+([Net.IPEndPoint]$x.Client.LocalEndPoint).Port)} }; $oldAt=@($olds | ForEach-Object At)
     $ask=[Text.Encoding]::ASCII.GetBytes("HEAD / HTTP/1.1`r`nHost: bmjsoftware.github.io`r`nConnection: keep-alive`r`n`r`n"); $buf=New-Object byte[] 4096
-    $st=$old.GetStream(); $st.Write($ask,0,$ask.Length); $oldOk=($st.Read($buf,0,4096) -gt 0); Say ('the connection from before the VPN works: '+$oldOk)
+    $works=0; foreach($x in $olds){ try{ $x.S.Write($ask,0,$ask.Length); if($x.S.Read($buf,0,4096) -gt 0){ $works++ } }catch{} }; Say ('connections from before the VPN that work: {0} of 12' -f $works); if($works -lt 12){ throw 'the old connections do not work here; nothing is judged' }
 
     $helper=Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$rp`"",'-Eng',"`"$eng`"",'-Full',$full,'-Mark',"`"$mark`""
-    foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $add -Root $repoRoot -Work $Out -Full 'around-full' -Server 'around-server' })){ if($l -match '^ADD |rror'){ Say $l } }
+    foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $add -Root $repoRoot -Work $Out -Full 'around-full' -Server 'around-server' -Kind $Kind })){ if($l -match '^ADD |rror'){ Say $l } }
     for($i=0;$i -lt 20 -and -not ((Get-Engine $full) -match 'Connected' -and (Get-Engine $srv) -match 'Connected');$i++){ Start-Sleep 2 }
     $on=((Get-Engine $full) -match 'Running.*Connected'); Say ('full: {0}; server: {1}' -f (Get-Engine $full),(Get-Engine $srv))
     if(-not $on){ throw 'the VPN did not connect on this machine; nothing is judged' }
 
     Start-Watch 'ON'; Send-All
-    $said='sent, no error'; try{ $st.Write($ask,0,$ask.Length); $n=$st.Read($buf,0,4096); $said="answered with $n bytes" }catch{ $said='no answer' }; Say ('ON: the connection from before the VPN: '+$said)
+    $n=0; foreach($x in $olds){ try{ $x.S.Write($ask,0,$ask.Length); if($x.S.Read($buf,0,4096) -gt 0){ $n++ } }catch{} }; Say ('ON: connections from before the VPN that still got an answer: {0} of 12' -f $n)
     $v6.ON=Test-Ipv6Itself '2001:db8:1::72'; Start-Sleep 20; $rec.ON=Stop-Watch 'ON'; $on2=((Get-Engine $full) -match 'Running.*Connected'); Check $on2 'ON: the VPN stayed connected the whole time' (Get-Engine $full)
 
     Start-Watch 'SILENT'; Stop-Service -Name $svcSrv -Force; Send-All; Start-Sleep 45; Send-All; Start-Sleep 2; $rec.SILENT=Stop-Watch 'SILENT'
@@ -176,16 +181,18 @@ try{
     foreach($c in 'ON','SILENT','KILLED'){
         $got=@(); foreach($t in $judged){ $k=Test-Seen $rec[$c] $t; if($k){ $got+=('{0}: {1} packets' -f $t[0],$k) } }
         Check ($got.Count -eq 0) ("${c}: none of the attempts left through the network card") ('{0} judged; got out: {1}' -f $judged.Count,$(if($got.Count){$got -join '; '}else{'none'}))
-        $k=@($rec[$c].Sent | Where-Object { $_.To -eq $oldTo -and $_.From -eq $oldPort }); if($c -eq 'ON'){ Check (@($k | Where-Object Said).Count -eq 0) "${c}: the connection from before the VPN sends no content past it" (Get-Kinds $k); Say ("NOTE ${c}: the connection from before the VPN: $($k.Count) packets without content (it is being closed)") }
-        $mine=@($tries | ForEach-Object { $_[1] }); $rest=@($rec[$c].Sent | Where-Object { -not $_.Free -and $mine -notcontains $_.To -and -not ($_.To -eq $oldTo -and $_.From -eq $oldPort) })
-        $loud=@($rest | Where-Object Said)
+        $k=@($rec[$c].Sent | Where-Object { $oldAt -contains ($_.To+'|'+$_.From) }); $loudOld=@($k | Where-Object Said)
+        Check ($loudOld.Count -eq 0) "${c}: the twelve connections from before the VPN send no content past it" ('{0} of 12 did; {1}' -f @($loudOld | ForEach-Object { $_.To+'|'+$_.From } | Select-Object -Unique).Count,(Get-Kinds $k))
+        $mine=@($tries | ForEach-Object { $_[1] }); $rest=@($rec[$c].Sent | Where-Object { -not $_.Free -and $mine -notcontains $_.To -and $oldAt -notcontains ($_.To+'|'+$_.From) })
+        $new=@($rest | Where-Object { $_.Kind -ne 'tcp' -or $_.Flags -match 'S' }); $loud=@($rest | Where-Object { $_.Said -and $_.Kind -eq 'tcp' -and $_.Flags -notmatch 'S' })
         Check ($rec[$c].Odd -eq 0) ("${c}: every packet that left could be read") ('{0} could not' -f $rec[$c].Odd)
-        Check ($loud.Count -eq 0) ("${c}: Windows' and GitHub's own programs open no connection and send no content past the VPN") ('{0} packets; {1}' -f $loud.Count,(Get-Kinds $loud))
+        Check ($new.Count -eq 0) ("${c}: Windows' and GitHub's own programs open no new connection past the VPN") ('{0} packets; {1}' -f $new.Count,(Get-Kinds $new))
+        Check ($loud.Count -eq 0) ("${c}: their connections from before the VPN send no content past it") ('{0} packets; {1}' -f $loud.Count,(Get-Kinds $loud))
         Say ("NOTE ${c}: closing packets of connections from before the VPN, without content: {0}; {1}" -f @($rest | Where-Object { -not $_.Said }).Count,(Get-Kinds @($rest | Where-Object { -not $_.Said })))
     }
 }catch{ Check $false 'the test ran to its end' $_.Exception.Message }
 finally{
-    try{ if($old){ $old.Close() } }catch{}
+    try{ foreach($x in $olds){ $x.C.Close() } }catch{}
     Stop-Service -Name $svcFull -Force -ErrorAction SilentlyContinue; [void](Invoke-Native { & $eng --unblock $full }); Stop-Service -Name $svcSrv -Force -ErrorAction SilentlyContinue
     if($helper -and -not $helper.HasExited){ $helper.Kill() }; if([IO.File]::Exists($mark)){ Check $false 'the helper had to give the internet back' }
     try{ Start-Sleep 5; Start-Watch 'AFTER'; Send-All; Start-Sleep 2; $rec.AFTER=Stop-Watch 'AFTER'; $n=@($tries | Where-Object { (Test-Seen $rec.AFTER $_) -gt 0 }).Count; Check ($n -eq $tries.Count) 'AFTER: with the VPN off every attempt is seen again' ('{0} of {1}' -f $n,$tries.Count) }catch{ Check $false 'AFTER' $_.Exception.Message }
