@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 26
+# Without a test, at most: 25
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -68,7 +68,7 @@ GameWatchTest | Core/Games.ps1 | Sessions that haven't been shared yet will then
 Release524Test | Core/HealthCheck.ps1 | On the Windows bloat page each can be set to start only when needed - Windows still starts it if something asks, and Undo puts it back.
 WindowsBloatTest | Core/HealthCheck.ps1 | Remove the apps and turn off the ads in one go on the Windows bloat page - every setting can be undone exactly; removed apps come back from the Microsoft Store.
 no promise | Core/HealthCheck.ps1 | Restart when it suits you - until then some fixes are not active.
-? | Core/HealthCheck.ps1 | The Security page explains each one and fixes most with one button.
+ProtectionGapsTest [Each protection gap is explained and says what to do: ] | Core/HealthCheck.ps1 | The Security page explains each one and says what to do.
 Release57StartupTest | Core/HealthCheck.ps1 | Turning one off is reversible.
 Release57StartupTest | Core/HealthCheck.ps1 | {0} startup app{1} safe to turn off
 no promise | Core/Intelligence.ps1 | Normal user application; no safe automatic action established
