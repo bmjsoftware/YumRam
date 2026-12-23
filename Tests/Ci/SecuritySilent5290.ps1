@@ -82,6 +82,10 @@ try{
     Start-Yum; $x=Read-Security 'SILENT'; Stop-Yum; Set-Commands $true
     if($w -notmatch 'NO-ANSWER'){ Note 'Windows still answered; SILENT is not judged' }
     elseif(-not $n.Firewall){ Note 'the control failed; SILENT is not judged' }
+    elseif($Setup -and $Version){   # a fixed version: the line must be there and say that it was not checked. These machines always have things to fix, so card and headline are only written down.
+        Result 'SILENT-line' ($x.Firewall -match 'Not checked') ('no answer about the firewall, the page says about it: {0}' -f $(if($x.Firewall){$x.Firewall}else{'nothing'}))
+        Say ('SILENT, for the record: card "{0}" (with an answer "{1}"); headline "{2}" {3} (with an answer "{4}" {5})' -f $x.Card,$n.Card,$x.Head,$x.Fix,$n.Head,$n.Fix)
+    }
     else{
         Result 'SILENT-line' ([bool]$x.Firewall) ('no answer about the firewall, the page says about it: {0}' -f $(if($x.Firewall){$x.Firewall}else{'nothing'}))
         Result 'SILENT-card' ($x.Card -ne $n.Card) ('no answer about the firewall, the Protection card says: {0} (with an answer: {1})' -f $x.Card,$n.Card)
