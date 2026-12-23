@@ -86,6 +86,7 @@ delayed-start.json
 delayed-start.json.bak
 delayed-start-session.txt
 dns-undo.json
+dns-undo-more.json
 game-power.json
 game-cpu-profiles.json
 game-cpu-state.json

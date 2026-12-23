@@ -67,6 +67,7 @@ function Get-YumDnsBenchmark {
 }
 
 function Get-YumDnsUndoPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'dns-undo.json') }
+function Get-YumDnsUndoMorePath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'dns-undo-more.json') }
 
 
 
@@ -90,14 +91,28 @@ function Save-YumDnsUndo {
         if($null -ne (Get-YumDnsUndo -Adapter $Adapter -Exact)){ return $false }
         $guid=''; if($Adapter.PSObject.Properties['Guid']){ $guid=[string]$Adapter.Guid }
         $new=[pscustomobject]@{Index=$Adapter.Index;Alias=$Adapter.Alias;Guid=$guid;Static=[bool]$Adapter.Static;Servers=@($Adapter.Servers);Saved=(Get-Date).ToString('o')}
-        ConvertTo-Json -InputObject @(@(Get-YumDnsUndoList)+$new) -Depth 3 | Set-Content -LiteralPath (Get-YumDnsUndoPath) -Encoding UTF8 -ErrorAction Stop
+        Save-YumDnsUndoList -Records @(@(Get-YumDnsUndoList)+$new)
         return $true
     }catch{ return $false }
 }
+function Save-YumDnsUndoList {
+    # The oldest record stays alone in dns-undo.json, as before 5.29.3: after "Go back to version ..." the older YUMRAM can
+    # still undo it (a list there gave it two adapter numbers, and its Undo did nothing). The others are in a file of their own,
+    # which an older YUMRAM leaves alone. Throws when a file can't be written.
+    param([object[]]$Records)
+    $all=@($Records | Where-Object { $null -ne $_ }); $first=Get-YumDnsUndoPath; $more=Get-YumDnsUndoMorePath
+    if($all.Count){ ConvertTo-Json -InputObject $all[0] -Depth 3 | Set-Content -LiteralPath $first -Encoding UTF8 -ErrorAction Stop }
+    elseif([IO.File]::Exists($first)){ [IO.File]::Delete($first) }
+    if($all.Count -gt 1){ ConvertTo-Json -InputObject @($all[1..($all.Count-1)]) -Depth 3 | Set-Content -LiteralPath $more -Encoding UTF8 -ErrorAction Stop }
+    elseif([IO.File]::Exists($more)){ [IO.File]::Delete($more) }
+}
 function Get-YumDnsUndoList {
-    # Oldest first. Before 5.29.3 the file held one record instead of a list; that one is read too.
-    try{ $p=Get-YumDnsUndoPath; if([IO.File]::Exists($p)){ return @((Get-Content -LiteralPath $p -Raw -ErrorAction Stop | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $null -ne $_ }) } }catch{}
-    return @()
+    # Oldest first: what an older YUMRAM noted after going back doesn't come before what was there at first.
+    $all=@()
+    foreach($p in (Get-YumDnsUndoPath),(Get-YumDnsUndoMorePath)){
+        try{ if([IO.File]::Exists($p)){ $all+=@((Get-Content -LiteralPath $p -Raw -ErrorAction Stop | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $null -ne $_ }) } }catch{}
+    }
+    return @($all | Sort-Object { $at=[datetimeoffset]::MinValue; if($_.PSObject.Properties['Saved']){ [void][datetimeoffset]::TryParse([string]$_.Saved,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$at) }; $at.UtcTicks })
 }
 function Test-YumDnsUndoFor {
     # Is this record about this adapter? By Windows' own id for it; records from before 5.29.3 only have its name.
@@ -153,9 +168,7 @@ function Clear-YumDnsUndo {
     # Forgets this adapter's record; the other adapters' stay.
     param($Record)
     try{
-        $keep=@(Get-YumDnsUndoList | Where-Object { -not (Test-YumDnsUndoFor -Record $_ -Adapter $Record) })
-        if($keep.Count){ ConvertTo-Json -InputObject $keep -Depth 3 | Set-Content -LiteralPath (Get-YumDnsUndoPath) -Encoding UTF8 }
-        else{ Remove-Item -LiteralPath (Get-YumDnsUndoPath) -Force -ErrorAction SilentlyContinue }
+        Save-YumDnsUndoList -Records @(Get-YumDnsUndoList | Where-Object { -not (Test-YumDnsUndoFor -Record $_ -Adapter $Record) })
     }catch{}
 }
 

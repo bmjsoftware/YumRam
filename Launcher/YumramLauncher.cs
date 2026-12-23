@@ -1452,7 +1452,7 @@ static class YumramLauncher
         "warp-device.dat", "warp-forget.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt", "update-attempts.json", "update-trusted.json", "virustotal-cache.json",
         "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "play-request.txt", "game-launches.json", "program-info-cache.json",
-        "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "game-sessions.json", "game-session-running.json", "game-power.json", "game-cpu-profiles.json", "game-cpu-state.json", "install-choices.json",
+        "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "dns-undo-more.json", "game-sessions.json", "game-session-running.json", "game-power.json", "game-cpu-profiles.json", "game-cpu-state.json", "install-choices.json",
         "ready-after-signin.json", "startup-impact.json", "delayed-start.json.tmp", "delayed-start.json.bak", "delayed-start-session.txt", "scan-clean.bin", "scan-clean.bin.tmp", "ransom-paused.txt", "ransom-paused.txt.tmp",
         "config.json", "state.json", "stats.json", "history.json", "cpu-balance.json", "reclaim-learning.json", "intelligence-db.json",
         "manual-organizations.json", "research-cache.json", "research-history.json", "research-status.json",
@@ -1631,9 +1631,9 @@ internal static class UninstallKeepsake
         string list = "";
         try
         {
-            string p = Path.Combine(root, "dns-undo.json");
-            if (!File.Exists(p)) return "";
-            foreach (System.Text.RegularExpressions.Match o in JsonText.Objects(File.ReadAllText(p)))
+            string notes = "";   // the oldest change, then the others (Core\Dns.ps1 Save-YumDnsUndoList)
+            foreach (string n in new[] { "dns-undo.json", "dns-undo-more.json" }) { string p = Path.Combine(root, n); if (File.Exists(p)) notes += File.ReadAllText(p) + "\n"; }
+            foreach (System.Text.RegularExpressions.Match o in JsonText.Objects(notes))
             {
                 var a = System.Text.RegularExpressions.Regex.Match(o.Value, @"""Alias""\s*:\s*""((?:[^""\\]|\\.)*)""");
                 if (!a.Success) continue;

@@ -39,6 +39,22 @@ try{
     Assert-That ((@((Get-YumDnsUndo -Adapter $wifi -Exact).Servers) -join ',') -eq '10.0.0.2' -and @(Get-YumDnsUndoList).Count -eq 2) 'The old record is kept.'
     Assert-That ((Test-YumDnsUndoFor -Record $wifi -Adapter $wifi) -and -not (Test-YumDnsUndoFor -Record $wifi -Adapter $cable) -and -not (Test-YumDnsUndoFor -Record $null -Adapter $wifi)) 'Records and adapters are matched.'
 
+    # 3b. After "Go back to version ..." YUMRAM 5.29.0 reads these files (D-051): this is its own code, word for word.
+    function Get-Undo5290 { try{ $p=Get-YumDnsUndoPath; if([IO.File]::Exists($p)){ return (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json) } }catch{}; return $null }
+    $o=Get-Undo5290
+    Assert-That ([int]$o.Index -eq 7 -and [bool]$o.Static -and (@($o.Servers) -join ',') -eq '10.0.0.2') 'With two adapters noted, 5.29.0 still finds one record it can undo.'
+    Remove-Item -LiteralPath (Get-YumDnsUndoPath) -Force   # what 5.29.0 does after its Undo
+    Assert-That (@(Get-YumDnsUndoList).Count -eq 1 -and [string](Get-YumDnsUndo).Alias -eq 'Ethernet') 'The other one is still there after the next update.'
+    # There it notes the cable again, with YUMRAM's own servers. What was there at first still counts.
+    [IO.File]::WriteAllText((Get-YumDnsUndoPath),('{"Index":9,"Alias":"Ethernet","Static":true,"Servers":["1.1.1.1","1.0.0.1"],"Saved":"'+(Get-Date).AddMinutes(5).ToString('o')+'"}'))
+    Assert-That ((@((Get-YumDnsUndo -Adapter $cable -Exact).Servers) -join ',') -eq '192.168.1.53,192.168.1.54') 'The first note wins.'
+    Clear-YumDnsUndo -Record $cable; Assert-That (@(Get-YumDnsUndoList).Count -eq 0 -and -not [IO.File]::Exists((Get-YumDnsUndoMorePath))) 'Both notes for the cable are gone after Undo.'
+    # The list a test build of 5.29.3 wrote is read too, and put back into the form 5.29.0 knows.
+    [IO.File]::WriteAllText((Get-YumDnsUndoPath),(ConvertTo-Json -InputObject @($wifi,$cable) -Depth 3)); Save-YumDnsUndoList -Records @(Get-YumDnsUndoList)
+    Assert-That (@(Get-YumDnsUndoList).Count -eq 2 -and @(Get-Undo5290).Count -eq 1) 'A list becomes one record and the rest.'
+    Save-YumDnsUndoList -Records @(); Assert-That (-not [IO.File]::Exists((Get-YumDnsUndoPath))) 'Nothing left.'
+    [void](Save-YumDnsUndo -Adapter $wifi); [void](Save-YumDnsUndo -Adapter $cable)
+
     # 4. The adapter's number is looked up now; one that isn't there gives 0. (Reads this PC's adapters, changes nothing.)
     Assert-That ((Get-YumDnsUndoIndex -Record ([pscustomobject]@{Alias='No such adapter';Guid='{CCCC}'})) -eq 0) 'Not on this PC.'
     $real=$null; foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){ try{ $i=[int]$n.GetIPProperties().GetIPv4Properties().Index; if($i -gt 1){ $real=[pscustomobject]@{Alias='renamed since';Guid=[string]$n.Id}; break } }catch{} }
@@ -87,6 +103,7 @@ try{
     $n=& $note $false
     Assert-That ($n.Contains('Ethernet (before: 192.168.1.53, 192.168.1.54)') -and $n.Contains("Tom's Wi-Fi (before: automatic, from your router)") -and $n -match 'choose No, open YUMRAM > Security') ('The question: {0}' -f $n)
     $n=& $note $true; Assert-That ($n -match 'stay in use: Ethernet' -and $n -notmatch 'choose No') ('Quiet: {0}' -f $n)
+    [IO.File]::Delete((Get-YumDnsUndoMorePath))   # from here on only the file an older YUMRAM writes
     [IO.File]::WriteAllText((Get-YumDnsUndoPath),'{"Index":7,"Alias":"Wi-Fi","Static":true,"Servers":["10.0.0.2"]}'); Assert-That ((& $note $false).Contains('Wi-Fi (before: 10.0.0.2)')) 'The old file is read too.'
     [IO.File]::WriteAllText((Get-YumDnsUndoPath),'not json'); Assert-That ((& $note $false) -eq '') 'An unreadable file says nothing.'
     [IO.File]::Delete((Get-YumDnsUndoPath)); Assert-That ((& $note $false) -eq '' -and (& $note $true) -eq '') 'No change, no text.'
