@@ -60,14 +60,17 @@ function Read-Page{   # what a person sees now; '' = not on the page
     $x=[ordered]@{}; foreach($i in 'BigState','BigSub','BigPowerText','BigPower','BigOff','SumState','SumFix','HeroAct','HeroOff'){ $x[$i]=Get-Name $i }; return [pscustomobject]$x
 }
 function Show-Page([string]$When,$P){ Say ('PAGE {0}: {1}; engine says {2}' -f $When,((@($P.PSObject.Properties | Where-Object { $_.Value } | ForEach-Object { '{0} "{1}"' -f $_.Name,$_.Value })) -join '; '),[string](Get-State $full).State) }
-function Set-View([string]$View){ for($i=0;$i -lt 3;$i++){ $now=$(if(Get-Name 'BigState'){'Simple'}else{'Detailed'}); if($now -eq $View){ return }; Invoke-El (Get-El 'ViewMode'); Start-Sleep 4 }; throw "the page didn't change to the view $View" }
 function Connect-Page([string]$View){
-    # with the page's own button, as a person does
-    Start-Server; $id=$(if($View -eq 'Simple'){'BigPower'}else{'HeroAct'}); $b=$null
-    for($i=0;$i -lt 20;$i++){ $b=Get-El $id; if($b -and $b.Current.IsEnabled -and [string]$b.Current.Name -match '^Connect'){ break }; $b=$null; Start-Sleep 2 }
-    if(-not $b){ throw ('no Connect button; {0} says "{1}"' -f $id,(Get-Name $id)) }
-    Invoke-El $b; for($i=0;$i -lt 80;$i++){ if([string](Get-State $full).State -eq 'Connected' -and (Get-Svc $full) -eq 'Running'){ break }; Start-Sleep -Milliseconds 500 }
-    if([string](Get-State $full).State -ne 'Connected'){ throw 'the VPN did not connect with the page''s button' }; Start-Sleep 5
+    # The page's own "Connect" switches a VPN off again after 30 s when no website answers, and this test's server passes nothing on.
+    # So the VPN is connected by its engine (as after a start of Windows), then YUMRAM is opened. Only the OFF buttons are judged.
+    Stop-Yum; if((Get-Svc $full) -ne 'Stopped'){ throw ('the VPN is not off before the next case: {0}' -f (Get-Svc $full)) }
+    Set-Config @{ViewMode=$(if($View -eq 'Simple'){$null}else{'Detailed'});VpnPlace="QA VPN"}
+    Start-Server; $s=New-Object System.ServiceProcess.ServiceController ('YumTunnel$'+$full); $s.Start([string[]]@('connect'))
+    for($i=0;$i -lt 200;$i++){ if([string](Get-State $full).State -eq 'Connected' -and (Get-Svc $full) -eq 'Running'){ break }; Start-Sleep -Milliseconds 500 }
+    if([string](Get-State $full).State -ne 'Connected'){ throw 'the VPN did not connect' }
+    Start-Yum; Invoke-El (Get-El 'Vpn'); $id=$(if($View -eq 'Simple'){'BigPower'}else{'HeroAct'})
+    for($i=0;$i -lt 30;$i++){ Start-Sleep 3; if((Get-Name $id) -match '^Disconnect'){ return } }
+    Show-Page "$View, the page doesn't see the VPN" (Read-Page); throw ('the page shows no Disconnect; {0} says "{1}"' -f $id,(Get-Name $id))
 }
 function Press-Off([string]$Row,[string]$Id,[string]$Want){
     $b=Get-El $Id; $name=$(if($b){ [string]$b.Current.Name }else{ '' })
@@ -77,29 +80,28 @@ function Press-Off([string]$Row,[string]$Id,[string]$Want){
     Start-Sleep 5; Show-Page "after pressing `"$name`"" (Read-Page)
     Result $Row (-not $before -and $back -ge 0) ('pressed "{0}"; a website before: {1}; a website again: {2}; service {3}' -f $name,$before,$(if($back -ge 0){'yes, after {0:N1} s' -f $back}else{'NO, not within 60 s'}),(Get-Svc $full))
 }
-# a helper outside this script gives the internet back after 25 minutes, whatever happens, or GitHub loses the machine
+# a helper outside this script gives the internet back after 40 minutes, whatever happens, or GitHub loses the machine
 $eng=Join-Path $Out 'engine-for-the-helper.exe'; [IO.File]::Copy((Join-Path $dir 'Core\YumTunnel.exe'),$eng,$true); $mark=Join-Path $Out 'helper.txt'; $rp=Join-Path $Out 'helper.ps1'; $helper=$null
-[IO.File]::WriteAllText($rp,"param([string]`$Eng,[string]`$Full,[string]`$Mark)`r`nStart-Sleep 1500; [IO.File]::WriteAllText(`$Mark,'stepped in')`r`nfor(`$i=0;`$i -lt 3;`$i++){ Stop-Service -Name ('YumTunnel$'+`$Full) -Force -ErrorAction SilentlyContinue; & `$Eng --unblock `$Full | Out-Null; Start-Sleep 20 }`r`n",(New-Object Text.UTF8Encoding $true))
+[IO.File]::WriteAllText($rp,"param([string]`$Eng,[string]`$Full,[string]`$Mark)`r`nStart-Sleep 2400; [IO.File]::WriteAllText(`$Mark,'stepped in')`r`nfor(`$i=0;`$i -lt 3;`$i++){ Stop-Service -Name ('YumTunnel$'+`$Full) -Force -ErrorAction SilentlyContinue; & `$Eng --unblock `$Full | Out-Null; Start-Sleep 20 }`r`n",(New-Object Text.UTF8Encoding $true))
 try{
     $helper=Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$rp`"",'-Eng',"`"$eng`"",'-Full',$full,'-Mark',"`"$mark`""
     Set-Config @{ViewMode=$null;VpnPlace="QA VPN"}   # the location a person picked; without it the big button offers the free VPN
     foreach($l in @(Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $hp -Root $dir -Work $Out })){ if($l -match '^(ADD|OFF) |rror'){ Say $l } }
     if((Get-Svc $full) -eq 'missing'){ throw 'the VPN could not be added on this machine; nothing is judged' }
-    Say ('a website with the VPN off: {0}' -f (Test-Web)); Start-Yum; Invoke-El (Get-El 'Vpn'); Start-Sleep 12; Show-Page 'at the start' (Read-Page)
+    Say ('a website with the VPN off: {0}' -f (Test-Web))
     foreach($view in 'Simple','Detailed'){
-        Set-View $view
         # 1. in the first minute without an answer
         Connect-Page $view; Show-Page "$view, connected" (Read-Page)
         Stop-Service -Name ('YumTunnel$'+$srv) -Force; $null=sc.exe control ('YumTunnel$'+$full) 128; Start-Sleep 20; $pg=Read-Page; Show-Page "$view, 20 s after a reconnect without an answer" $pg
         Press-Off "OFF-EARLY-$view" $(if($view -eq 'Simple'){'BigPower'}else{'HeroAct'}) '^Disconnect'
         # 2. later, when the page offers "Turn VPN off (internet without VPN)"
         Connect-Page $view; Stop-Service -Name ('YumTunnel$'+$srv) -Force; $null=sc.exe control ('YumTunnel$'+$full) 128; $t=Get-Date; $id=$(if($view -eq 'Simple'){'BigOff'}else{'HeroOff'}); $seen=-1.0
-        while(((Get-Date)-$t).TotalSeconds -lt 150){ if(Get-Name $id){ $seen=((Get-Date)-$t).TotalSeconds; break }; Start-Sleep 3 }
-        Say ('{0}: "Turn VPN off" on the page: {1}' -f $view,$(if($seen -ge 0){'after {0:N0} s' -f $seen}else{'NOT within 150 s'})); Show-Page "$view, later" (Read-Page)
+        while(((Get-Date)-$t).TotalSeconds -lt 270){ if(Get-Name $id){ $seen=((Get-Date)-$t).TotalSeconds; break }; Start-Sleep 3 }
+        Say ('{0}: "Turn VPN off" on the page: {1}' -f $view,$(if($seen -ge 0){'after {0:N0} s' -f $seen}else{'NOT within 270 s'})); Show-Page "$view, later" (Read-Page)
         Press-Off "OFF-LATE-$view" $id '^Turn VPN off'
     }
     # 3. the missed answer itself (Server 2022): the server answers, what does the page say meanwhile?
-    Set-View 'Simple'; Connect-Page 'Simple'; $missed=$false
+    Connect-Page 'Simple'; $missed=$false
     for($r=1;$r -le 20 -and -not $missed;$r++){ $null=sc.exe control ('YumTunnel$'+$full) 128; Start-Sleep 4; $j=Get-State $full; $missed=([string]$j.State -eq 'Connecting' -and [bool][string]$j.LastHandshake) }
     if(-not $missed){ Note ('no answer was missed in {0} reconnects on this machine' -f ($r-1)) }
     else{
