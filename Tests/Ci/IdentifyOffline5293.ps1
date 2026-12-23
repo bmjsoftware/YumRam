@@ -39,7 +39,7 @@ try{
     $w=Get-Command winget.exe -ErrorAction SilentlyContinue; Say ('winget: {0}' -f $(if($w){ (& $w.Source --version) }else{ 'not on this machine' }))
     $null=Watch-While { Resolve-DnsName -Name 'example.com' -Type A -DnsOnly -ErrorAction SilentlyContinue | Out-Null } 'control: one look-up of example.com (the log sees it)'
     $null=Watch-While { Start-Sleep -Seconds 12 } 'control: nothing running'
-    $Repo=(Resolve-Path -LiteralPath $Repo).Path; . (Join-Path $Repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false
+    $Repo=(Resolve-Path -LiteralPath $Repo).Path; . (Join-Path $Repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false; . (Join-Path $Repo 'Core\Research.ps1')   # the look-up, as the page's worker loads it
     $data=Join-Path $Out 'data'; [void][IO.Directory]::CreateDirectory($data); $script:Yum.ConfigDirectory=$data
     Say ('Look up unknown programs online: {0}' -f [bool]$script:Yum.Config.EnableOnlineResearch)
     if([bool]$script:Yum.Config.EnableOnlineResearch){ throw 'the switch must be off here' }
