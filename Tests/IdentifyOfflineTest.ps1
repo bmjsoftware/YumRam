@@ -1,32 +1,34 @@
 ﻿#requires -Version 5.1
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
-# D-041 (CEO, 5.29.3): "Identify my programs" goes online only with "Look up unknown programs online" on. Measured on GitHub's
-# machines (run 51325135906): with the switch off it still ran "winget list", and winget contacted Microsoft's servers.
-# Here winget is a stand-in that counts its starts. The real measurement: Tests\Ci\IdentifyOffline5293.ps1.
+# D-041, D-046 (CEO, 5.29.3): identifying programs goes online only with "Look up unknown programs online" on, and it never uses
+# winget: that contacted Microsoft's servers whatever the switch said (measured on GitHub's machines, run 51325135906).
+# Read from the code here; the real measurement on a machine is Tests\Ci\IdentifyOffline5293.ps1.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $repo=Split-Path -Parent $PSScriptRoot
 . (Join-Path $repo 'App\Bootstrap.ps1'); Initialize-YumConfig; $script:Yum.Config.Logging=$false
-. (Join-Path $repo 'Core\Research.ps1')
 function Assert-That([bool]$Condition,[string]$Message){ if(-not $Condition){ throw "FAIL: $Message" } }
-$script:Starts=0
-function Start-StandInWinget { $script:Starts++; 'Name            Id                Version  Source'; '-----------------------------------------------'; 'Sample Player   Sample.Player     1.2.3    winget' }
-function Get-Command { [CmdletBinding()]param([Parameter(Position=0)][string[]]$Name)
-    if($Name -contains 'winget.exe'){ return [pscustomobject]@{Source='Start-StandInWinget'} }
-    Microsoft.PowerShell.Core\Get-Command @PSBoundParameters }
+Assert-That (-not [bool](New-YumConfigFromDefaults)['EnableOnlineResearch']) 'The switch comes off.'
 
-Assert-That (-not [bool]$script:Yum.Config.EnableOnlineResearch) 'The switch comes off.'
-$script:YumResearchWinGetInventory=$null
-Assert-That ($null -eq (Get-YumWinGetResearch -Name 'Sample Player') -and $script:Starts -eq 0) 'With the online switch off, identifying programs never starts winget.'
-$script:Yum.Config.EnableOnlineResearch=$true
-$r=Get-YumWinGetResearch -Name 'Sample Player'
-Assert-That ($script:Starts -eq 1 -and $null -ne $r -and $r.ExactName) 'With the switch on it asks winget, also right after it was off.'
-[void](Get-YumWinGetResearch -Name 'Another'); Assert-That ($script:Starts -eq 1) 'One start for a whole run.'
-$script:Yum.Config.EnableOnlineResearch=$false
-Assert-That ($null -eq (Get-YumWinGetResearch -Name 'Sample Player') -and $script:Starts -eq 1) 'Switched off again: not even the list from before is used.'
-
-# The look-up has no other way to winget.
-$src=[IO.File]::ReadAllText((Join-Path $repo 'Core\Research.ps1'))
-Assert-That (([regex]::Matches($src,'Get-Command winget\.exe')).Count -eq 1) 'Core\Research.ps1 starts winget in one place only.'
+function Get-Starts([string]$Code){
+    # Every way a script can start a program: a name ending in .exe, Start-Process, Process.Start, and & with a variable.
+    $t=$null; $e=$null; $ast=[Management.Automation.Language.Parser]::ParseInput($Code,[ref]$t,[ref]$e); Assert-That (-not $e.Count) 'The code can be read.'
+    $r=New-Object Collections.Generic.List[string]
+    foreach($c in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] },$true)){
+        $n=[string]$c.GetCommandName()
+        if($n -match '\.exe$|^(Start-Process|saps|start|winget)$'){ $r.Add($n) }
+        elseif($n -eq 'Get-Command' -and $c.Extent.Text -match '\.exe|winget'){ $r.Add($c.Extent.Text) }
+        elseif([string]$c.InvocationOperator -eq 'Ampersand' -and -not $n -and $c.CommandElements[0] -isnot [Management.Automation.Language.VariableExpressionAst] -and $c.CommandElements[0] -isnot [Management.Automation.Language.ScriptBlockExpressionAst]){ $r.Add($c.Extent.Text) }
+        elseif($n -match '(?i)winget'){ $r.Add($n) }
+    }
+    foreach($m in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst] -and [string]$n.Member -eq 'Start' -and $n.Expression.Extent.Text -match 'Process' },$true)){ $r.Add($m.Extent.Text) }
+    return ,@($r | Sort-Object -Unique)
+}
+# The way it was up to 5.29.2 is found (or the check below would prove nothing).
+Assert-That ((Get-Starts '$cmd=Get-Command winget.exe -ErrorAction SilentlyContinue; $l=@(& $cmd.Source list)').Count -eq 2) 'The old way to winget is noticed.'
+foreach($f in 'Core\Research.ps1','Core\Intelligence.ps1','Core\PartClaims.ps1'){
+    $s=Get-Starts ([IO.File]::ReadAllText((Join-Path $repo $f)))
+    Assert-That (-not $s.Count) ('Identifying programs never starts winget or any other program, with the online switch on or off. {0}: {1}' -f $f,($s -join ' | '))
+}
 Write-Host 'PASS: IdentifyOfflineTest'

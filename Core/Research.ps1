@@ -8,7 +8,6 @@ Set-StrictMode -Version Latest
 $script:YumResearchRegistryInventory=$null
 $script:YumResearchAppxInventory=$null
 $script:YumResearchServiceInventory=$null
-$script:YumResearchWinGetInventory=$null
 
 if(-not (Get-Command Get-YumPartClaim -ErrorAction SilentlyContinue)){ . (Join-Path $PSScriptRoot 'PartClaims.ps1') }   # 5.29.3 (Q-095)
 
@@ -452,64 +451,6 @@ function Get-YumInstalledSoftwareResearch {
     }
     @($rows|Sort-Object Score,PathMatchScore,NameOverlap -Descending|Select-Object -First 8)
 }
-function Get-YumWinGetInventory {
-    # 5.4: one 'winget list' per research run (~2.5 s for ~200 programs) instead of one winget.exe
-    # process per researched item (~3.5 s each). Parsed from the fixed-width table by header columns.
-    # Get-Variable instead of a direct read: under StrictMode an unset script variable throws, which the
-    # caller's try/catch turned into "no WinGet evidence" without any error.
-    # 5.29.3 (D-041): only with "Look up unknown programs online" on: winget contacts Microsoft's servers when it lists programs.
-    if($null -eq $script:Yum.Config -or -not [bool]$script:Yum.Config.EnableOnlineResearch){return ,(New-Object System.Collections.Generic.List[object])}
-    $existing=Get-Variable -Scope Script -Name YumResearchWinGetInventory -ValueOnly -ErrorAction SilentlyContinue
-    if($null -ne $existing){return ,$existing}
-    $inv=New-Object System.Collections.Generic.List[object]
-    $script:YumResearchWinGetInventory=$inv
-    try {
-        $cmd=Get-Command winget.exe -ErrorAction SilentlyContinue
-        if($null -eq $cmd){ $cmd=Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1 | ForEach-Object { [pscustomobject]@{Source=$_.FullName} } }   # 5.28.4 (#16): the no-prompt start keeps PATH to Windows' own folders
-        if($null -eq $cmd){return ,$inv}
-        # Capture raw lines; Out-String would re-wrap the wide table to the console width and break the columns.
-        $lines=@(& $cmd.Source list --accept-source-agreements --disable-interactivity 2>$null | ForEach-Object { ([string]$_ -split "`r")[-1] })
-        $h=-1;for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match '^\s*Name\s+Id\s+Version'){$h=$i;break}}
-        if($h -lt 0){return ,$inv}
-        $header=$lines[$h] -replace '^.*?(Name\s)','$1'
-        $offset=$lines[$h].Length-$header.Length
-        $colId=$header.IndexOf('Id ');$colVer=$header.IndexOf('Version');$colSrc=$header.IndexOf('Source')
-        foreach($line in $lines[($h+2)..($lines.Count-1)]){
-            if($line.Length -lt $offset+$colVer -or $line -notmatch '\S'){continue}
-            $l=$line.Substring($offset)
-            # End position [int]::MaxValue = "to end of line" (a bare -1 argument is ambiguous in command mode).
-            $cut={param([int]$a,[int]$b) if($l.Length -le $a){''}elseif($l.Length -le $b){$l.Substring($a).Trim()}else{$l.Substring($a,[math]::Max(0,$b-$a)).Trim()}}
-            $n=(& $cut 0 $colId) -replace '…$',''
-            if([string]::IsNullOrWhiteSpace($n)){continue}
-            $idText=(& $cut $colId $colVer); [void]$inv.Add([pscustomobject]@{NameSet=(Get-YumResearchTokenSet ($n+' '+$idText));Name=$n;Truncated=((& $cut 0 $colId) -match '…$');Id=(& $cut $colId $colVer);Version=(& $cut $colVer $(if($colSrc -gt 0){$colSrc}else{[int]::MaxValue}));SourceName=$(if($colSrc -gt 0){& $cut $colSrc ([int]::MaxValue)}else{''})})
-        }
-    } catch {}
-    return ,$inv
-}
-
-function Get-YumWinGetResearch {
-    param([string]$Name,[string]$Publisher='')
-    try {
-        $safeName=($Name -replace '[\r\n\t]',' ').Trim()
-        if([string]::IsNullOrWhiteSpace($safeName)){return $null}
-        $inv=Get-YumWinGetInventory
-        if($inv.Count -eq 0){return $null}
-        $best=$null;$bestScore=-1;$exact=$false
-        $nameTok=[string[]]@(Convert-YumResearchText $safeName)
-        foreach($e in $inv.ToArray()){
-            $isExact=($e.Name -ieq $safeName) -or ($e.Truncated -and $safeName.StartsWith($e.Name,[StringComparison]::OrdinalIgnoreCase))
-            $s=if($isExact){100}elseif($null -ne $e.PSObject.Properties['NameSet']){Get-YumResearchOverlapFast $nameTok $e.NameSet}else{Get-YumResearchTokenOverlap -Left $safeName -Right ($e.Name+' '+$e.Id)}
-            if($isExact){$best=$e;$bestScore=100;$exact=$true;break}  # an exact name always wins over a token overlap of 100
-            if($s -gt $bestScore){$best=$e;$bestScore=$s}
-        }
-        if($null -eq $best -or $bestScore -lt 30){return $null}
-        $publisherScore=if([string]::IsNullOrWhiteSpace($Publisher)){0}else{Get-YumResearchTokenOverlap -Left $Publisher -Right ($best.Name+' '+$best.Id)}
-        $match=[int][math]::Round(($bestScore*0.7)+($publisherScore*0.3),0)
-        if($exact){$match=[math]::Min(100,$match+15)}
-        [pscustomobject]@{Source='WinGet Local Catalog';Text=('{0} | {1} | {2}' -f $best.Name,$best.Id,$best.Version);Name=$best.Name;Id=$best.Id;Version=$best.Version;Publisher='';SourceName=$best.SourceName;MatchScore=$match;ExactName=[bool]$exact}
-    } catch { return $null }
-}
-
 function Get-YumAppxResearch {
     param([string]$Name,[string]$Publisher='',[string]$Path='')
     if($null -eq $script:YumResearchAppxInventory){
@@ -1146,7 +1087,6 @@ function Invoke-YumResearch {
     $script:YumResearchRegistryInventory=$null
     $script:YumResearchAppxInventory=$null
     $script:YumResearchServiceInventory=$null
-    $script:YumResearchWinGetInventory=$null
     $script:YumResearchSignatureCache=@{}; $script:YumResearchHashCache=@{}   # per run: an updated file is re-checked
     # Research is intentionally single-item sequential. This prevents concurrent evidence lookups, UI contention, and network bursts.
     $researchConcurrency=1 # hard safety contract: one research item at a time
@@ -1297,7 +1237,7 @@ function Invoke-YumResearch {
                 # Stage 1: local evidence is always attempted first.
                 $didResearch=$true
                 try{Write-YumLog ('RESEARCH EXECUTION: item {0}/{1} -> {2}' -f $queueIndex,$totalRecords,[string]$r.Name)}catch{}
-                Set-YumResearchStatus -Key $key -Name ([string]$r.Name) -Stage 'Researching Local' -Index $queueIndex -Total $totalRecords -Message 'Collecting Registry, signature, file metadata, and WinGet evidence.'
+                Set-YumResearchStatus -Key $key -Name ([string]$r.Name) -Stage 'Researching Local' -Index $queueIndex -Total $totalRecords -Message 'Collecting Registry, signature and file metadata evidence.'
                 if($forceResearch){try{Write-YumLog ('Review research started: {0}' -f [string]$r.Name)}catch{}}
                 $parentFolderEvidence=Get-YumResearchParentFolderEvidence -Path ([string]$r.Path)
                 $effectivePublisher=[string]$r.Publisher
@@ -1315,8 +1255,7 @@ function Invoke-YumResearch {
                 $registry=@(Get-YumInstalledSoftwareResearch -Name ([string]$r.Name) -Publisher $effectivePublisher -Path ([string]$r.Path))
                 if($knownLabel -and $lookupName -ne [string]$r.Name){ $registry=@(@($registry)+@(Get-YumInstalledSoftwareResearch -Name $lookupName -Publisher $effectivePublisher -Path ([string]$r.Path)) | Sort-Object Score -Descending | Select-Object -First 8) }
                 $appx=@(Get-YumAppxResearch -Name ([string]$r.Name) -Publisher $effectivePublisher -Path ([string]$r.Path))
-                $winget=Get-YumWinGetResearch -Name ([string]$r.Name) -Publisher $effectivePublisher
-                if($knownLabel -and $lookupName -ne [string]$r.Name){ try{ $w2=Get-YumWinGetResearch -Name $lookupName -Publisher $effectivePublisher; if($null -ne $w2 -and ($null -eq $winget -or [int]$w2.MatchScore -gt [int]$winget.MatchScore)){ $winget=$w2 } }catch{} }
+                $winget=$null   # 5.29.3 (D-046): identifying programs never uses winget; it contacts Microsoft's servers when it lists programs
                 $services=@(Get-YumServiceResearch -Name ([string]$r.Name) -Path ([string]$r.Path))
                 $signature=$signatureForKey
                 $fileEvidence=$fileEvidenceForKey

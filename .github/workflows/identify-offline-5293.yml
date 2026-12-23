@@ -1,0 +1,35 @@
+# 5.29.3 (D-046): identifying programs with the online switch off goes nowhere online and never starts winget.
+# No secrets, read-only rights. Only text results are kept.
+name: identify-offline-5293
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Core/Research.ps1', 'Core/Intelligence.ps1', 'Core/PartClaims.ps1', 'Tests/Ci/IdentifyOffline5293.ps1', '.github/workflows/identify-offline-5293.yml' ]
+permissions:
+  contents: read
+jobs:
+  identify-offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025, windows-11-arm ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Identify programs with the online switch off, and watch what is looked up and started
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\IdentifyOffline5293.ps1 -Repo $env:GITHUB_WORKSPACE -Out "$env:RUNNER_TEMP\offline"
+          exit $LASTEXITCODE
+      - name: Keep the text result (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: identify-offline-${{ matrix.os }}
+          retention-days: 14
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/offline/result.txt
