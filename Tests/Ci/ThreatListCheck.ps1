@@ -74,7 +74,9 @@ try{
     for($i=1;$i -le 4;$i++){ try{ Update-MpSignature -ErrorAction Stop; break }catch{ Say ('fetching the definitions, try {0}: {1}' -f $i,$_.Exception.Message); Start-Sleep 40 } }
     for($i=0;$i -lt 24;$i++){ $q=Get-Mp; if($q.RealTimeProtectionEnabled -and $q.BehaviorMonitorEnabled){ break }; Start-Sleep 5 }; Start-Sleep 15
     $st=Get-Mp; $pf=Get-MpPreference; $left=@(@($pf.ExclusionPath)+@($pf.ExclusionProcess)+@($pf.ExclusionExtension) | Where-Object { $_ }).Count; $defs=[string]$st.AntivirusSignatureVersion
-    $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'; $cloud=(Invoke-Native { & $mp -ValidateMapsConnection }) -join ' '; $cloudOk=($LASTEXITCODE -eq 0)
+    $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+    # Asked again for up to 3 minutes: right after new definitions the first question can fail (run 51321709606). Without the cloud there is no result.
+    for($i=1;$i -le 9;$i++){ $cloud=(Invoke-Native { & $mp -ValidateMapsConnection }) -join ' '; $cloudOk=($LASTEXITCODE -eq 0); if($cloudOk){ break }; Say ('cloud check, try {0}: {1}' -f $i,$cloud.Trim()); Start-Sleep 20 }
     Say ('Defender: definitions {0}, {1} day(s) old; real-time {2}; behaviour {3}; cloud check reached {4}; exclusions {5}' -f $defs,$st.AntivirusSignatureAge,$st.RealTimeProtectionEnabled,$st.BehaviorMonitorEnabled,$cloudOk,$left)
     if(-not $st.RealTimeProtectionEnabled -or $left -or -not $cloudOk -or [int]$st.AntivirusSignatureAge -gt 1){ Stop-Check 2 'Defender is not as on a normal, up-to-date PC' }
     $since=Get-Date; $script:Last=0; $script:Known=@{}; $script:Reports=New-Object Collections.Generic.List[object]
