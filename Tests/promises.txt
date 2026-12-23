@@ -2,7 +2,7 @@
 #   test | file | sentence        several tests: A,B        ? = nobody has named a test yet        no promise = nothing is promised here
 #   test [check] = the check itself: a piece of its own message in that test
 # A test is named only after somebody read in it that it proves the sentence. No test: write one, or say it without the promise.
-# Without a test, at most: 11
+# Without a test, at most: 10
 
 no promise | Core/Admin/VpnAdmin.ps1 | The VPN's internet block was not removed, because YUMRAM's VPN folder is not safe:
 VpnAdminSafetyTest | Core/Admin/VpnAdmin.ps1 | The folder could not be made safe, so nothing was installed:
@@ -158,7 +158,7 @@ PromiseTrimTest | README.md | The program you are using and your game are never 
 no promise | README.md | We never ask anyone to type a command in a comment, a reply or a message.
 no promise | README.md | We never ask anyone, in a comment, a reply or a message, to paste a command.
 PromiseHostsTest [An address that is on no list. Put it on the privacy page first] | README.md | YUMRAM is free, with no ads, no account and no tracking.
-? | README.md | YUMRAM makes the keys on your PC and connects through Cloudflare WARP after you accept Cloudflare's terms.
+VpnTermsTest [YUMRAM registers this PC only after Yes to Cloudflare] | README.md | YUMRAM makes the keys on your PC and connects through Cloudflare WARP after you accept Cloudflare's terms.
 Release58CpuBalanceTest | README.md | YUMRAM never touches the game process; it only lowers background programs.
 PromiseMoreTest | README.md | Yes, it is safe, and no data is lost.
 PromiseAskTest | README.md | asking* (set up once; Windows asks again only if YUMRAM has to repair it) or *Never*.
