@@ -75,9 +75,14 @@ function Set-Config([hashtable]$More=@{}){
 }
 function Stop-Yum{ foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; Start-Sleep 3 }
 function Start-Yum{
-    Move-PointerToTaskbar; $t0=Get-Date; Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
+    # D-052: at each start, Defender's definitions and state; the file's checksum only after the start (reading a file makes Defender look at it).
+    $defs={ param($w) try{ $q=Get-MpComputerStatus -ErrorAction Stop; Say ('DEFENDER {0}: definitions {1} ({2}), real-time {3}' -f $w,$q.AntivirusSignatureVersion,$q.AntivirusSignatureLastUpdated,$q.RealTimeProtectionEnabled) }catch{ Say ('DEFENDER {0}: not readable: {1}' -f $w,$_.Exception.Message) } }
+    $named={ try{ foreach($d in @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { ($_.Resources -join ';') -match '(?i)YUMRAM' })){ $tn=$(try{ [string](Get-MpThreat -ThreatID $d.ThreatID -ErrorAction Stop).ThreatName }catch{ 'ThreatID '+$d.ThreatID }); foreach($r in @($d.Resources)){ $s='-'; if([string]$r -match '^(?:container)?file:_(.+?)(?:->.*)?$'){ $s=$(try{ (Get-FileHash -LiteralPath $Matches[1] -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() }catch{ 'not readable' }) }; Say ('DEFENDER NAMES {0} at {1:HH:mm:ss} on {2}, SHA-256 {3}' -f $tn,$d.InitialDetectionTime,$r,$s) } } }catch{ Say ('DEFENDER list: not readable: '+$_.Exception.Message) } }
+    $exe=Join-Path $dir 'YUMRAM.exe'; & $defs 'at this start'
+    Move-PointerToTaskbar; $t0=Get-Date; try{ Start-Process -FilePath $exe -WorkingDirectory $dir | Out-Null }catch{ Say ('YUMRAM.exe could not start: '+$_.Exception.Message); Start-Sleep 5; & $named; throw }
     $sw=[Diagnostics.Stopwatch]::StartNew(); $sb=$null
     while($sw.Elapsed.TotalSeconds -lt 120 -and -not $sb){ Start-Sleep 5; $script:Pids=@(Get-YumProcs $dir | ForEach-Object { [int]$_.ProcessId }); if($script:Pids.Count){ $sb=Find-SecurityButton $script:Pids } }
+    Say ('YUMRAM.exe started here: SHA-256 {0}' -f $(try{ (Get-FileHash -LiteralPath $exe -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() }catch{ 'not readable: '+$_.Exception.Message })); & $named
     if(-not $sb){ throw 'YUMRAM''s window was not found within 120 s' }
     Start-Sleep 35   # the guards need about half a minute
     $script:Win=$sb.Win; Invoke-El $sb.Btn; Start-Sleep 10
