@@ -113,6 +113,21 @@ foreach($c in @(@('Foreground application','',$false),@('Active game','',$false)
     $was.ManualOverride=$true; Assert-That (Test-YumSavedAnswerFits -Record $now -Saved $was) 'What the person chose stays.'
 }
 
+# The new version's own answer about a program in front or a game being played: saved, closed, started again. It never says "Keep".
+foreach($c in @(@('Front','Foreground application','Protected'),@('Game','Active game','Games'))){ foreach($signed in $true,$false){
+    $r=& $rec @{Name='notes';Case=$c[0];Reason=$c[1];Category=$c[2];Risk='Protected';ScanRisk='Protected';ScanKeep=$false;FileSigned=$signed;MakerShown=$false;Live=$true}
+    foreach($looked in $false,$true){
+        $x=($r | ConvertTo-Json -Depth 8 | ConvertFrom-Json); if($looked){ $x.Category='Security'; $x|Add-Member -NotePropertyName ResearchSources -NotePropertyValue @('Existing protected classification') -Force }   # "Identify all again" while it was in front
+        $x.Live=$false; $x.Reason='Saved earlier; not running or installed right now.'
+        Assert-That ((Repair-YumSavedPart -Saved $x) -eq 'Stays') 'An answer of the new version isn''t repaired.'
+        Limit-YumMicrosoftAdvice -Record $x; $say=(Get-YumRecordAdvice -Record $x).Label; Assert-That ($say -eq $(if($signed){'Your call'}else{'Careful'})) ('Saved as "{0}", closed, signed {1}, looked up {2}: "{3}"' -f $c[1],$signed,$looked,$say)
+        $again=& $rec @{Name='notes';ScanRisk='Review';ScanKeep=$false;FileSigned=$signed;MakerShown=$false}
+        $fits=Test-YumSavedAnswerFits -Record $again -Saved $x; if($fits){ foreach($f in 'Category','Risk'){ $again.$f=$x.$f } }   # as the page does it
+        Assert-That (-not $fits -or $c[0] -eq 'Game') 'An answer from a moment in front doesn''t replace the scan.'   # that it's a game stays known
+        Limit-YumMicrosoftAdvice -Record $again; $say=(Get-YumRecordAdvice -Record $again).Label; Assert-That ($say -eq $(if($signed){'Your call'}else{'Careful'})) ('Saved as "{0}", started again, signed {1}, looked up {2}: "{3}"' -f $c[1],$signed,$looked,$say)
+    }
+} }
+
 # 4b. Q-153: a service whose file only says it's Microsoft's. 5.29.0 saved "Protected" for it; today's scan can't confirm that.
 $svcNow={ param([hashtable]$With=@{}) $h=@{Source='Service';Publisher='Microsoft Corporation';Path="$env:SystemRoot\System32\made-up.exe";Category='Services';ScanRisk='Review';ScanKeep=$false;FileSigned=$false}; foreach($k in $With.Keys){ $h[$k]=$With[$k] }; & $rec $h }
 $svcWas={ param([hashtable]$With=@{}) $h=@{Source='Service';Publisher='Microsoft Corporation';Risk='Protected';Category='Services';Reason='Service reports it cannot be stopped'}; foreach($k in $With.Keys){ $h[$k]=$With[$k] }; & $rec $h }
@@ -251,4 +266,16 @@ try{
 foreach($f in 'Core\Safety.ps1','Core\MemoryReclaim.ps1','Core\Intelligence.ps1'){
     $src=[IO.File]::ReadAllText((Join-Path $root $f)); Assert-That ($src -notmatch 'Get-YumRecordAdvice|Get-YumAdviceCase|Get-YumKindAdvice|AdviceLabel') ('{0} doesn''t read the label.' -f $f)
 }
+# 7. Q-156 (D-047, addendum 11): the line under the name says when something is only shown from the saved list, and changes back.
+$tree=[Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'UI\Dialogs.ps1'),[ref]$null,[ref]$null)
+. ([scriptblock]::Create($tree.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-YumRecordKindText' },$true).Extent.Text))
+$before=[pscustomobject]@{ProcessCount=0;ServiceCount=0}; $after=[pscustomobject]@{ProcessCount=250;ServiceCount=120}; $full=[pscustomobject]@{ProcessCount=[math]::Max(500,[int]$script:Yum.Config.ScannerMaxItems);ServiceCount=120}
+foreach($c in @(@('Process',$false,$after,'Not running now, saved answer'),@('Service',$false,$after,'Windows service, not running now, saved answer'),@('Process',$true,$after,'Running program'),@('Service',$true,$after,'Windows service (runs in the background)'),
+    @('Process',$false,$before,'Running program'),@('Service',$false,$before,'Windows service (runs in the background)'),@('Process',$false,$full,'Running program'),@('Process',$false,$null,'Running program'),
+    @('App',$false,$after,'Store app'),@('Program',$false,$after,'Installed program'),@('Startup',$false,$after,'Starts with Windows'))){
+    $x=Get-YumRecordKindText -Record (& $rec @{Source=$c[0];Live=$c[1]}) -Data $c[2]; Assert-That ($x -ceq $c[3]) ('{0}, running {1}: "{2}", expected "{3}"' -f $c[0],$c[1],$x,$c[3])
+}
+$x=& $rec @{Live=$false}; Assert-That ((Get-YumRecordKindText -Record $x -Data $after) -ceq 'Not running now, saved answer') 'Not running.'
+$x.Live=$true; Assert-That ((Get-YumRecordKindText -Record $x -Data $after) -ceq 'Running program') 'It runs and the page has scanned again: as before.'
+Assert-That ([IO.File]::ReadAllText((Join-Path $root 'UI\Dialogs.ps1')).Contains('$srcWord=[string](Get-YumRecordKindText -Record $r -Data $State[''Data''])')) 'The panel shows this line.'
 Write-Host ('AdviceLabelsTest passed: {0} cases; {1} things on this PC, none "Turn off is fine" by itself.' -f $cases.Count,$scan.Records.Count)

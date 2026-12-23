@@ -1622,6 +1622,23 @@ function Update-YumIntelligenceCardHighlight {
     }
 }
 
+function Get-YumRecordKindText {
+    # "What's on my PC", the line under the name: what kind of thing it is. Q-156 (D-047, addendum 11): something shown from the saved
+    # list says so. The words are QA's. Only once a scan has looked: before that, the whole list is a saved one, and most of it runs.
+    param($Record,$Data=$null)
+    $g={param($o,[string]$p) if($null -ne $o -and $null -ne $o.PSObject.Properties[$p]){$o.$p}else{$null} }
+    $src=[string](& $g $Record 'Source'); $most=500; try{ $most=[math]::Max(500,[int]$script:Yum.Config['ScannerMaxItems']) }catch{}   # the scan stops there, and doesn't know about the rest
+    $seen=[int](& $g $Data $(if($src -eq 'Service'){'ServiceCount'}else{'ProcessCount'}))
+    $saved=($seen -gt 0 -and $seen -lt $most -and $null -ne $Record.PSObject.Properties['Live'] -and -not [bool]$Record.Live)
+    switch($src){
+        'Process'{ if($saved){'Not running now, saved answer'}else{'Running program'} }
+        'Service'{ if($saved){'Windows service, not running now, saved answer'}else{'Windows service (runs in the background)'} }
+        'App'{'Store app'}
+        'Program'{'Installed program'}
+        'Startup'{'Starts with Windows'}
+        default{$src}
+    }
+}
 function Update-YumIntelligenceSelectionPanel {
     param($State)
     if($null -eq $State){return}
@@ -1636,7 +1653,7 @@ function Update-YumIntelligenceSelectionPanel {
         return
     }
     if($null -ne $State.SelectedName){$State.SelectedName.Text=(& $get $r 'Name')}
-    $srcWord=switch((& $get $r 'Source')){'Process'{'Running program'}'Service'{'Windows service (runs in the background)'}'App'{'Store app'}'Program'{'Installed program'}'Startup'{'Starts with Windows'}default{(& $get $r 'Source')}}
+    $srcWord=[string](Get-YumRecordKindText -Record $r -Data $State['Data'])
     $meta=@(@($srcWord,(& $get $r 'Publisher'))|Where-Object{-not [string]::IsNullOrWhiteSpace($_) -and $_ -notmatch '^(Unknown|Unsigned)'})
     # 5.15.2 (user report: a friend did not know what things were for / which device): plain "what is it for".
     try{ if($null -ne $State['SelectedPurpose']){
