@@ -549,7 +549,7 @@ function Update-YumProcessExplanation {
     $u.ExplainWhat.Text=$x.What
     # 5.15.2: say what it is for (which device / feature), not only what it is.
     if($shown -eq 'Yes'){ try{
-        $pp=Get-YumPurpose -Name ([string]$row.Name) -Path ([string]$row.Path) -Publisher ([string]$row.Company) -Description ([string]$row.Description)
+        $pp=Get-YumPurpose -Name ([string]$row.Name) -Path ([string]$row.Path) -Publisher ([string]$row.Company) -Description ([string]$row.Description) -PartOfWindows:([string]$row.Kind -eq 'Windows')
         $guided=$script:YumProcessGuide.ContainsKey(([string]$row.Name).ToLowerInvariant())
         if(-not $guided -and $pp.What -and $pp.What -ne $x.Title){ $u.ExplainWhat.Text=('{0} {1}' -f $pp.What,$x.What) }
         if($pp.UsedFor -and $u.ExplainWhat.Text -notmatch 'Used for:'){ $u.ExplainWhat.Text+=(' Used for: {0}.' -f $pp.UsedFor) }
@@ -1667,7 +1667,7 @@ function Update-YumIntelligenceSelectionPanel {
     $meta=@(@($srcWord,(& $get $r 'Publisher'))|Where-Object{-not [string]::IsNullOrWhiteSpace($_) -and $_ -notmatch '^(Unknown|Unsigned)'})
     # 5.15.2 (user report: a friend did not know what things were for / which device): plain "what is it for".
     try{ if($null -ne $State['SelectedPurpose']){
-        $pp=Get-YumPurpose -Name (& $get $r 'Name') -Path (& $get $r 'Path') -Publisher (& $get $r 'Publisher') -DisplayName (& $get $r 'DisplayName')
+        $pp=Get-YumPurpose -Name (& $get $r 'Name') -Path (& $get $r 'Path') -Publisher (& $get $r 'Publisher') -DisplayName (& $get $r 'DisplayName') -PartOfWindows:(Test-YumPartOfWindows -Record $r)
         $State.SelectedPurpose.Text=if($pp.Text){$pp.Text}elseif((Get-YumRecordAdvice -Record $r).Label -eq 'Keep'){ if(Test-YumKeepByEntry -Record $r){'By its name, something that Windows, a device or other programs use.'}else{'Part of Windows or your hardware. Windows needs it to work normally.'} }else{'No description found on this PC. "Search the web" looks for it in your browser.'} } }catch{}
     if($null -ne $State.SelectedMeta){$State.SelectedMeta.Text=($meta -join '  •  ')}
     # 5.15.2: one clear piece of advice + open file location / look it up online.

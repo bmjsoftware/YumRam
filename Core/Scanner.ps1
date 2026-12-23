@@ -478,15 +478,28 @@ function Get-YumRecordAdvice {
     if($hand -and $risk -in @('Safe to Manage','Candidate')){ return [pscustomobject]@{Label='Turn off is fine';Color='#4ADE80';Why='You can close it when you are not using it (save your work in it first). YUMRAM may trim its memory when RAM is short.'} }
     return [pscustomobject]@{Label='Your call';Color='#7DD3FC';Why=$script:YumYourCallText}
 }
+function Get-YumRecordKindName {
+    # The column "Kind" for what the scan keeps as "Protected" (Q-162; the words are QA's): "Part of Windows" only for what the scan
+    # recognizes as one. An installed program's own entry shows nothing, and security or hardware software isn't Windows.
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
+    $why=& $g 'Reason'
+    if((& $g 'Source') -eq 'Program'){ return 'Installed program' }
+    if($why -match '^Security software'){ return 'Security' }
+    if($why -match '^Driver or hardware'){ return 'Hardware' }
+    if(Test-YumPartOfWindows -Record $Record){ return 'Part of Windows' }
+    return 'App'
+}
 function Set-YumAdviceLabel {
     # The label for the list on "What's on my PC", the same as in the panel. Worked out again only when something it rests on changed.
     param([object[]]$Records=@())
     foreach($r in $Records){
         if($null -eq $r){ continue }
-        $on=''; foreach($n in 'Risk','Category','Advice','Case','FileSigned','ManualOverride','ClaimUnproven','Source','Name','EntryShown'){ $p=$r.PSObject.Properties[$n]; $on+='|'+$(if($null -ne $p){[string]$p.Value}) }
-        if($null -ne $r.PSObject.Properties['AdviceLabelOn'] -and [string]$r.AdviceLabelOn -eq $on -and $null -ne $r.PSObject.Properties['AdviceLabel'] -and $null -ne $r.PSObject.Properties['KeepByName']){ continue }
+        $on=''; foreach($n in 'Risk','Category','Advice','Case','FileSigned','ManualOverride','ClaimUnproven','Source','Name','EntryShown','Reason'){ $p=$r.PSObject.Properties[$n]; $on+='|'+$(if($null -ne $p){[string]$p.Value}) }
+        if($null -ne $r.PSObject.Properties['AdviceLabelOn'] -and [string]$r.AdviceLabelOn -eq $on -and $null -ne $r.PSObject.Properties['AdviceLabel'] -and $null -ne $r.PSObject.Properties['KeepByName'] -and $null -ne $r.PSObject.Properties['KindName']){ continue }
         $r|Add-Member -NotePropertyName AdviceLabel -NotePropertyValue ([string](Get-YumRecordAdvice -Record $r).Label) -Force
         $r|Add-Member -NotePropertyName KeepByName -NotePropertyValue ([bool](Test-YumKeepByName -Record $r)) -Force   # for the column "Checked?"
+        $r|Add-Member -NotePropertyName KindName -NotePropertyValue ([string](Get-YumRecordKindName -Record $r)) -Force   # for the column "Kind"
         $r|Add-Member -NotePropertyName AdviceLabelOn -NotePropertyValue $on -Force
     }
 }

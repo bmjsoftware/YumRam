@@ -25,6 +25,20 @@ Assert-That ((Get-YumPurpose -Name 'steamservice' -Publisher 'Valve Corporation'
 Assert-That ((Get-YumPurpose -Name 'zzqq-unknown-thing').Text -eq '') 'Nothing known -> empty, caller keeps its own text.'
 $x=Get-YumPurpose -Name 'Discord' -Publisher 'Discord Inc.'; Assert-That ($x.Text -notmatch '\.\.' -and $x.Text -match 'Used for: chat') ('Purpose text tidy: "{0}"' -f $x.Text)
 
+# 1b. Q-161: a piece of another word isn't a match, and a part of Windows gets no "Used for" at all.
+foreach($c in @(
+    @('qa1','Microsoft® Windows® Operating System helper',''),@('qa2','Caches names and registers them for this computer',''),@('qa3','A knowledge base reader',''),@('qa4','Resets the presets',''),
+    @('qa5','The canonical original of a moment','') ,@('qa6','An advantage for restaurants',''),
+    @('qa7','Opera browser helper','web browsing'),@('qa8','EgisTec sensor','fingerprint'),@('msedge','Microsoft Edge','web browsing'),@('qa15','MicrosoftEdge helper','web browsing'),@('qa9','Brother status','printers'),@('qa10','Canon tool','printers'),
+    @('qa11','ESET service','viruses'),@('qa12','OMEN Gaming Hub','fans'),@('ms-teams','','chat'),@('MSTeams','','chat'),@('qa13','AURA Sync','lighting'),@('qa14','Proton client','VPN')
+)){ $p=Get-YumPurpose -Name $c[0] -Description $c[1]; Assert-That $(if($c[2]){ $p.UsedFor -match $c[2] }else{ $p.UsedFor -ceq '' }) ('{0} ("{1}"): expected "{2}", got "{3}"' -f $c[0],$c[1],$c[2],$p.UsedFor) }
+$p=Get-YumPurpose -Name 'Spooler' -DisplayName 'Print Spooler' -Publisher 'Microsoft Corporation'; $w=Get-YumPurpose -Name 'Spooler' -DisplayName 'Print Spooler' -Publisher 'Microsoft Corporation' -PartOfWindows
+Assert-That ($p.UsedFor -match 'printers' -and $w.UsedFor -ceq '' -and $w.Text -notmatch 'Used for:' -and $w.What -ceq $p.What) ('A part of Windows keeps its own description and gets no "Used for": "{0}"' -f $w.Text)
+Assert-That ((Get-YumPurpose -Name 'zzqq-b' -Publisher 'Microsoft Corporation').Text -ceq 'Made by Microsoft Corporation.' -and (Get-YumPurpose -Name 'zzqq-c' -Publisher 'Zzqq Inc.').Text -ceq 'Made by Zzqq Inc.') 'Only the maker is known.'
+foreach($d in $script:YumPurposeDevices){ Assert-That ($d.U -notmatch '(?i)optional|keep it|turn (it )?off|not needed') ('No advice under "What is it for?": {0}' -f $d.U) }
+Assert-That ((Get-YumPurpose -Name 'qa20' -Description 'Diagnostics and feedback').UsedFor -ceq 'sending usage or crash reports to the maker' -and (Get-YumPurpose -Name 'qa21' -Description 'Visual C++ Redistributable').UsedFor -ceq 'other apps need it to run (a shared building block)') 'The two endings are gone.'
+$old=[Text.RegularExpressions.Regex]::Escape('-PartOfWindows:'); Assert-That (([regex]::Matches([IO.File]::ReadAllText((Join-Path $root 'UI\Dialogs.ps1'))+[IO.File]::ReadAllText((Join-Path $root 'UI\StartupPage.ps1')),$old)).Count -eq 3) 'All three pages say what is a part of Windows.'
+
 # 2. A real service gets Windows' own description (read-only), and it is cheap after the first call.
 $svc=@(Get-CimInstance Win32_Service -Filter "Name='Spooler'" -ErrorAction SilentlyContinue)
 if($svc.Count){ $p=Get-YumPurpose -Name 'Spooler' -DisplayName 'Print Spooler'; Assert-That ($p.What.Length -gt 10) 'Service description used.' }

@@ -151,7 +151,7 @@
                 <DataTemplate.Triggers>
                   <DataTrigger Binding="{Binding Category}" Value="Identified Applications"><Setter TargetName="CatText" Property="Text" Value="App"/></DataTrigger>
                   <DataTrigger Binding="{Binding Category}" Value="User Background Apps"><Setter TargetName="CatText" Property="Text" Value="Background app"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Category}" Value="Protected"><Setter TargetName="CatText" Property="Text" Value="Part of Windows"/></DataTrigger>
+                  <DataTrigger Binding="{Binding Category}" Value="Protected"><Setter TargetName="CatText" Property="Text" Value="{Binding KindName}"/></DataTrigger>
                   <DataTrigger Binding="{Binding Category}" Value="Unknown / Quarantine"><Setter TargetName="CatText" Property="Text" Value="Not identified"/></DataTrigger>
                   <DataTrigger Binding="{Binding Category}" Value="Unknown"><Setter TargetName="CatText" Property="Text" Value="Not identified"/></DataTrigger>
                     <DataTrigger Binding="{Binding Category}" Value="Review Queue"><Setter TargetName="CatText" Property="Text" Value="Not looked up yet"/></DataTrigger>
