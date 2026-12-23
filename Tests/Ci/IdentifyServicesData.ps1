@@ -59,6 +59,10 @@ function Write-Yardstick([object[]]$Shown,[string]$When){
     foreach($n in $gone){ Write-Qa ('    not in the list: {0}' -f $n) }
     foreach($n in $wrong){ Write-Qa ('    NOT KEEP: {0}' -f $n) }
     foreach($e in @($y | Where-Object { -not $_.Windows })){ Write-Qa ('    other service: {0} ({1}; {2}): "{3}"' -f $e.Name,$e.File,$e.By,$h[($e.Name -replace '_[0-9a-fA-F]{4,8}$','')]) }
+    if($Judge){   # by the signature, not by the maker YUMRAM shows: the Azure Guest Agent slipped through MICROSOFT-FINE (51372331336)
+        $ms=@($y | Where-Object { -not $_.Windows -and $_.By -match '^Valid Microsoft' }); $no=@($ms | Where-Object { $h[($_.Name -replace '_[0-9a-fA-F]{4,8}$','')] -eq 'Turn off is fine' } | ForEach-Object { $_.Name })
+        Write-Qa ('{0} MICROSOFT-SIGNED {1}, {2}: {3} other services signed by Microsoft; "Turn off is fine" for: {4}' -f $(if($no.Count){'FAIL'}elseif($ms.Count){'PASS'}else{'NO RESULT'}),$QaVer,$When,$ms.Count,($no -join ', ')); if($no.Count -or -not $ms.Count){ $script:QaBad=$true }
+    }
     if($Judge){ $ok=(-not $wrong.Count -and $w.Count -ge 30); Write-Qa ('{0} WINDOWS-KEEP {1}, {2}: every service signed as Windows itself says "Keep"' -f $(if($ok){'PASS'}else{'FAIL'}),$QaVer,$When); if(-not $ok){ $script:QaBad=$true } }
 }
 function Write-Rest([object[]]$Recs,[object[]]$Shown,[string]$When){
