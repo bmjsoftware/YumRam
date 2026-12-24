@@ -1,11 +1,10 @@
-# YUMRAM QA (23 Dec 2026): group A lines whose fix nobody had seen on a page yet: 51, 53, 60, 65, 72, 113.
-# The published 5.29.0 first as the control, then the new version over it. Every file and program is made up.
+# YUMRAM QA (24 Dec 2026, CEO D-065): the box "Never trim this program" on "What's running", then the real "Free RAM now".
 # GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 2 machines.
-name: qa-pages-a
+name: qa-never-trim
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/pages-a' ]
+    branches: [ 'qa/never-trim' ]
 permissions:
   contents: read
 env:
@@ -20,7 +19,7 @@ jobs:
           - { name: 2025, os: windows-2025 }
           - { name: 2022, os: windows-2022 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 110
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,18 +37,16 @@ jobs:
           $v=([IO.File]::ReadAllText('app293\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
           if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
           "SETUP=$s" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
-      - name: On the pages, published 5.29.0, then the new version over it
+      - name: The box on the page, then Free RAM now
         shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/PagesA.ps1 -Out "$env:RUNNER_TEMP/qa" -Only StartRun
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/NeverTrim.ps1 -Out "$env:RUNNER_TEMP/qa"
           exit $LASTEXITCODE
       - name: Keep the pictures and text results (30 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pages-a-${{ matrix.name }}
+          name: never-trim-${{ matrix.name }}
           retention-days: 30
           if-no-files-found: ignore
           path: |
