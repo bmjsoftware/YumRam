@@ -1,12 +1,13 @@
 #requires -Version 5.1
 # QA, 24 Dec 2026: a person's own files stay a person's own files.
-# GITHUB'S MACHINES ONLY. No window is opened; YUMRAM's own functions do what its buttons do, the uninstall is the one Windows' Apps list starts (quiet).
+# GITHUB'S MACHINES ONLY. YUMRAM's own functions do what its buttons do; the uninstall is the one Windows' Apps list starts, quiet and with its window.
 #   UNINSTALL-before / -added   own files were in the folder before setup, or came later: all whole after the uninstall?
 #   CLEAN-link-hand / -weekly   a cleaned folder leads to another place: is everything there still whole?
 #   CLEAN-other                 other kinds of files in the crash dump folder: still whole?
 #   CLEAN-recent                crash dumps from today and 6 days ago: still there after both cleans? (new in 5.29.3)
 #   CLEAN-control               an old dump in the ordinary folder does go (else the CLEAN rows say nothing)
-# PASS always means: nothing of the person's was lost. NOT tested: the questions on the screen, a real button press, other drives.
+#   WINDOW-*                    the uninstall's own window: "No" is marked, Enter alone removes nothing, and what it says at the end
+# PASS always means: nothing of the person's was lost (WINDOW rows: and the window says the right thing). NOT tested: a real mouse click, other drives.
 # Needs GuardStatus5290.ps1 and SecurityPage5293.ps1 next to it.
 param([Parameter(Mandatory=$true)][string]$Out,[ValidateSet('New','Old')][string]$Which='New',[string]$Tag='v5.29.0')
 $ErrorActionPreference='Stop'
@@ -66,6 +67,58 @@ foreach($round in 'before','added'){
         Remove-Yum $at
         Result "UNINSTALL-$round" (-not @(Get-Lost $own).Count) ('after the uninstall: '+(Show-Lost $own $base))
     }catch{ Result "UNINSTALL-$round" $false ('error: '+$_.Exception.Message) }
+}
+
+# ---- the uninstall with its window, as from Windows' Apps list
+Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class QaBox {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr h, int id);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, StringBuilder l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [StructLayout(LayoutKind.Sequential)] struct Gui { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Move, Caret; public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref Gui g);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+  static IntPtr FocusOf(IntPtr h) { uint p; var g = new Gui(); g.Size = Marshal.SizeOf(typeof(Gui)); return GetGUIThreadInfo(GetWindowThreadProcessId(h, out p), ref g) ? g.Focus : IntPtr.Zero; }
+  public static IntPtr Find(string title) { IntPtr f = IntPtr.Zero; EnumWindows((h, l) => { var c = new StringBuilder(64); GetClassName(h, c, 64); var t = new StringBuilder(256); GetWindowText(h, t, 256); if (c.ToString() == "#32770" && t.ToString() == title && IsWindowVisible(h)) { f = h; return false; } return true; }, IntPtr.Zero); return f; }
+  public static string Text(IntPtr h) { var s = new StringBuilder(8192); SendMessage(GetDlgItem(h, 0xFFFF), 0x000D, (IntPtr)8192, s); return s.ToString(); }
+  public static int Marked(IntPtr h) { return (int)(SendMessage(h, 0x0400, IntPtr.Zero, IntPtr.Zero).ToInt64() & 0xFFFF); }
+  public static int Focused(IntPtr h) { IntPtr f = FocusOf(h); return f == IntPtr.Zero ? 0 : GetDlgCtrlID(f); }
+  public static bool Enter(IntPtr h) { IntPtr f = FocusOf(h); if (f == IntPtr.Zero) f = h; return PostMessage(f, 0x0100, (IntPtr)13, (IntPtr)1); }
+  public static bool Yes(IntPtr h) { IntPtr b = GetDlgItem(h, 6); return b != IntPtr.Zero && PostMessage(b, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
+}
+'@
+function Wait-Box($Not=[IntPtr]::Zero,[int]$Seconds=120){ for($i=0;$i -lt $Seconds*2;$i++){ $h=[QaBox]::Find('Uninstall YUMRAM'); if($h -ne [IntPtr]::Zero -and $h -ne $Not){ Start-Sleep -Milliseconds 700; return $h }; Start-Sleep -Milliseconds 500 }; throw 'no uninstall window' }
+function Start-Un{ $q=[string](Get-ItemProperty -Path $uk).UninstallString; if($q -notmatch '^"([^"]+)"\s*(.*)$'){ throw 'no uninstall entry' }; $x=Start-Process -FilePath $Matches[1] -ArgumentList $Matches[2] -PassThru; [void]$x.Handle; return $x }
+function Show-Box([string]$T){ return ($T -replace '\r?\n',' / ') }
+function Invoke-Yes($X){ $h=Wait-Box; if(-not [QaBox]::Yes($h)){ throw 'no Yes button' }; $e=Wait-Box $h; $t=[QaBox]::Text($e); Say ('WINDOW end: '+(Show-Box $t)); [void][QaBox]::Enter($e); if(-not $X.WaitForExit(60000)){ throw 'the uninstall did not end after its last window' }; Start-Sleep 8; return $t }
+if($Which -eq 'New'){
+    try{   # own files in the folder: the question, Enter, then Yes
+        $base='C:\QaShared-window'; [void][IO.Directory]::CreateDirectory($base); $at=@(Install-Yum $base)[-1]; $own=New-Own $at $mine; $exe=Join-Path $at 'YUMRAM.exe'
+        $x=Start-Un; $h=Wait-Box; $t=[QaBox]::Text($h); Say ('WINDOW question: '+(Show-Box $t))
+        $d=[QaBox]::Marked($h); $f=[QaBox]::Focused($h); Result 'WINDOW-marked' ($d -eq 7 -and $f -eq 7) ('marked button {0}, keyboard on {1} (6 = Yes, 7 = No)' -f $d,$f)
+        Result 'WINDOW-names-folder' ($t.Contains('Other files in this folder stay: '+$at)) 'the question says that other files stay'
+        [void][QaBox]::Enter($h); $ended=$x.WaitForExit(30000); Start-Sleep 5
+        Result 'WINDOW-enter' ($ended -and (Test-Path -LiteralPath $exe) -and (Test-Path -Path $uk) -and -not @(Get-Lost $own).Count) ('Enter alone: ended {0}, exit code {1}, YUMRAM still there {2}, still in the Apps list {3}; {4}' -f $ended,$(if($ended){$x.ExitCode}),(Test-Path -LiteralPath $exe),(Test-Path -Path $uk),(Show-Lost $own $at))
+        $e=Invoke-Yes (Start-Un)
+        Result 'WINDOW-end-others' (-not (Test-Path -LiteralPath $exe) -and -not @(Get-Lost $own).Count -and ($e -replace '\r','') -eq ("YUMRAM has been removed. Other files were in its folder, and YUMRAM left them there:`n"+$at)) ('program gone {0}; {1}' -f (-not (Test-Path -LiteralPath $exe)),(Show-Lost $own $at))
+    }catch{ Result 'WINDOW-own' $false ('error: '+$_.Exception.Message) }
+    try{   # one of YUMRAM's files is in use; afterwards a folder with nothing else in it
+        $at=@(Install-Yum 'C:\QaWindow\YUMRAM')[-1]; $held=[IO.File]::Open((Join-Path $at 'Core\Safety.ps1'),'Open','Read','Read')
+        try{ $e=Invoke-Yes (Start-Un) }finally{ $held.Dispose() }
+        Result 'WINDOW-end-inuse' ($e.StartsWith("YUMRAM isn't fully removed.") -and $e.Contains('Core\Safety.ps1') -and $e.Contains($at)) 'a file in use: the ending says so and names it'
+        $at=@(Install-Yum 'C:\QaWindow2\YUMRAM')[-1]; $x=Start-Un; $h=Wait-Box; $t=[QaBox]::Text($h); $d=[QaBox]::Marked($h)
+        Result 'WINDOW-alone' ($d -eq 7 -and -not $t.Contains('Other files')) ('nothing else in the folder: marked button {0}' -f $d)
+        $e=Invoke-Yes $x; $left=@(Get-ChildItem -LiteralPath $at -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($at.Length+1) })
+        Result 'WINDOW-end-plain' ($e.Trim() -eq 'YUMRAM has been removed.' -and -not $left.Count) ('files left: {0}' -f $(if($left.Count){ ($left | Select-Object -First 8) -join ', ' }else{ 'none' }))
+    }catch{ Result 'WINDOW-rest' $false ('error: '+$_.Exception.Message) }
 }
 
 # ---- YUMRAM's own functions, each in its own process
