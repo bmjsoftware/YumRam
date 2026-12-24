@@ -19,11 +19,9 @@ function Show-YumMessage {
     ) | Out-Null
 }
 
-function Show-YumConfirmOption {
-    # 5.28.4 (GitHub #21): a question with one tick box. Returns @{Ok=$true/$false; Checked=$true/$false}.
-    # Falls back to Windows' message box (tick box on) if the window cannot be built.
-    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning,[switch]$DefaultCancel)   # 5.28.7: no -Option = a plain two-button question; 5.29.3: -DefaultCancel = Enter alone never says yes
-    try{
+function New-YumConfirmOptionWindow {
+    # The window of Show-YumConfirmOption, not shown yet.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning,[switch]$DefaultCancel,[switch]$PlainOk)   # 5.28.7: no -Option = a plain two-button question; 5.29.3: -DefaultCancel = Enter alone never says yes, -PlainOk = the go-ahead button isn't the coloured one
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ConfirmOption.xaml')
         $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $w.Title=$Title
@@ -36,7 +34,22 @@ function Show-YumConfirmOption {
         if($Warning){ $i=$w.FindName('Icon'); $i.Text=[string][char]0xE7BA; try{ $i.Foreground=$w.FindResource('Warning') }catch{} }
         $ok=$w.FindName('Ok'); $ok.Content=$OkText; $ok.Tag=$w
         $ok.Add_Click({param($s,$e) $s.Tag.DialogResult=$true })
-        if($DefaultCancel){ $ok.IsDefault=$false; $no=$w.FindName('Cancel'); $no.IsDefault=$true; [void]$no.Focus() }
+        if($PlainOk){ $ok.Style=$w.FindName('Cancel').Style }
+        if($DefaultCancel){
+            # The keyboard goes to Cancel once the window is there; before that Windows may not take it. A screen reader then says
+            # the title, "Cancel" and its short help, so the question itself is heard, too (line 187).
+            $ok.IsDefault=$false; $no=$w.FindName('Cancel'); $no.IsDefault=$true
+            if($Message){ [System.Windows.Automation.AutomationProperties]::SetHelpText($no,$Message) }
+            $w.Add_Loaded({param($s,$e) try{ [void]$s.FindName('Cancel').Focus() }catch{} })
+        }
+        return $w
+}
+function Show-YumConfirmOption {
+    # 5.28.4 (GitHub #21): a question with one tick box. Returns @{Ok=$true/$false; Checked=$true/$false}.
+    # Falls back to Windows' message box (tick box on) if the window cannot be built. Parameters: New-YumConfirmOptionWindow.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning,[switch]$DefaultCancel,[switch]$PlainOk)
+    try{
+        $w=New-YumConfirmOptionWindow -Title $Title -Heading $Heading -Message $Message -Option $Option -OptionNote $OptionNote -Checked $Checked -OkText $OkText -CancelText $CancelText -Warning:$Warning -DefaultCancel:$DefaultCancel -PlainOk:$PlainOk
         try{ $w.Owner=$script:Yum.Window }catch{}
         $res=$w.ShowDialog()
         return [pscustomobject]@{Ok=[bool]$res;Checked=[bool]$w.FindName('Option').IsChecked}

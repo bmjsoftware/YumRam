@@ -119,7 +119,7 @@ function Update-YumUninstallExplanation {
     $broken=($p.PSObject.Properties['Broken'] -and [bool]$p.Broken)
     $unlisted=([string]$p.Kind -eq 'Unlisted')
     $ui.Uninstall.Content=if($broken){'Clean up broken entry…'}elseif($unlisted){'Remove (forced)…'}else{'Uninstall…'}
-    $ui.Uninstall.ToolTip=if($unlisted){'Not in Windows'' installed-programs list. YUMRAM finds its folder, shortcuts and settings and shows them before removing anything (files to the Recycle Bin, registry backed up).'}elseif($broken){'The program is already gone. Removes its entry from the list (backed up first) and anything it left behind - you see everything before it is removed.'}elseif($isSelf){'Uninstall YUMRAM from Settings > Apps (YUMRAM cannot remove itself while it runs).'}elseif([string]$p.Kind -eq 'Store'){'Removes this Store app (you can get it back from the Microsoft Store).'}else{'Runs this program''s own uninstaller, then looks for what it left behind.'}
+    $ui.Uninstall.ToolTip=if($unlisted){'Not in Windows'' installed-programs list. YUMRAM finds its folder, shortcuts and settings and shows them before removing anything (files to the Recycle Bin, registry backed up).'}elseif($broken){'The program is already gone. Removes its entry from the list (backed up first) and anything it left behind - you see everything before it is removed.'}elseif($isSelf){'Uninstall YUMRAM from Settings > Apps (YUMRAM cannot remove itself while it runs).'}elseif([string]$p.Kind -eq 'Store'){'Removes this Store app.'}else{'Runs this program''s own uninstaller, then looks for what it left behind.'}
 }
 
 function Set-YumUninstallBusy {
@@ -168,6 +168,24 @@ function Update-YumUninstallStrip {
     }
 }
 
+function Get-YumUninstallQuestion {
+    # The question before an uninstall, as parameters for Show-YumConfirmOption. Store apps: WORDS-QUESTIONS-5293-QA, part 3.
+    param($Program)
+    $store=([string]$Program.Kind -eq 'Store'); $careful=([string]$Program.Advice -eq 'Careful')
+    $note='Only once it is really gone: its program folder, shortcuts, start-with-Windows entries and list entry. Folders go to the Recycle Bin, entries are backed up.'
+    $q=@{Option='Also remove the safe leftovers it leaves behind'}
+    if($store){
+        $q.Heading='Remove the Store app "{0}"?' -f $Program.Name; $q.Title=$q.Heading; $q.OkText='Remove'; $q.CancelText='Cancel'; $q.Warning=$true; $q.DefaultCancel=$true; $q.PlainOk=$true; $q.OptionNote=$note
+        $q.Message='Windows deletes everything that is saved inside this app together with it, such as notes, projects or game progress that isn''t saved online. You can install the app again if the Microsoft Store still offers it, but without what was saved in it.'
+    }else{
+        $q.Heading='Uninstall "{0}"?' -f $Program.Name; $q.Title='YUMRAM - Uninstall'; $q.OkText='Uninstall'; $q.Warning=$careful
+        $q.OptionNote=$note+' Its settings and anything that may be yours (saves, documents) are listed for you to decide.'
+        $q.Message='Its own uninstaller opens now - follow its steps (Windows may ask for permission). YUMRAM waits until Windows no longer lists it. If you cancel the uninstaller, nothing else happens.'
+    }
+    if($careful){ $q.Message+="`n`nCareful: $($Program.Why)" }
+    return $q
+}
+
 function Start-YumUninstallFlow {
     # Confirm -> start its own uninstaller -> wait until Windows no longer lists it -> look for leftovers.
     param([hashtable]$State)
@@ -200,13 +218,7 @@ function Start-YumUninstallFlow {
     }
     # 5.28.4 (GitHub #21): one tick box instead of a second list to work through - its safe leftovers are removed as
     # soon as Windows confirms it is gone. Anything that may be personal is still shown for a decision.
-    $store=([string]$p.Kind -eq 'Store')
-    $msg=if($store){ 'You can get it back from the Microsoft Store.' }else{ 'Its own uninstaller opens now - follow its steps (Windows may ask for permission). YUMRAM waits until Windows no longer lists it. If you cancel the uninstaller, nothing else happens.' }
-    if([string]$p.Advice -eq 'Careful'){ $msg+="`n`nCareful: $($p.Why)" }
-    $ans=Show-YumConfirmOption -Title 'YUMRAM - Uninstall' -Heading $(if($store){'Remove the Store app "{0}"?' -f $p.Name}else{'Uninstall "{0}"?' -f $p.Name}) -Message $msg `
-        -Option 'Also remove the safe leftovers it leaves behind' `
-        -OptionNote 'Only once it is really gone: its program folder, shortcuts, start-with-Windows entries and list entry. Folders go to the Recycle Bin, entries are backed up. Its settings and anything that may be yours (saves, documents) are listed for you to decide.' `
-        -OkText $(if($store){'Remove'}else{'Uninstall'}) -Warning:([string]$p.Advice -eq 'Careful')
+    $q=Get-YumUninstallQuestion -Program $p; $ans=Show-YumConfirmOption @q
     if(-not $ans.Ok){ return }
     $State.AutoLeftovers=[bool]$ans.Checked
     # 5.18.0 (like Revo): as administrator, a restore point first (in the background; ~5-30 s), then the uninstaller.

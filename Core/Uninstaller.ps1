@@ -434,7 +434,7 @@ function Get-YumStoreApps {
                 [void]$out.Add([pscustomobject]@{
                     Kind='Store';Name=$display;Publisher=$pub;Version=('{0}.{1}.{2}.{3}' -f $p.Id.Version.Major,$p.Id.Version.Minor,$p.Id.Version.Build,$p.Id.Version.Revision);SizeMB=$null;InstallDate=$date;InstallLocation=$loc;DisplayIcon=''
                     UninstallString='';QuietUninstallString='';IsMsi=$false;ProductCode='';Scope='This account';RegistryPath='';RegistryView='';KeyName=''
-                    Advice=$adv.Advice;Why=$(if($adv.Advice -eq 'Careful'){$adv.Why}else{'A Microsoft Store app. Removing it works like "Uninstall" in Settings > Apps; you can get it back from the Microsoft Store.'});PackageFullName=[string]$p.Id.FullName})
+                    Advice=$adv.Advice;Why=$(if($adv.Advice -eq 'Careful'){$adv.Why}else{'A Microsoft Store app. Removing it works like "Uninstall" in Settings > Apps: what is saved inside it is deleted too.'});PackageFullName=[string]$p.Id.FullName})
             }catch{}
         }
     }catch{}
