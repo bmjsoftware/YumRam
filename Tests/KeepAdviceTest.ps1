@@ -224,6 +224,22 @@ foreach($c in @(@((& $gone 'Service' 'Windows Update' $host1),'Corrected'),@((& 
     $did=Repair-YumSavedPart -Saved $c[0] -ServiceNames @{'Windows Update'='wuauserv';'Themes'='Themes'}
     Assert-That ($did -eq $c[1] -and ($did -ne 'Corrected' -or (& $label $c[0]) -eq 'Keep')) ('{0} at {1}, not running: {2}, "{3}"' -f $c[0].Name,$c[0].Path,$did,(& $label $c[0]))
 }
+# Q-161: a part of Windows stays one while it isn't running. Windows Update stops by itself after a while; the page then said that it is
+# used for "keeping a program up to date", and "App" in the column "Kind".
+$used={ param($Record) (Get-YumPurpose -Name $Record.Name -Path $Record.Path -Publisher $Record.Publisher -DisplayName $Record.DisplayName -PartOfWindows:(Test-YumPartOfWindows -Record $Record)).UsedFor }
+$wu=& $copy $parts['wuauserv']; Assert-That ((& $used $wu) -eq '') 'Windows Update, running: no guess about its use.'
+foreach($again in 1,2){   # stopped, saved and read again, twice
+    Set-YumSavedReason -Saved $wu; $wu=& $copy $wu; Set-YumAdviceLabel -Records @($wu)
+    Assert-That ($wu.Reason -match '^Saved earlier' -and (& $used $wu) -eq '' -and $wu.KindName -ceq 'Part of Windows' -and (& $label $wu) -eq 'Keep') ('Windows Update, stopped, {0}: "{1}", used for "{2}", {3}' -f $again,$wu.KindName,(& $used $wu),(& $label $wu))
+}
+foreach($c in @(@('Security software','ESET','Security'),@('Driver or hardware component','Intel','Hardware'),@('Foreground application','Somebody','App'))){
+    $rec=[pscustomobject]@{Source='Process';Name='x';Category='Protected';Risk='Protected';Reason=$c[0];Publisher=$c[1]}; Set-YumSavedReason -Saved $rec
+    Assert-That ((Get-YumRecordKindName -Record $rec) -ceq $c[2] -and -not (Test-YumPartOfWindows -Record $rec)) ('Kind while it isn''t running, {0}: {1}' -f $c[0],(Get-YumRecordKindName -Record $rec))
+}
+$wu=& $gone 'Service' 'Windows Update' $host1 'Protected'   # as an older version saved it: nothing says what it is
+Assert-That (-not (Test-YumPartOfWindows -Record $wu) -and (Repair-YumSavedPart -Saved $wu -ServiceNames @{'Windows Update'='wuauserv'}) -eq 'Stays' -and (Get-YumScanReason -Record $wu) -eq 'Protected Windows/security service') 'The check after the update finds out what it is.'
+Set-YumSavedReason -Saved $wu; Assert-That ((Test-YumPartOfWindows -Record $wu) -and (& $used $wu) -eq '') 'It stays that.'
+$rec=& $gone 'Process' 'RuntimeBroker' 'D:\x\RuntimeBroker.exe' 'Protected'; [void](Repair-YumSavedPart -Saved $rec); Assert-That (-not (Test-YumPartOfWindows -Record $rec)) 'A program that only has the name of one is none.'
 foreach($c in @(@(0,0,''),@(1,0,'We corrected wrong advice for 1 part of Windows. It now says "Keep", so please leave it on.'),@(7,0,'We corrected wrong advice for 7 parts of Windows. They now say "Keep", so please leave them on.'),
     @(0,1,'We corrected wrong advice for 1 item. It now says "Keep", so please keep it.'),@(0,4,'We corrected wrong advice for 4 items, such as drivers or programs that others need. They now say "Keep", so please keep them.'),
     @(2,1,'We corrected wrong advice for 3 items, such as parts of Windows and drivers. They now say "Keep", so please leave them on and keep them.'))){
@@ -264,7 +280,8 @@ try{
     Assert-That (-not $st.ResearchBusy -and @($script:Logged | Where-Object { $_ -match 'Research queue prepared: 0 ' }).Count -eq 1) 'Nobody pressed anything, so nothing is looked up.'
     $find={ param([string]$Name) @($st.Data.Records | Where-Object { $_.Source -eq 'Service' -and $_.Name -eq $Name }) }
     foreach($n in $here){ $r=@(& $find $parts[$n].Name); $want=$(if($n -eq $byHand){'Turn off is fine'}else{'Keep'}); Assert-That ($r.Count -eq 1 -and (& $label $r[0]) -eq $want) ('{0} after the update: {1} time(s), "{2}" instead of "{3}"' -f $n,$r.Count,(& $label $r[0]),$want) }
-    if($more){ $r=@(& $find ([string]$stopped.DisplayName)); Assert-That ($r.Count -eq 1 -and (& $label $r[0]) -eq 'Keep') ('{0}, which is stopped: "{1}"' -f $stopped.Name,(& $label $r[0])) }
+    if($more){ $r=@(& $find ([string]$stopped.DisplayName)); Assert-That ($r.Count -eq 1 -and (& $label $r[0]) -eq 'Keep') ('{0}, which is stopped: "{1}"' -f $stopped.Name,(& $label $r[0]))
+        Assert-That ([string]$r[0].Reason -match '^Saved earlier' -and (Test-YumPartOfWindows -Record $r[0]) -and $r[0].KindName -ceq 'Part of Windows') ('{0}, which is stopped, in the column "Kind": "{1}"' -f $stopped.Name,$r[0].KindName) }   # Q-161
     Assert-That (@(& $find 'YUMRAM test, not a real service').Count -eq 0) 'An answer nothing can check is not kept.'
     Assert-That ($st.KeepRepaired.Text -eq (Get-YumKeepRepairText -Windows $expect) -and [string]$st.KeepRepaired.Visibility -eq 'Visible') ('The line for {0}: "{1}"' -f $expect,$st.KeepRepaired.Text)
     # D-047, addendum 4: the notice for the one chosen by hand. Leaving the page is not an answer; "Leave my choice" is.

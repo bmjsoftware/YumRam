@@ -2816,7 +2816,7 @@ function Start-YumIntelligenceScanAsync {
                             if($null -eq $saved.PSObject.Properties['Memory']){$saved|Add-Member -NotePropertyName Memory -NotePropertyValue '—' -Force}else{$saved.Memory='—'}
                             if($null -eq $saved.PSObject.Properties['CPU']){$saved|Add-Member -NotePropertyName CPU -NotePropertyValue '—' -Force}else{$saved.CPU='—'}
                             if($null -eq $saved.PSObject.Properties['PID']){$saved|Add-Member -NotePropertyName PID -NotePropertyValue '—' -Force}else{$saved.PID='—'}
-                            $saved.Live=$false;$saved.StateText='Saved';$saved.Reason='Saved earlier; not running or installed right now.'
+                            $saved.Live=$false;$saved.StateText='Saved';Set-YumSavedReason -Saved $saved
                             $merged += $saved
                         } catch { Write-YumLogException -Context ('Saved Intelligence record normalization failed for {0}' -f [string]$saved.Name) -Exception $_.Exception }
                     }

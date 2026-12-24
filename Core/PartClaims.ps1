@@ -464,11 +464,26 @@ function Test-YumSavedAnswersOld {
     foreach($i in $Items){ if($null -ne $i -and $null -eq $i.PSObject.Properties['ScanRisk']){ return $true } }
     return $false
 }
+function Get-YumScanReason {
+    # What the scan recognized, also for something that isn't running now: its Reason then only says "Saved earlier" (Q-161).
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
+    $why=& $g 'Reason'; $kept=& $g 'ScanReason'
+    if($kept -and ($why -eq '' -or $why -match '^Saved earlier')){ return $kept }
+    return $why
+}
+function Set-YumSavedReason {
+    # Something saved that isn't running now: says so, and keeps what the scan recognized.
+    param($Saved)
+    $why=Get-YumScanReason -Record $Saved
+    if($why -and $why -notmatch '^Saved earlier'){ $Saved|Add-Member -NotePropertyName ScanReason -NotePropertyValue $why -Force }
+    $Saved|Add-Member -NotePropertyName Reason -NotePropertyValue 'Saved earlier; not running or installed right now.' -Force
+}
 function Test-YumPartOfWindows {
     # Q-140: is something the scan protects a part of Windows itself (not a game, a hardware maker's program or a runtime)?
     param($Record)
     $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
-    $why=& $g 'Reason'
+    $why=Get-YumScanReason -Record $Record
     if($why -match '^(Part of Windows|Protected Windows/security service|Windows core process|Microsoft/Windows component|Built-in Windows component|Windows framework package)'){ return $true }
     return ((& $g 'Publisher') -match '^Microsoft' -and $why -match '^(Service reports it cannot be stopped|Security software)')
 }
@@ -534,6 +549,10 @@ function Repair-YumSavedPart {
     if($null -ne $Saved.PSObject.Properties['ScanRisk'] -or [bool](& $g 'ManualOverride')){ return 'Stays' }
     $src=[string](& $g 'Source')
     if([string](& $g 'Risk') -eq 'Protected'){
+        if($src -in 'Service','Process' -and [string](& $g 'Category') -notmatch '(?i)game'){
+            $part=Get-YumSavedPartReason -Saved $Saved -ServiceNames $ServiceNames   # Q-161: older versions didn't keep that it is a part of Windows
+            if($part){ $Saved|Add-Member -NotePropertyName ScanReason -NotePropertyValue $part -Force; return 'Stays' }
+        }
         if($src -notin 'Service','Process' -or [string](& $g 'Category') -match '(?i)game' -or (Test-YumSavedKeepShown -Saved $Saved -ServiceNames $ServiceNames)){ return 'Stays' }
         return 'Drop'
     }

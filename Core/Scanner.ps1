@@ -483,7 +483,7 @@ function Get-YumRecordKindName {
     # recognizes as one. An installed program's own entry shows nothing, and security or hardware software isn't Windows.
     param($Record)
     $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
-    $why=& $g 'Reason'
+    $why=Get-YumScanReason -Record $Record   # Q-161: also while it isn't running
     if((& $g 'Source') -eq 'Program'){ return 'Installed program' }
     if($why -match '^Security software'){ return 'Security' }
     if($why -match '^Driver or hardware'){ return 'Hardware' }
@@ -495,7 +495,7 @@ function Set-YumAdviceLabel {
     param([object[]]$Records=@())
     foreach($r in $Records){
         if($null -eq $r){ continue }
-        $on=''; foreach($n in 'Risk','Category','Advice','Case','FileSigned','ManualOverride','ClaimUnproven','Source','Name','EntryShown','Reason'){ $p=$r.PSObject.Properties[$n]; $on+='|'+$(if($null -ne $p){[string]$p.Value}) }
+        $on=''; foreach($n in 'Risk','Category','Advice','Case','FileSigned','ManualOverride','ClaimUnproven','Source','Name','EntryShown','Reason','ScanReason'){ $p=$r.PSObject.Properties[$n]; $on+='|'+$(if($null -ne $p){[string]$p.Value}) }
         if($null -ne $r.PSObject.Properties['AdviceLabelOn'] -and [string]$r.AdviceLabelOn -eq $on -and $null -ne $r.PSObject.Properties['AdviceLabel'] -and $null -ne $r.PSObject.Properties['KeepByName'] -and $null -ne $r.PSObject.Properties['KindName']){ continue }
         $r|Add-Member -NotePropertyName AdviceLabel -NotePropertyValue ([string](Get-YumRecordAdvice -Record $r).Label) -Force
         $r|Add-Member -NotePropertyName KeepByName -NotePropertyValue ([bool](Test-YumKeepByName -Record $r)) -Force   # for the column "Checked?"
