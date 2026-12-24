@@ -49,7 +49,7 @@ function Install-Candidate([string]$Dir){
     if($p.ExitCode){ throw ('setup exit {0}' -f $p.ExitCode) }
     if(-not (Test-Path (Join-Path $Dir 'YUMRAM.exe'))){ throw 'setup left no YUMRAM.exe' }
     [IO.File]::WriteAllText((Join-Path $Dir 'config.json'),'{"Marker":"keep-me-5293","ElevationMode":"Never","UpdateCheckEnabled":false}')
-    [IO.File]::WriteAllText((Join-Path $Dir 'stats.json'),'{"TotalGB": 42.5}')
+    [IO.File]::WriteAllText((Join-Path $Dir 'stats.json'),'{"Day":"2026-12-20","TodayGB":1.5,"TodayRuns":2,"TotalGB":42.5,"TotalRuns":30,"BestGB":3.25,"Since":"2026-11-01"}')   # as YUMRAM saves it
     [IO.File]::WriteAllText((Join-Path $Dir 'my-own-notes.txt'),'a file the user put here')
 }
 function Get-YumProcs([string]$Dir){ return @(Get-CimInstance Win32_Process | Where-Object { [string]$_.CommandLine -like "*$Dir*" -or [string]$_.ExecutablePath -like "$Dir*" }) }
