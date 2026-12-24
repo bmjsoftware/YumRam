@@ -1,0 +1,38 @@
+# YUMRAM QA (24 Dec 2026, lines 203 and 205): does a small or stopped scan keep what an earlier scan found?
+# GitHub's machines only, read-only rights, no repository secrets, nothing published. 4 machines.
+name: qa-scan-kept
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/scan-kept' ]
+permissions:
+  contents: read
+jobs:
+  kept:
+    name: ${{ matrix.kind }} ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+        kind: [ new, old ]
+        include:
+          - { kind: new, ref: 55293148030351ba3cb1063180f3f24924ad99d2 }
+          - { kind: old, ref: 157dc97e42b159dcc5fbe4283ec60bd1a932c72c }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      APP_REF: ${{ matrix.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+          path: app
+      - name: Test
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/ScanKept5293.ps1 -App "$env:GITHUB_WORKSPACE\app" -Out "$env:RUNNER_TEMP\qa"
+          exit $LASTEXITCODE
