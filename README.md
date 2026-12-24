@@ -42,8 +42,8 @@ If YUMRAM helped you, a ⭐ [star on GitHub](https://github.com/bmjsoftware/YumR
 Most "RAM cleaners" flush everything and show a big number. YUMRAM is different:
 
 - **It keeps a goal, not a gimmick.** You say how much RAM should stay available. When it's less, automatic care trims programs to get back there.
-- **It measures, honestly.** Every result is the Available RAM Windows really gave back, checked again
-  after 5, 15 and 30 seconds. It learns what works on *your* PC.
+- **It measures.** After "Free RAM now" and "Deep reclaim", YUMRAM shows how much more RAM is available than before, and
+  measures again after 5, 15 and 30 seconds. What other programs do in that time counts too.
 - **It handles the CPU too.** When a background program hogs the CPU, the app or game you are using
   gets priority and whole cores — and YUMRAM checks that it actually helped.
 - **It explains things in plain words.** YUMRAM tells you what programs, startup items and settings are,
@@ -55,7 +55,7 @@ Most "RAM cleaners" flush everything and show a big number. YUMRAM is different:
 |---|---|
 | **Automatic care** | Keeps Available RAM above your goal with small, paced trims; backs off when the goal is out of reach. |
 | **Free RAM now / Deep reclaim** | One click or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> from anywhere. Only programs that are idle right now are trimmed: CPU and disk activity are checked just before acting, in every mode. Each one gives back part of its memory (bounded), not all of it, and its identity is checked again right before the trim. Deep looks at more programs and trims more; as administrator it also empties memory lists, merges identical pages and empties every program's memory once. Every result shows what was trimmed, what was left alone and why, and how much was still free 5, 15 and 30 s later. |
-| **Play with YUMRAM** | Add a game once (its program, its shortcut, or a Steam / Epic / Battle.net link) and press *Play*, or use the desktop shortcut YUMRAM makes. YUMRAM first takes memory back from programs that are idle right now, then starts the game. Preparing does none of the global operations: no whole-cache purge, no emptying every program, no modified-list flush, no file-cache trim, no memory combining. Preparation has a time budget; if it is busy, fails or takes too long, the game starts anyway. A game started elsewhere is only noticed after it starts, and only while Automatic care is on; YUMRAM says so and never calls that a preparation. Your launcher's own shortcuts are never changed. |
+| **Play with YUMRAM** | Add a game once (its program, its shortcut, or a Steam / Epic / Battle.net link) and press *Play*, or use the desktop shortcut YUMRAM makes. YUMRAM first takes memory back from programs that are idle right now, then starts the game. Preparing does none of the global operations: no whole-cache purge, no emptying every program, no modified-list flush, no file-cache trim, no memory combining. Preparation has a time budget; if it is busy, fails or takes too long, the game starts anyway. A game started elsewhere is only noticed after it starts, and only while Automatic care is on; YUMRAM says so and never calls that a preparation. If you ask for a desktop shortcut, it takes the place of the game's own one; the original is kept and comes back when you remove the game from the list. |
 | **CPU care** | ProBalance-style priority, plus *making room* on whole cores for your app or game. Adapts to your CPU (cores, SMT, efficiency cores, cache groups), laptop or desktop, battery or plugged in. |
 | **Health check** | One click checks everything YUMRAM knows - protection, threats, program and driver updates, junk, free space, startup apps, Windows bloat, broken uninstall entries, the virus scanner, a restart waiting for updates, **battery wear and drive health** - and gives one score; many lines have a button that takes you to the right page (like CCleaner's Health Check or Microsoft PC Manager, without the "registry cleaning"). |
 | **Diagnostics** | Crashes, freezes, black screens and unexpected restarts, explained: YUMRAM records CPU, memory, graphics, drive and temperature readings locally while it runs, and after a restart shows what Windows recorded (bug checks, hardware errors, graphics resets, drive errors, driver changes), what it could mean - with how sure that is - and what to try. One click tells it what you saw. Nothing leaves your PC. |
@@ -77,7 +77,7 @@ Most "RAM cleaners" flush everything and show a big number. YUMRAM is different:
 | **Startup apps** | What starts with Windows, what it costs in RAM, and on/off using the same switch as Task Manager. *Advanced inventory* lists everything else that starts by itself, like Sysinternals Autoruns: services, drivers, scheduled tasks, Explorer add-ons, Windows hooks (Winlogon, AppInit, debugger redirection, LSA, WMI) and policy-forced browser extensions. It shows the publisher, signature, trigger and scope for each and has Hide Microsoft and Not signed filters. It only looks, never changes anything, and says when a category could only be partly read. |
 | **Intelligence** | Identifies every process, service, installed program and app (signatures, installed-software records, services, Store packages, optional web lookup) and says what each one is *for* (which device or feature), as best it knows. |
 | **History** | Usage graph for 30 s, 5 min, 1 h and 12 h, kept across restarts. |
-| **Game measurement** | *Measure games on this PC* tests each CPU care level with a test game; while you play, YUMRAM uses what worked best here. Optional, opt-in sharing of your game results (shown to you first, only what helps games run better) helps everyone with a similar PC. |
+| **Game measurement** | *Measure games on this PC* tests each CPU care level with a test game; while you play, YUMRAM uses what worked best here. If you want, you can share your game results. YUMRAM shows you what is shared before you say yes. The results help us find bugs and see how games run on real PCs. |
 | **Tray & updates** | Lives in the tray with live RAM %, low-RAM and leak notices; checks GitHub for updates every 15 minutes and installs them by itself (SHA-256 verified, never while you play, short heads-up first; can be turned off). |
 
 ## Support YUMRAM
@@ -110,7 +110,7 @@ These screenshots are from YUMRAM 5.28.4 and may look different from the current
 combining). In **Settings › General › Administrator rights** choose *Ask each time*, *Start without
 asking* (set up once; no prompt after that) or *Never*.
 
-**Portable:** prefer no installer? Download the `.zip`, extract anywhere and run `YUMRAM.exe`.
+**Portable:** prefer no installer? Download the `.zip`, extract it into a new, empty folder and run `YUMRAM.exe` there. Please keep other files out of that folder: uninstalling YUMRAM can delete them.
 
 ### No internet after you removed a VPN tunnel and uninstalled YUMRAM
 
