@@ -29,7 +29,9 @@ try{
 
     # 1. Where they always are: cleaned, and in the crash dump folder nothing but crash dumps.
     & $put (Join-Path $la 'CrashDumps\app.exe.123.dmp'); & $put (Join-Path $la 'CrashDumps\note.txt'); & $put (Join-Path $la 'Microsoft\Windows\WER\ReportArchive\a\Report.wer'); & $put (Join-Path $la 'Temp\left.tmp')
+    $new=Join-Path $la 'CrashDumps\today.exe.5.dmp'; & $put $new; [IO.File]::SetLastWriteTime($new,(Get-Date).AddDays(-6)); [IO.File]::SetCreationTime($new,(Get-Date).AddDays(-6))
     & $clean 'Crash'; & $clean 'UserTemp'
+    Assert-That ([IO.File]::Exists($new) -and (& $cat 'Crash').MinAgeHours -eq 168) 'A crash dump from the last seven days stays.'
     Assert-That (-not [IO.File]::Exists((Join-Path $la 'CrashDumps\app.exe.123.dmp')) -and -not [IO.File]::Exists((Join-Path $la 'Microsoft\Windows\WER\ReportArchive\a\Report.wer')) -and -not [IO.File]::Exists((Join-Path $la 'Temp\left.tmp'))) 'Leftovers go.'
     Assert-That ([IO.File]::Exists((Join-Path $la 'CrashDumps\note.txt'))) 'Something else among the crash dumps stays.'
 
