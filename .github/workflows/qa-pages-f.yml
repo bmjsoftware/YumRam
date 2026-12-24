@@ -1,11 +1,11 @@
-# YUMRAM QA (23 Dec 2026): group A lines whose fix nobody had seen on a screen yet: 46, 58, 86.
-# The published 5.29.0 is the control. Every file is made up; the VPN is two tunnels on one machine.
-# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 3 machines (the two for line 86 passed in run 51467227965).
-name: qa-pages-d
+# YUMRAM QA (23 Dec 2026): four windows of group A lines nobody had seen: setup (84, 85), uninstall (83), closing during a wipe (80).
+# The published 5.29.0 is the control. The wipe runs only on a virtual drive of its own.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 4 machines.
+name: qa-pages-f
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/pages-d' ]
+    branches: [ 'qa/pages-f' ]
 permissions:
   contents: read
 env:
@@ -17,9 +17,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: bloat arm, os: windows-11-arm, run: Bloat, which: both }
-          - { name: bloat 2025, os: windows-2025, run: Bloat, which: both }
-          - { name: vpn, os: windows-2025, run: Vpn, which: both }
+          - { name: setup 2025, os: windows-2025, run: Setup }
+          - { name: setup 2022, os: windows-2022, run: Setup }
+          - { name: wipe 2025, os: windows-2025, run: Wipe }
+          - { name: wipe 2022, os: windows-2022, run: Wipe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -44,13 +45,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/PagesD.ps1 -Out "$env:RUNNER_TEMP/qa" -Do ${{ matrix.run }} -Which ${{ matrix.which }}
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/PagesF.ps1 -Out "$env:RUNNER_TEMP/qa" -Do ${{ matrix.run }}
           exit $LASTEXITCODE
       - name: Keep the pictures and text results (30 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pages-d-${{ matrix.run }}-${{ matrix.which }}-${{ matrix.os }}
+          name: pages-f-${{ matrix.run }}-${{ matrix.os }}
           retention-days: 30
           if-no-files-found: ignore
           path: |
