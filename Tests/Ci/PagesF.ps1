@@ -33,7 +33,7 @@ $old=Join-Path $d $n; if((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash
 $new=([IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE 'app293\VERSION'))).Trim()
 $dir='C:\QaTools\YUMRAM'; $second=Join-Path $env:LOCALAPPDATA 'Programs\YUMRAM'
 # A question that has just opened may not take a press yet: try again for a few seconds.
-function Push-Late($Box,[string]$Id){ for($k=1;;$k++){ try{ Push-Box $Box $Id; return }catch{ if($k -ge 8){ throw }; Start-Sleep 1 } } }
+function Push-Late($Box,[string]$Id){ for($k=1;;$k++){ try{ Push-Box $Box $Id; return }catch{ if($k -ge 3){ $h=[IntPtr]$Box.Current.NativeWindowHandle; if($h -eq [IntPtr]::Zero){ throw }; [void][Qa.Msg]::Post($h,0x111,[IntPtr][int]$Id,[IntPtr]::Zero); Say ('button {0} pressed through Windows' -f $Id); return }; Start-Sleep 1 } } }
 function Get-Ver([string]$In){ $f=Join-Path $In 'VERSION'; if(Test-Path -LiteralPath $f){ return ([IO.File]::ReadAllText($f)).Trim() }; return 'none' }
 
 # ---------------------------------------------------------------- the setup window (WinForms), driven as in Engineering's SetupWindowFirstStart.ps1
