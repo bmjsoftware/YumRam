@@ -1,0 +1,58 @@
+# YUMRAM QA (24 Dec 2026, line 182): a VPN that YUMRAM set up is on, then YUMRAM.exe is gone. Published 5.29.0 and the new version.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 4 machines.
+name: qa-vpn-no-exe
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/vpn-no-exe' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: 087eb092079a3ed88b025bd854d51da4de890b7c
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: new 2025, os: windows-2025, which: New }
+          - { name: new 2022, os: windows-2022, which: New }
+          - { name: old 2025, os: windows-2025, which: Old }
+          - { name: old 2022, os: windows-2022, which: Old }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: Build the setup from that commit
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File app\Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
+          if($LASTEXITCODE){ throw 'the build failed' }
+          $v=([IO.File]::ReadAllText('app\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
+          if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
+          "SETUP=$s" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
+      - name: The VPN without YUMRAM.exe
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/VpnNoExe.ps1 -Out "$env:RUNNER_TEMP/qa" -Which ${{ matrix.which }}
+          exit $LASTEXITCODE
+      - name: Keep the pictures and text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vpn-no-exe-${{ matrix.name }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/page-*.png
+            ${{ runner.temp }}/qa/result.txt
