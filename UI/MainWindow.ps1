@@ -34,6 +34,11 @@ function Read-YumXamlText {
 function Test-YumAdministrator {
     try{$id=[Security.Principal.WindowsIdentity]::GetCurrent();$p=New-Object Security.Principal.WindowsPrincipal($id);return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)}catch{return $false}
 }
+function Test-YumAskedForRights {
+    # 5.29.3 (line 255): this YUMRAM was started by a YUMRAM that asked Windows for administrator rights. The word is on this
+    # start's command line only (App\YUMRAM.ps1): no file and no setting, so nothing stays behind when a start breaks off.
+    try{ return [bool]$script:Yum['AskedForRights'] }catch{ return $false }
+}
 function Start-YumElevated {
     if(Test-YumAdministrator){
         # 5.28.4 (GitHub #16): the admin-only copy hands over to the user's YUMRAM when it no longer matches it; an
@@ -47,6 +52,16 @@ function Start-YumElevated {
     # in Settings). Never: keep running without administrator (admin-only reclaim steps are skipped).
     $mode='Ask';try{$mode=Get-YumElevationMode}catch{}
     if($mode -eq 'Never'){Write-YumLog 'Starting without administrator (Settings: never ask).';return $true}
+    # 5.29.3 (line 255): Windows was already asked for this start, or the YUMRAM task started this copy, and there are still no
+    # rights. Asking again went round without an end and no window ever opened. Now YUMRAM opens without them and says so.
+    $why=''
+    if(Test-YumAskedForRights){ $why='Windows was asked once and started YUMRAM without administrator rights' }
+    else{ $inCopy=$false; try{ $inCopy=[bool](Test-YumRunningProtected) }catch{}; if($inCopy){ $why='the YUMRAM task started YUMRAM without administrator rights' } }
+    if($why){
+        Write-YumLog ('Starting without administrator: {0}. YUMRAM does not ask again in this start.' -f $why)
+        $script:Yum['ElevationNotice']='Windows did not start YUMRAM as administrator, so it runs without it and a few deep-cleaning steps are skipped.'
+        return $true
+    }
     if($mode -eq 'NoPrompt' -or $null -ne (Get-YumElevatedTask)){
         if(Start-YumViaElevatedTask){Write-YumLog 'Started the administrator instance through the YUMRAM scheduled task (no prompt).';return $false}
         Write-YumLog 'No-prompt start not available right now; asking Windows once instead (that start repairs it).'
@@ -56,7 +71,7 @@ function Start-YumElevated {
         $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         if(-not (Test-Path -LiteralPath $scriptPath)){throw "YUMRAM startup script not found: $scriptPath"}
         $quotedScript='"{0}"' -f ($scriptPath -replace '"','\"')
-        $arguments='-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File {0}' -f $quotedScript
+        $arguments='-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File {0} -AskedForRights' -f $quotedScript   # 5.29.3 (line 255)
         Write-YumLog ('Requesting elevation for: {0}' -f $scriptPath)
         $proc=Start-Process -FilePath $powershell -Verb RunAs -WindowStyle Hidden -ArgumentList $arguments -WorkingDirectory $script:Yum.Root -PassThru -ErrorAction Stop
         if($null -eq $proc){throw 'Windows did not return an elevated process handle.'}

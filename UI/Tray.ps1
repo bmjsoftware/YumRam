@@ -203,7 +203,7 @@ function Restart-YumAsAdministrator {
         $scriptPath=Join-Path $script:Yum.Root 'App\YUMRAM.ps1'
         $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         Stop-YumSingleInstance   # the new instance must not find this one still holding the "already running" lock
-        $p=Start-Process -FilePath $powershell -Verb RunAs -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $scriptPath) -WorkingDirectory $script:Yum.Root -PassThru -ErrorAction Stop
+        $p=Start-Process -FilePath $powershell -Verb RunAs -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -AskedForRights' -f $scriptPath) -WorkingDirectory $script:Yum.Root -PassThru -ErrorAction Stop   # 5.29.3 (line 255): the new one knows it was asked for
         if($null -ne $p){ Write-YumLog 'Restarting as administrator.'; Exit-YumApp; return $true }
     }catch{
         # Prompt declined or failed: take the single-instance lock back and keep running as before.
