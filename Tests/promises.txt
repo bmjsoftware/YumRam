@@ -207,6 +207,7 @@ no promise | UI/MiniBar.ps1 | Click the YUMRAM icon near the clock (it may be un
 no promise | UI/SecurityPage.ps1 | ({0} file{1} could not be read - in use or protected)
 no promise | UI/SecurityPage.ps1 | Anyone nearby can read what is not encrypted - connect your VPN first.
 no promise | UI/SecurityPage.ps1 | Anyone nearby can read what is not encrypted.
+no promise | Core/WireGuard.ps1 | {1} Anyone nearby can read what is not encrypted.
 VirusTotalTest | UI/SecurityPage.ps1 | Asking VirusTotal about {0}… (only its fingerprint is sent)
 QuarantineSafetyTest | UI/SecurityPage.ps1 | Delete it for good, or put it back if you are sure it is a false alarm (check it at virustotal.com first).
 no promise | UI/SecurityPage.ps1 | Delete this file for good?

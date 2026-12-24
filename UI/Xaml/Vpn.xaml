@@ -115,7 +115,7 @@
             <StackPanel>
               <TextBlock Text="THIS NETWORK" Style="{StaticResource StatLabel}"/>
               <TextBlock x:Name="TileNet" Text="Checking…" TextWrapping="Wrap" Margin="0,6,0,0" MinHeight="38" FontSize="13"/>
-              <CheckBox x:Name="AutoOpenWifi" Margin="0,10,0,0" ToolTip="Cafés, hotels and airports: when you join a Wi-Fi without a password, YUMRAM connects the VPN for you. While a game is open it waits until the game is closed, and tells you so."><TextBlock Text="Connect by itself on open Wi-Fi" TextWrapping="Wrap"/></CheckBox>
+              <CheckBox x:Name="AutoOpenWifi" Margin="0,10,0,0" ToolTip="Cafés, hotels and airports: when you join a Wi-Fi without a password, YUMRAM connects a VPN for you if you have one that carries all of your traffic. While a game is open it waits until the game is closed, and tells you so."><TextBlock Text="Connect by itself on open Wi-Fi" TextWrapping="Wrap"/></CheckBox>
               <TextBlock x:Name="AutoOpenWifiNote" Visibility="Collapsed" Text="" FontSize="12" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             </StackPanel>
           </Border>

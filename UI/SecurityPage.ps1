@@ -1744,15 +1744,19 @@ function Invoke-YumOpenWifiWatch {
         $script:Yum['WifiWatchBusy']=$true; $script:Yum['WifiWatchBusyAt']=Get-Date
         Start-YumSecurityJob -State @{Jobs=0;Sig=$sig} -Quiet -Argument ([pscustomobject]@{Auto=[bool]$auto;Held=$held}) -Work { param($a)
             $pl=Get-YumNetworkPlace
-            $o=[pscustomobject]@{Place=$pl;VpnUp=$false;Part=$false;Game=$false;Tried=$false;Tunnel=$null;Ok=$false;Off=$false}
+            $o=[pscustomobject]@{Place=$pl;VpnUp=$false;Part=$false;Game=$false;Tried=$false;Tunnel=$null;Ok=$false;Off=$false;NoFull='';NoFullLabel=''}
             if(-not $pl.Open){ return $o }
             # 5.29.3 (Q-109): a VPN that doesn't carry websites (work, school) is no protection here. It stays as it is - no second
             # VPN is started on top of it - but you are told.
             if(@(Get-YumVpnTunnels).Count){ if((Get-YumVpnWebReach) -in 'Part','None'){ $o.Part=$true }else{ $o.VpnUp=$true }; return $o }
             # 5.29.3 (Q-107): a game holds the VPN back - you are told, when there is a VPN that would have connected.
-            $own={ @(Get-YumWireGuardTunnels | Where-Object { $_.Installed }).Count -gt 0 }
+            # 5.29.3 (line 251): only a VPN that carries all traffic connects by itself. If there is none, nothing is connected
+            # and the notice says why.
+            $pick=Get-YumVpnAutoChoice -Tunnels @(Get-YumWireGuardTunnels | Where-Object { $_.Installed })
+            $own={ $null -ne $pick.Tunnel }
             if($a.Held){ $o.Game=[bool](& $own) }
             if(-not $a.Auto){ return $o }
+            if($null -eq $pick.Tunnel -and $pick.Why){ $o.NoFull=[string]$pick.Why; $o.NoFullLabel=[string]$pick.Label; return $o }
             # 5.27.5: connect your own tunnel by itself (no prompt). It counts only once traffic flows; a server that never
             # answers is switched off again so the kill switch does not leave you without internet.
             $t=Invoke-YumWireGuardAutoConnect
@@ -1817,9 +1821,11 @@ function Complete-YumOpenWifiWatch {
     Save-YumVpnState -State ([pscustomobject]@{HomeOrgs=@($vs.HomeOrgs);HomeDns=@($vs.HomeDns);WarnedWifi=@(@($warned)+@($wifi) | Select-Object -Last 50)})
     $msg=('"{0}" is an open Wi-Fi (no password) and no VPN is on. Anyone nearby can read what is not encrypted - connect your VPN first.' -f $wifi)
     if($Result.PSObject.Properties['Part'] -and [bool]$Result.Part){ $msg=('"{0}" is an open Wi-Fi (no password), and the VPN that is on does not carry all of your traffic. Anyone nearby can read what is not encrypted. {1}' -f $wifi,$script:YumOtherVpnNote) }   # 5.29.3 (Q-109)
-    try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text ($msg+' Click to open the VPN page, then press Connect.') -Warning -OnClick 'vpn' }catch{}   # 5.28.9 (TODO 170): opens the VPN page
+    # 5.29.3 (line 251): nothing was connected because no VPN here carries all traffic: the notice says so.
+    $noFull=''; try{ if($Result.PSObject.Properties['NoFull'] -and [string]$Result.NoFull){ $noFull=Get-YumOpenWifiNoFullText -Wifi $wifi -Why ([string]$Result.NoFull) -Label ([string]$Result.NoFullLabel) } }catch{}
+    try{ Show-YumTrayNotice -Title 'YUMRAM - open Wi-Fi' -Text $(if($noFull){$noFull}else{$msg+' Click to open the VPN page, then press Connect.'}) -Warning -OnClick 'vpn' }catch{}   # 5.28.9 (TODO 170): opens the VPN page
     try{ Show-YumToast -Text ('Open Wi-Fi "{0}" - turn on your VPN' -f $wifi) }catch{}
-    try{ Write-YumLog ("Warned: this PC joined an open Wi-Fi network (no password) with "+$(if($Result.PSObject.Properties['Part'] -and [bool]$Result.Part){'a VPN on that does not carry all traffic.'}else{'no VPN on.'})) }catch{}
+    try{ Write-YumLog ("Warned: this PC joined an open Wi-Fi network (no password) with "+$(if($Result.PSObject.Properties['Part'] -and [bool]$Result.Part){'a VPN on that does not carry all traffic.'}elseif($noFull){ if([string]$Result.NoFull -eq 'Unknown'){'no VPN on. YUMRAM could not tell whether the VPN here carries all traffic, so it did not connect it by itself.'}else{'no VPN on. The VPN here carries only part of the traffic, so YUMRAM did not connect it by itself.'} }else{'no VPN on.'})) }catch{}
 }
 
 # ------------------------------------------------------------------ 5.27.5: YUMRAM Guard
