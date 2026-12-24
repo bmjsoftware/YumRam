@@ -1,25 +1,25 @@
-# YUMRAM QA (23 Dec 2026): four windows of group A lines nobody had seen: setup (84, 85), uninstall (83), closing during a wipe (80).
-# The published 5.29.0 is the control. The wipe runs only on a virtual drive of its own.
-# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 1 machine (setup window: run 51470997776, wipe: run 51473420263).
-name: qa-pages-f
+# YUMRAM QA (24 Dec 2026, CEO D-065): lines 3 and 31 of group A. 300 plain starts and more on Server 2022 and on Server 2025, with the log lines
+# that say how often the window's timer ran and whether the ransomware guard is on. Every tenth start is a first start in an empty folder.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs. 10 machines.
+name: qa-start-count
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/pages-f' ]
+    branches: [ 'qa/start-count' ]
 permissions:
   contents: read
 env:
   APP_COMMIT: 087eb092079a3ed88b025bd854d51da4de890b7c
 jobs:
-  test:
-    name: ${{ matrix.name }}
+  starts:
+    name: starts ${{ matrix.os }} ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: uninstall 2025, os: windows-2025, run: Uninst }
+        os: [ windows-2022, windows-2025 ]
+        part: [ 1, 2, 3, 4, 5 ]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 260
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,20 +37,18 @@ jobs:
           $v=([IO.File]::ReadAllText('app293\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
           if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
           "SETUP=$s" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
-      - name: On the pages, published 5.29.0, then the new version over it
+      - name: Plain starts, each looked at after 75 seconds
         shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/PagesF.ps1 -Out "$env:RUNNER_TEMP/qa" -Do ${{ matrix.run }}
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/GuardStatus5290.ps1 -Out "$env:RUNNER_TEMP/qa" -Mode Natural -Setup "$env:SETUP" -Version 'test build 087eb09' -Starts 62 -FreshEvery 10 -Minutes 210
           exit $LASTEXITCODE
-      - name: Keep the pictures and text results (30 days)
+      - name: Keep the text results (30 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pages-f-${{ matrix.run }}-${{ matrix.os }}
+          name: starts-${{ matrix.os }}-${{ matrix.part }}
           retention-days: 30
           if-no-files-found: ignore
           path: |
-            ${{ runner.temp }}/qa/pictures/*.png
             ${{ runner.temp }}/qa/*.txt
+            ${{ runner.temp }}/qa/*.log

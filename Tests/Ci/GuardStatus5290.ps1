@@ -36,7 +36,9 @@ param(
     [string]$Version='',
     [switch]$Fixed,      # Tooltip mode on a build WITH the fix (5.29.3, PR 123): the expectation turns round
 
-    [int]$Starts=6
+    [int]$Starts=6,
+    [int]$FreshEvery=0,   # Natural: every N starts YUMRAM is set up again in an empty folder, so first starts count too
+    [int]$Minutes=0       # Natural: no new start after this many minutes
 )
 $ErrorActionPreference='Stop'; Set-StrictMode -Version 2
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
@@ -228,7 +230,8 @@ if($Mode -eq 'HeldLock'){ Say 'FAULT INJECTION: this test holds Local\YUMRAM-Ran
 $dir=Join-Path $env:LOCALAPPDATA 'QaGuardStatus\YUMRAM'
 $p=Start-Process -FilePath $setup -ArgumentList @('/S',"/D=$dir",'/NoLaunch') -PassThru; if(-not $p.WaitForExit(300000)){ throw 'setup did not finish in 5 min' }
 if($p.ExitCode -ne 0 -or -not (Test-Path (Join-Path $dir 'YUMRAM.exe'))){ throw ('setup exit {0}' -f $p.ExitCode) }
-$cfg=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityShareAsked=$true;CommunityShareResults=$false;StartMonitoringAutomatically=$false;ViewMode='Detailed'}   # test fault 11 (22 Dec): the default Simple view hides rows that are fine
+$cfg=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityShareAsked=$true;CommunityShareResults=$false;StartMonitoringAutomatically=$false;ViewMode='Detailed'}
+if($FreshEvery -gt 0){ $cfg['CloseToBackground']=$false }   # the X then really closes YUMRAM, so each start is one of its own   # test fault 11 (22 Dec): the default Simple view hides rows that are fine
 [IO.File]::WriteAllText((Join-Path $dir 'config.json'),($cfg | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))
 $logf=Join-Path $dir 'YUMRAM.log'
 
@@ -366,8 +369,22 @@ if($Mode -eq 'Tooltip'){    for($i=1;$i -le $Starts;$i++){
     $Starts=0
 }
 
+$cBeat=0; $cGuard=0; $cCheck=0; $cStill=0; $cReader=0; $cTried=0; $cFresh=0; $low=[long]::MaxValue; $dumps=0; $all=[Diagnostics.Stopwatch]::StartNew()
+if($FreshEvery -gt 0){ try{ $mp=Get-MpComputerStatus -ErrorAction Stop; Say ('DEFENDER real-time protection on: {0}; definitions {1}' -f $mp.RealTimeProtectionEnabled,$mp.AntivirusSignatureVersion) }catch{ Say ('DEFENDER state not read: '+$_.Exception.Message) } }
 for($i=1;$i -le $Starts;$i++){
-    $held=$null
+    if($Minutes -gt 0 -and $all.Elapsed.TotalMinutes -ge $Minutes){ Say ('Time is up after {0:N0} minutes; {1} starts were asked for.' -f $all.Elapsed.TotalMinutes,$Starts); break }
+    if($FreshEvery -gt 0 -and (($i-1) % $FreshEvery) -eq 0){
+        if($i -gt 1){
+            if(Test-Path -LiteralPath $logf){ Copy-Item -LiteralPath $logf -Destination (Join-Path $Out ('YUMRAM-to-start-{0}.txt' -f ($i-1))) -Force }
+            $gone=$false; for($k=0;$k -lt 10 -and -not $gone;$k++){ try{ Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Stop; $gone=$true }catch{ Start-Sleep 3 } }
+            if(-not $gone){ Say ('S{0}: the folder could not be emptied, so this is not a first start' -f $i) } else {
+                $p=Start-Process -FilePath $setup -ArgumentList @('/S',"/D=$dir",'/NoLaunch') -PassThru; if(-not $p.WaitForExit(300000)){ throw 'setup did not finish in 5 min' }
+                if($p.ExitCode -ne 0 -or -not (Test-Path (Join-Path $dir 'YUMRAM.exe'))){ throw ('setup exit {0} before start {1}' -f $p.ExitCode,$i) }
+                [IO.File]::WriteAllText((Join-Path $dir 'config.json'),($cfg | ConvertTo-Json),(New-Object Text.UTF8Encoding $false)); $cFresh++
+            }
+        } else { $cFresh++ }
+    }
+    $held=$null; $cTried++
     try{
         Remove-Decoys; $script:ReaderErrors=0; $script:WindowSilent=0; $pids=@()
         if($Mode -eq 'HeldLock'){ $held=New-Object Threading.Semaphore(1,1,'Local\YUMRAM-RansomGuard'); if(-not $held.WaitOne(0)){ throw 'could not take the lock' } }
@@ -389,6 +406,16 @@ for($i=1;$i -le $Starts;$i++){
         $rowOn=([string]$page.Row -match '^On:'); $rowSeen=([string]$page.Row -ne '')
         Say ('S{0}: window timer alive (Q-021): {1}; guard really running: {2} (log line {3}, decoys made {4}, lock seen {5}, "did not start" lines {6})' -f $i,$beat,$running,$guardLine,$decoys,$(if($Mode -eq 'HeldLock'){'n/a (held by the test)'}else{$lockSeen}),$notStarted)
         Say ('S{0}: Security page read {1}{2}; its lines about the guard: {3}' -f $i,$page.Read,$(if($page.Why){' ('+$page.Why+')'}else{''}),$(if(@($page.Lines).Count){ (@($page.Lines) | ForEach-Object { '"'+$_+'"' }) -join ' | ' }else{'none'}))
+        $log=@(Get-LogSince $logf $t0)   # read again: the page was opened since
+        $sc=@($log | Where-Object { $_ -match 'Start check: ' }); $wa=@($log | Where-Object { $_ -match 'Window: no answer|Window timer: STOPPED|Restarting YUMRAM' })
+        foreach($x in $sc+$wa){ Say ('S{0}: YUMRAM''s log: {1}' -f $i,$x) }
+        if($beat -like 'True*'){ $cBeat++ }; if($running){ $cGuard++ }; if($sc.Count){ $cCheck++ }; if($wa.Count){ $cStill++ }; $cReader+=$script:ReaderErrors
+        foreach($x in $sc){ if($x -match 'timer had (\d+) turns'){ $low=[Math]::Min($low,[long]$Matches[1]) } }
+        if($FreshEvery -gt 0){
+            $fine=($beat -like 'True*' -and $running -and $sc.Count -gt 0 -and $wa.Count -eq 0)
+            Result ("START-$i") $fine ('timer seen {0}; guard running {1}; start check line {2}; lines about a window that stands still {3}' -f ($beat -like 'True*'),$running,($sc.Count -gt 0),$wa.Count)
+            if(-not $fine -and $dumps -lt 5){ $dumps++; foreach($x in @($log | Select-Object -Last 60)){ Say ('S{0}: LOG {1}' -f $i,$x.Substring(0,[Math]::Min(400,$x.Length))) } }
+        }
         # the finding: the page says on while the guard is not running
         if($page.Read -and -not $rowSeen){ Result ("S$i") $false ('the ransomware row was not found on the page: no evidence (top line "{0}")' -f $page.Top) }
         elseif($page.Read -and -not $running){ Result ("Q022-S$i") (-not $rowOn) ('{0} guard NOT running; row "{1}"; top "{2}" (FAIL = the row says On)' -f $(if($beat -like 'False*'){'STUCK START:'}else{'start with the timer alive:'}),$page.Row,$page.Top) }
@@ -408,6 +435,7 @@ for($i=1;$i -le $Starts;$i++){
         Start-Sleep 5
     }
 }
+if($FreshEvery -gt 0){ Say ('COUNT: starts {0}, first starts in an empty folder {1}; timer seen {2}; guard running {3}; start check line {4}, fewest turns in it {5}; starts with a window that stood still {6}; reader errors {7}; {8:N0} minutes' -f $cTried,$cFresh,$cBeat,$cGuard,$cCheck,$(if($low -eq [long]::MaxValue){'none'}else{$low}),$cStill,$cReader,$all.Elapsed.TotalMinutes) }
 Remove-Decoys
 if(Test-Path $logf){ Copy-Item -LiteralPath $logf -Destination (Join-Path $Out 'YUMRAM.log') -Force }
 $f=@($script:Rows | Where-Object { -not $_.Pass })
