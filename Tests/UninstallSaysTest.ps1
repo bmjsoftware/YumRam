@@ -41,7 +41,8 @@ try{
     Assert-That ($n -match "2 files in YUMRAM's quarantine are deleted for good" -and $n -match '3 backups of registry') ('More: {0}' -f $n)
 
     # 4. Quiet: both stay, everything else goes, and the record says where they are.
-    New-Text 'clamav\last-scan.txt'; New-Text 'clamav\engine\old.dll'; New-Text 'diagnostics\a.txt'
+    New-Text 'clamav\last-scan.txt'; New-Text 'clamav\engine\old.dll'; New-Text 'clamav\freshclam.conf'; New-Text 'diagnostics\a.txt'
+    [IO.File]::WriteAllText((Join-Path $root 'clamav\freshclam.conf'),('DatabaseDirectory "{0}"' -f (Join-Path $root 'clamav\database')))   # the ClamAV an older YUMRAM set up
     $k=Get-Said 'KeptNote'; Assert-That ($k.Contains($q) -and $k.Contains($b)) ('The record names both: {0}' -f $k)
     foreach($d in 'clamav','uninstall-backups','diagnostics'){ Remove-Own $d $true }
     Assert-That ((Test-There ('clamav\quarantine\{0}.quarantine' -f ('a'*32))) -and (Test-There 'clamav\quarantine\index.json')) 'Quiet: quarantine stays, with its list.'
@@ -52,9 +53,19 @@ try{
     foreach($d in 'clamav','uninstall-backups'){ Remove-Own $d $false }
     Assert-That (-not (Test-There 'clamav') -and -not (Test-There 'uninstall-backups')) 'After Yes both are gone.'
 
+    # A ClamAV that YUMRAM didn't set up, in a folder of the same name: YUMRAM's own files go, the rest stays.
+    foreach($f in 'clamav\engine\clamd.exe','clamav\freshclam.conf','clamav\mine.txt','clamav\quarantine\mine.txt','clamav\last-scan.txt','clamav\quarantine\index.json'){ New-Text $f }
+    Remove-Own 'clamav' $false
+    foreach($f in 'clamav\engine\clamd.exe','clamav\freshclam.conf','clamav\mine.txt','clamav\quarantine\mine.txt'){ Assert-That (Test-There $f) ('Somebody else''s file stays: {0}' -f $f) }
+    foreach($f in 'clamav\last-scan.txt','clamav\quarantine\index.json'){ Assert-That (-not (Test-There $f)) ('YUMRAM''s file goes: {0}' -f $f) }
+    # A kept game shortcut that is still there couldn't be put back on the desktop: it stays.
+    New-Text 'Game shortcuts\Desktop\Game.lnk'; [void][IO.Directory]::CreateDirectory((Join-Path $root 'Game shortcuts\Public desktop')); Remove-Own 'Game shortcuts' $false
+    Assert-That ((Test-There 'Game shortcuts\Desktop\Game.lnk') -and -not (Test-There 'Game shortcuts\Public desktop')) 'A shortcut that is still kept stays; empty folders go.'
+
     # 6. The uninstaller uses it: in the question, and for every folder it deletes.
     $u=$src.Substring($src.IndexOf('static int Uninstall(string root, bool silent)')); $u=$u.Substring(0,$u.IndexOf('internal static readonly string[] MenuKeys'))
-    Assert-That ($u.Contains('"Remove YUMRAM and its settings from this PC?" + UninstallKeepsake.Note(root) + UninstallKeepsake.DnsNote(root, false)')) 'It is in the question.'
+    Assert-That ($u.Contains('string forGood = UninstallKeepsake.Note(root);') -and $u.Contains('"Remove YUMRAM and its settings from this PC?" + OwnFolder.Question(other, rootFull) + forGood + UninstallKeepsake.DnsNote(root, false)')) 'It is in the question.'
+    Assert-That ($u.Contains('forGood.Length > 0 ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1')) 'When something is deleted for good, No is the marked button.'
     Assert-That ($u.Contains('foreach (var d in OwnDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);') -and -not $u.Contains('Directory.Delete(')) 'No folder is deleted past it.'
 }finally{
     $script:Yum.ConfigDirectory=$had

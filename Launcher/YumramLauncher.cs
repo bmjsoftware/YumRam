@@ -814,11 +814,16 @@ static class YumramLauncher
         // wanted), but their undo record goes with YUMRAM - so say so while the user can still undo them.
         string bloatNote = "";
         try { string u = Path.Combine(root, "windows-bloat-undo.json"); if (File.Exists(u) && new FileInfo(u).Length > 10) bloatNote = "\n\nWindows settings you turned off on the Windows bloat page stay off. To turn them back on, choose No, open YUMRAM > Windows bloat and press Undo first."; } catch { }
-        if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + UninstallKeepsake.Note(root) + UninstallKeepsake.DnsNote(root, false) + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 2;
         // 5.12.1: touch only THIS copy. Another install (or a portable copy) keeps its shortcuts, sign-in
-        // entry, task and Apps entry, and only YUMRAM's own files are deleted - never the whole folder, which
-        // could be Downloads or the Desktop when the portable zip was extracted "here".
+        // entry, task and Apps entry. 5.29.3: every single file is looked at: YUMRAM's own ones go, everything else stays, also
+        // inside folders like Tools or Config (OwnFolder.Sort). The folder could be Downloads or a tools drive.
         string rootFull = Path.GetFullPath(root).TrimEnd('\\');
+        var brought = YumZip.ProgramList.Read(rootFull, Path.Combine(rootFull, ".previous"));
+        bool alone = OwnFolder.Only(rootFull, ProgramDirs, OwnDirs, OwnFiles);
+        var own = new System.Collections.Generic.List<string>(); var other = new System.Collections.Generic.List<string>();
+        OwnFolder.Sort(rootFull, brought, UninstallKeepsake.ClamFiles(rootFull), ProgramDirs, OwnDirs, OwnFiles, alone, false, own, other);
+        string forGood = UninstallKeepsake.Note(root);   // what is deleted for good: then "No" is the marked button
+        if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + OwnFolder.Question(other, rootFull) + forGood + UninstallKeepsake.DnsNote(root, false) + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question, forGood.Length > 0 ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) != DialogResult.Yes) return 2;
         // 5.29.3 (Q-087): a quiet uninstall can't ask about a program the ransomware guard has paused, so it changes nothing.
         if (silent && PausedPrograms.CantRead(rootFull))
         {
@@ -880,14 +885,18 @@ static class YumramLauncher
         if (dns.Length > 0) UninstallLog(dns);
         // 5.29.3: the program folders by YUMRAM's own list of files. Whole folders called Tools, Config, Core... used to go, with
         // everything else in them, when YUMRAM shared its folder with other things.
-        var brought = YumZip.ProgramList.Read(rootFull, Path.Combine(rootFull, ".previous"));
         if (brought != null) YumZip.ProgramList.Remove(rootFull, brought);
-        else if (OwnFolder.Only(rootFull, ProgramDirs, OwnDirs, OwnFiles)) foreach (var d in ProgramDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);
+        else if (alone) foreach (var d in ProgramDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);
         foreach (var d in OwnDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);
-        OwnFolder.RemoveFiles(rootFull, OwnFiles);
+        OwnFolder.RemoveFiles(rootFull, OwnFiles, alone);
+        // 5.29.3: what is still there decides what is said. YUMRAM.exe goes a few seconds later and doesn't count.
+        own.Clear(); other.Clear();
+        OwnFolder.Sort(rootFull, brought, UninstallKeepsake.ClamFiles(rootFull), ProgramDirs, OwnDirs, OwnFiles, alone, true, own, other);
+        if (silent) own.RemoveAll(f => f.StartsWith(@"clamav\quarantine\", StringComparison.OrdinalIgnoreCase) || f.StartsWith(@"uninstall-backups\", StringComparison.OrdinalIgnoreCase));   // kept on purpose, see above
+        if (silent || own.Count > 0) UninstallLog(OwnFolder.LogLine(own, other, rootFull));
         // This exe cannot delete itself while running: a short-lived cmd removes it, then the folder only if empty.
         try { Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 >nul & del /f /q \"" + exePath + "\" & rmdir \"" + rootFull + "\"") { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() }); } catch { }
-        if (!silent) MessageBox.Show("YUMRAM has been removed." + vpnNote, "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (!silent) MessageBox.Show(OwnFolder.Ending(own, other, rootFull, Path.Combine(Path.GetTempPath(), "YUMRAM-uninstall.log")) + vpnNote, "Uninstall YUMRAM", MessageBoxButtons.OK, own.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         return 0;
     }
 
@@ -964,6 +973,7 @@ static class YumramLauncher
                         if (File.Exists(ours) && PointsInto(ShortcutTarget(ours), rootFull)) File.Delete(ours);
                         string back = Path.Combine(desk, Path.GetFileName(b));
                         if (!File.Exists(back)) File.Copy(b, back);
+                        if (File.Exists(back)) File.Delete(b);   // 5.29.3: one that couldn't be put back stays where it is kept
                     }
                     catch { }
                 }
@@ -1498,11 +1508,21 @@ internal static class OwnFolder
     static readonly string[] Parts = { @"diagnostics\diag-*", @"Runtime\research-queue-*.json", @"Runtime\research-config-*.json", @"Runtime\Research-Diagnostics.log" };
     const string UpdateFolders = @"Runtime\Updates";   // YUMRAM-update-<version>... inside
 
-    internal static void RemoveFiles(string root, string[] files)
+    // Names that other programs use as well, and what always stands in YUMRAM's file of that name.
+    static readonly string[][] Marks = { new[] { "config.json", "\"UIRefreshIntervalSeconds\"" }, new[] { "stats.json", "\"TodayGB\"" }, new[] { "history.json", "{\"T\":\"20" }, new[] { "state.json", "\"Services\"" } };
+    static bool Mine(string root, string name, bool alone)
+    {
+        if (name.EndsWith(".md", StringComparison.Ordinal)) return Says(Path.Combine(root, name), "YUMRAM");
+        if (!alone) foreach (string[] m in Marks) if (m[0] == name) return !File.Exists(Path.Combine(root, name)) || Says(Path.Combine(root, name), m[1]);
+        return true;
+    }
+
+    // alone: nothing but YUMRAM's things are next to YUMRAM.exe (Only), so its settings go also when they are damaged.
+    internal static void RemoveFiles(string root, string[] files, bool alone)
     {
         foreach (string f in files)
         {
-            if (f == "LICENSE" || (f.EndsWith(".md", StringComparison.Ordinal) && !SaysYumram(Path.Combine(root, f)))) continue;
+            if (f == "LICENSE" || !Mine(root, f, alone)) continue;
             Delete(Path.Combine(root, f)); Delete(Path.Combine(root, f + ".tmp"));
             DeleteAll(root, f + "~RF*.TMP");   // Windows' own name for a save that was cut off
         }
@@ -1517,6 +1537,75 @@ internal static class OwnFolder
         foreach (string d in new[] { updates, Path.Combine(root, "Runtime"), Path.Combine(root, "diagnostics") }) { try { if (!IsLink(d)) Directory.Delete(d, false); } catch { } }   // only an empty one goes
         // The licence text names no program, so it could be another one's. It goes when nothing but YUMRAM.exe is left beside it.
         try { if (Array.TrueForAll(Directory.GetFileSystemEntries(root), p => Is(p, "LICENSE") || Is(p, "YUMRAM.exe"))) Delete(Path.Combine(root, "LICENSE")); } catch { }
+    }
+
+    // Every file in YUMRAM's folder is one of two kinds: YUMRAM's own, or somebody else's. A folder that isn't YUMRAM's counts as
+    // one and isn't looked into. In neither list: YUMRAM.exe, which goes last, and the licence text (see RemoveFiles).
+    // clam: YUMRAM's files in the folder "clamav". after: the kept game shortcuts are back on the desktop; what is still there
+    // couldn't be put back and stays.
+    internal static void Sort(string root, HashSet<string> brought, ICollection<string> clam, string[] programDirs, string[] ownDirs, string[] files, bool alone, bool after, List<string> own, List<string> other)
+    {
+        string[] all; try { all = Directory.GetFileSystemEntries(root); } catch { return; }
+        var clamSet = new HashSet<string>(clam, StringComparer.OrdinalIgnoreCase);
+        foreach (string p in all)
+        {
+            string name = Path.GetFileName(p);
+            if (!Directory.Exists(p))
+            {
+                if (Is(p, "YUMRAM.exe") || Is(p, "LICENSE")) continue;
+                (TopFile(root, name, files, alone) ? own : other).Add(name);
+            }
+            else if (IsLink(p)) other.Add(name);
+            else if (Has(programDirs, name)) Walk(root, name, f => brought == null || brought.Contains(f), own, other);
+            else if (Is(p, "Runtime") || Is(p, "diagnostics")) Walk(root, name, IsPart, own, other);
+            else if (Is(p, "clamav")) Walk(root, name, f => clamSet.Contains(f), own, other);
+            else if (Is(p, "Game shortcuts")) Walk(root, name, f => !after, own, other);
+            else if (Has(ownDirs, name)) Walk(root, name, f => true, own, other);
+            else other.Add(name);
+        }
+    }
+    static void Walk(string root, string dir, Func<string, bool> mine, List<string> own, List<string> other)
+    {
+        try
+        {
+            string full = Path.Combine(root, dir);
+            foreach (string f in Directory.GetFiles(full)) { string rel = Path.Combine(dir, Path.GetFileName(f)); (mine(rel) ? own : other).Add(rel); }
+            foreach (string d in Directory.GetDirectories(full)) { string rel = Path.Combine(dir, Path.GetFileName(d)); if (IsLink(d)) other.Add(rel); else Walk(root, rel, mine, own, other); }
+        }
+        catch { other.Add(dir); }   // can't be looked into: nothing in it is deleted by its name, so it stays
+    }
+    static bool TopFile(string root, string name, string[] files, bool alone)
+    {
+        foreach (string f in files)
+            if (string.Equals(name, f, StringComparison.OrdinalIgnoreCase) || string.Equals(name, f + ".tmp", StringComparison.OrdinalIgnoreCase) || Like(name, f + "~RF*.TMP")) return Mine(root, f, alone);
+        return Array.Exists(OwnFilePatterns, p => Like(name, p));
+    }
+    static bool IsPart(string rel)
+    {
+        foreach (string p in Parts) if (string.Equals(Path.GetDirectoryName(rel), Path.GetDirectoryName(p), StringComparison.OrdinalIgnoreCase) && Like(Path.GetFileName(rel), Path.GetFileName(p))) return true;
+        return Like(rel, UpdateFolders + @"\YUMRAM-update-*\*") || (string.Equals(Path.GetDirectoryName(rel), UpdateFolders, StringComparison.OrdinalIgnoreCase) && Like(Path.GetFileName(rel), "YUMRAM-*"));
+    }
+    static bool Like(string name, string pattern)
+    {
+        return System.Text.RegularExpressions.Regex.IsMatch(name, @"\A" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace(@"\*", ".*") + @"\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
+    }
+    static bool Has(string[] names, string name) { return Array.Exists(names, n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)); }
+
+    // What the uninstaller says (WORDS-LOST-FILES-QA).
+    internal static string Question(List<string> other, string folder) { return other.Count == 0 ? "" : "\n\nOther files in this folder stay: " + folder; }
+    internal static string Ending(List<string> own, List<string> other, string folder, string log)
+    {
+        if (own.Count > 0)
+        {
+            string names = string.Join("\n", own.GetRange(0, Math.Min(5, own.Count)).ToArray()) + (own.Count > 5 ? "\nand " + (own.Count - 5) + " more" : "");
+            return "YUMRAM isn't fully removed. These files couldn't be deleted:\n" + names + "\n\nThey're in " + folder + ". Restart your PC, then you can delete these files yourself. The full list is in " + log + ".";
+        }
+        return "YUMRAM has been removed." + (other.Count > 0 ? " Other files were in its folder, and YUMRAM left them there:\n" + folder : "");
+    }
+    internal static string LogLine(List<string> own, List<string> other, string folder)
+    {
+        if (own.Count > 0) return "YUMRAM isn't fully removed. Still there: " + string.Join("; ", own.ConvertAll(f => Path.Combine(folder, f)).ToArray());
+        return "YUMRAM was removed." + (other.Count > 0 ? " Other files were left in " + folder + "." : "");
     }
 
     // True when everything next to YUMRAM.exe is YUMRAM's.
@@ -1535,7 +1624,7 @@ internal static class OwnFolder
 
     static bool Is(string path, string name) { return string.Equals(Path.GetFileName(path), name, StringComparison.OrdinalIgnoreCase); }
     static bool IsLink(string dir) { try { return (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0; } catch { return false; } }
-    static bool SaysYumram(string file) { try { return File.ReadAllText(file).IndexOf("YUMRAM", StringComparison.Ordinal) >= 0; } catch { return false; } }
+    static bool Says(string file, string what) { try { return File.ReadAllText(file).IndexOf(what, StringComparison.Ordinal) >= 0; } catch { return false; } }
     static void Delete(string file) { try { if (File.Exists(file)) File.Delete(file); } catch { } }
     static void DeleteAll(string dir, string pattern) { try { foreach (string f in Directory.GetFiles(dir, pattern)) Delete(f); } catch { } }
 }
@@ -1710,6 +1799,35 @@ internal static class UninstallKeepsake
         return "\n\nThe DNS servers you chose in YUMRAM stay in use: " + list + ". To go back, choose No, open YUMRAM > Security, select the DNS line and press \"Undo the DNS change\" first.";
     }
 
+    // 5.29.3: the files in "clamav" that YUMRAM put there: the quarantine, two small records and, from before 5.27.8, a whole
+    // ClamAV, which the settings file YUMRAM wrote for it points to. Somebody's own ClamAV can lie in a folder of that name too.
+    internal static System.Collections.Generic.List<string> ClamFiles(string root)
+    {
+        var l = new System.Collections.Generic.List<string>(); string p = Path.Combine(root, "clamav");
+        try
+        {
+            if (!Directory.Exists(p) || IsLink(p)) return l;
+            foreach (string x in new[] { "*.quarantine", "index.json*" }) Add(l, root, Path.Combine(p, "quarantine"), x, false);
+            foreach (string x in new[] { "last-scan.txt", "state.json", "state.json.tmp" }) Add(l, root, p, x, false);
+            if (OldClam(p)) { Add(l, root, p, "freshclam.conf", false); Add(l, root, Path.Combine(p, "engine"), "*", true); Add(l, root, Path.Combine(p, "database"), "*", true); }
+        }
+        catch { }
+        return l;
+    }
+    static bool OldClam(string clamav) { try { string f = Path.Combine(clamav, "freshclam.conf"); return File.Exists(f) && File.ReadAllText(f).IndexOf("clamav\\database\"", StringComparison.OrdinalIgnoreCase) >= 0; } catch { return false; } }
+    static void Add(System.Collections.Generic.List<string> l, string root, string dir, string pattern, bool deep)
+    {
+        if (!Directory.Exists(dir) || IsLink(dir)) return;
+        foreach (string f in Directory.GetFiles(dir, pattern)) l.Add(f.Substring(root.TrimEnd('\\').Length + 1));
+        if (deep) foreach (string d in Directory.GetDirectories(dir)) Add(l, root, d, pattern, true);
+    }
+    static bool IsLink(string dir) { try { return (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0; } catch { return true; } }
+    // Only empty folders go, the deepest first.
+    static void Prune(string dir)
+    {
+        try { if (!Directory.Exists(dir) || IsLink(dir)) return; foreach (string d in Directory.GetDirectories(dir)) Prune(d); Directory.Delete(dir, false); } catch { }
+    }
+
     // Deletes one of YUMRAM's own folders. keep: leave quarantined files and backups where they are.
     internal static void DeleteFolder(string root, string name, bool keep)
     {
@@ -1718,12 +1836,15 @@ internal static class UninstallKeepsake
             string p = Path.Combine(root, name);
             if (!Directory.Exists(p)) return;
             if (keep && name == "uninstall-backups" && Backups(root) > 0) return;
-            if (keep && name == "clamav" && Quarantined(root) > 0)
+            if (name == "clamav")
             {
-                foreach (string f in Directory.GetFiles(p)) { try { File.Delete(f); } catch { } }
-                foreach (string d in Directory.GetDirectories(p)) { if (!string.Equals(Path.GetFileName(d), "quarantine", StringComparison.OrdinalIgnoreCase)) { try { Directory.Delete(d, true); } catch { } } }
+                bool leave = keep && Quarantined(root) > 0, old = OldClam(p); if (IsLink(p)) return;
+                foreach (string f in ClamFiles(root)) { if (!(leave && f.StartsWith(@"clamav\quarantine\", StringComparison.OrdinalIgnoreCase))) { try { File.Delete(Path.Combine(root, f)); } catch { } } }
+                if (old) { Prune(Path.Combine(p, "engine")); Prune(Path.Combine(p, "database")); }
+                foreach (string d in new[] { Path.Combine(p, "quarantine"), p }) { try { Directory.Delete(d, false); } catch { } }   // only when empty
                 return;
             }
+            if (name == "Game shortcuts") { Prune(p); return; }   // the kept shortcuts are back on the desktop; one that isn't stays
             Directory.Delete(p, true);
         }
         catch { }
