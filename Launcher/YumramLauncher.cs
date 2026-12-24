@@ -173,7 +173,7 @@ static class YumramLauncher
         {
             string previous = Path.Combine(root, ".previous");
             if (!File.Exists(Path.Combine(previous, @"App\YUMRAM.ps1"))) { hold.Dispose(); return "The last installation of YUMRAM was interrupted, so program files may be missing.\n\nPlease run YUMRAM-Setup again. Your settings are kept."; }
-            CopyProgramFiles(previous, root, false, true);
+            CopyProgramFiles(previous, root, false, true, YumZip.ProgramList.Read(root, previous));
             string v = ReadVersion(root);
             YumZip.ProgramCopy.End(hold);
             Log(root, "Updater: the last update was interrupted; the previous version" + (v.Length > 0 ? " (" + v + ")" : "") + " was put back.");
@@ -262,11 +262,12 @@ static class YumramLauncher
         // checked first - the last good backup is only replaced once the new one is complete.
         // 5.29.3 (Q-088): after an interrupted update the files here are a mix; the good backup from before it is kept.
         string previous = Path.Combine(target, ".previous"), fresh = Path.Combine(target, ".previous-new");
+        var ours = YumZip.ProgramList.Read(staging, target);   // 5.29.3: other people's files in these folders are never backed up or put back
         if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
         if (!(File.Exists(Path.Combine(target, YumZip.ProgramCopy.MarkName)) && File.Exists(Path.Combine(previous, @"App\YUMRAM.ps1"))))
         {
             Directory.CreateDirectory(fresh);
-            CopyProgramFiles(target, fresh, true, false);
+            CopyProgramFiles(target, fresh, true, false, ours);
             if (!File.Exists(Path.Combine(fresh, @"App\YUMRAM.ps1"))) throw new InvalidOperationException("The backup of the current version is incomplete; nothing was changed.");
             if (Directory.Exists(previous)) Directory.Delete(previous, true);
             Directory.Move(fresh, previous);
@@ -276,13 +277,13 @@ static class YumramLauncher
         FileStream mark = YumZip.ProgramCopy.Begin(target);
         try
         {
-            CopyProgramFiles(staging, target, false, false);
+            CopyProgramFiles(staging, target, false, false, null);
             if (checkedFiles != null) VerifyFiles(target, checkedFiles, false, "After installing");   // 5.28.4 (#9): what landed is what was checked
         }
         catch (Exception ex)
         {
             Log(target, "Updater: copy failed, restoring the previous version: " + ex.Message);
-            try { CopyProgramFiles(previous, target, false, true); } catch { mark.Dispose(); throw; }   // the mark stays: the next start tries again
+            try { CopyProgramFiles(previous, target, false, true, ours); } catch { mark.Dispose(); throw; }   // the mark stays: the next start tries again
             YumZip.ProgramCopy.End(mark);
             YumZip.ProgramCopy.LeaveNote(target);   // the version from before is back, and it says so when it opens
             throw;
@@ -686,7 +687,7 @@ static class YumramLauncher
         }
         string from = ReadVersion(rootFull), to = ReadVersion(previous);
         FileStream mark = YumZip.ProgramCopy.Begin(root);   // 5.29.3 (Q-088): stopped half-way, the next start finishes it
-        try { CopyProgramFiles(previous, root, false, true); } catch { mark.Dispose(); throw; }
+        try { CopyProgramFiles(previous, root, false, true, YumZip.ProgramList.Read(root, previous)); } catch { mark.Dispose(); throw; }
         YumZip.ProgramCopy.End(mark);
         // 5.28.6 (GitHub #39): remember the version gone back from - the automatic update installed it again at its next
         // check - and start the attempt count afresh (the install that worked had been counted as a failed one).
@@ -769,12 +770,13 @@ static class YumramLauncher
         return list;
     }
 
-    static void CopyProgramFiles(string from, string to, bool backup, bool goingBack)
+    // only (5.29.3): the names to copy, YUMRAM's own list; null = every program file (a checked package, or no list to be found).
+    static void CopyProgramFiles(string from, string to, bool backup, bool goingBack, HashSet<string> only)
     {
         foreach (string file in YumZip.ProgramCopy.Order(ProgramFilesIn(from), from, goingBack))
         {
             string rel = file.Substring(from.Length).TrimStart('\\');
-            if (!IsProgramFile(rel)) continue;
+            if (!IsProgramFile(rel) || (only != null && !only.Contains(rel))) continue;
             string dest = Path.Combine(to, rel);
             Directory.CreateDirectory(Path.GetDirectoryName(dest));
             YumZip.ProgramCopy.Put(file, dest, !backup && string.Equals(rel, "YUMRAM.exe", StringComparison.OrdinalIgnoreCase));
@@ -876,9 +878,13 @@ static class YumramLauncher
         if (kept.Length > 0) UninstallLog(kept);
         string dns = silent ? UninstallKeepsake.DnsNote(rootFull, true) : "";   // 5.29.3 (Q-048)
         if (dns.Length > 0) UninstallLog(dns);
+        // 5.29.3: the program folders by YUMRAM's own list of files. Whole folders called Tools, Config, Core... used to go, with
+        // everything else in them, when YUMRAM shared its folder with other things.
+        var brought = YumZip.ProgramList.Read(rootFull, Path.Combine(rootFull, ".previous"));
+        if (brought != null) YumZip.ProgramList.Remove(rootFull, brought);
+        else if (OwnFolder.Only(rootFull, ProgramDirs, OwnDirs, OwnFiles)) foreach (var d in ProgramDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);
         foreach (var d in OwnDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);
-        foreach (var f in OwnFiles) { try { string p = Path.Combine(rootFull, f); if (File.Exists(p)) File.Delete(p); } catch { } }
-        foreach (var pat in OwnFilePatterns) { try { foreach (string p in Directory.GetFiles(rootFull, pat, SearchOption.TopDirectoryOnly)) { try { File.Delete(p); } catch { } } } catch { } }
+        OwnFolder.RemoveFiles(rootFull, OwnFiles);
         // This exe cannot delete itself while running: a short-lived cmd removes it, then the folder only if empty.
         try { Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 >nul & del /f /q \"" + exePath + "\" & rmdir \"" + rootFull + "\"") { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() }); } catch { }
         if (!silent) MessageBox.Show("YUMRAM has been removed." + vpnNote, "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1448,10 +1454,11 @@ static class YumramLauncher
     // 5.28.6 (GitHub #39): + threat-db.previous / threat-db.new (Core\ClamAv.ps1 builds them as $d+'.previous'), kept damaged
     // settings (config.damaged-<time>.json), unfinished saves (*.tmp), CPU profile tests, the rollback note and the
     // damaged-settings notice - the YUMRAM folder was never removed because of them.
-    static readonly string[] OwnDirs = { "App", "Config", "Core", "UI", "Launcher", "Tools", "Runtime", ".previous", "cpu-bench",
-        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", "dist", ".previous-new", "diagnostics", "threat-db.previous", "threat-db.new",
+    // 5.29.3: only folders whose name nobody else would use go whole. The program folders go by Launcher\program-files.txt, and
+    // Runtime, diagnostics and *.tmp by the names YUMRAM gives its files there (OwnFolder below).
+    static readonly string[] OwnDirs = { ".previous", "cpu-bench",
+        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", ".previous-new", "threat-db.previous", "threat-db.new",
         "Game shortcuts" };   // 5.28.7: kept originals of swapped game shortcuts - put back by RemoveGameShortcuts first
-    static readonly string[] OwnFilePatterns = { "icon-*.ico", "config.damaged-*.json", "*.tmp", "cpu-profile-test-*.json" };
     static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old", "YUMRAM.exe.new", "update-unfinished.txt", "update-rollback.json", "config-reset-notice.txt", "cli-request.json", "cli-result.json", "cli-result.json.tmp", "app-update-holds.json", "app-update-known.json", "app-update-history.json", "app-update-auto.json",
         "warp-device.dat", "warp-forget.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt", "update-attempts.json", "update-trusted.json", "virustotal-cache.json",
@@ -1481,6 +1488,56 @@ static class YumramLauncher
     {
         try { File.AppendAllText(Path.Combine(root, "YUMRAM.log"), "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "] " + line + Environment.NewLine); } catch { }
     }
+}
+
+// 5.29.3: which files next to YUMRAM.exe are YUMRAM's own, for a folder that also holds other things (Downloads, a tools drive).
+// Tests\UninstallSharedFolderTest.ps1 compiles this class by itself.
+internal static class OwnFolder
+{
+    static readonly string[] OwnFilePatterns = { "icon-*.ico", "config.damaged-*.json", "cpu-profile-test-*.json", "research-live-results*.tmp" };
+    static readonly string[] Parts = { @"diagnostics\diag-*", @"Runtime\research-queue-*.json", @"Runtime\research-config-*.json", @"Runtime\Research-Diagnostics.log" };
+    const string UpdateFolders = @"Runtime\Updates";   // YUMRAM-update-<version>... inside
+
+    internal static void RemoveFiles(string root, string[] files)
+    {
+        foreach (string f in files)
+        {
+            if (f == "LICENSE" || (f.EndsWith(".md", StringComparison.Ordinal) && !SaysYumram(Path.Combine(root, f)))) continue;
+            Delete(Path.Combine(root, f)); Delete(Path.Combine(root, f + ".tmp"));
+            DeleteAll(root, f + "~RF*.TMP");   // Windows' own name for a save that was cut off
+        }
+        foreach (string p in OwnFilePatterns) DeleteAll(root, p);
+        foreach (string p in Parts) { string d = Path.Combine(root, Path.GetDirectoryName(p)); if (!IsLink(d)) DeleteAll(d, Path.GetFileName(p)); }
+        string updates = Path.Combine(root, UpdateFolders);
+        if (!IsLink(Path.GetDirectoryName(updates)) && !IsLink(updates))
+        {
+            try { foreach (string d in Directory.GetDirectories(updates, "YUMRAM-update-*")) { try { Directory.Delete(d, true); } catch { } } } catch { }
+            DeleteAll(updates, "YUMRAM-*");
+        }
+        foreach (string d in new[] { updates, Path.Combine(root, "Runtime"), Path.Combine(root, "diagnostics") }) { try { if (!IsLink(d)) Directory.Delete(d, false); } catch { } }   // only an empty one goes
+        // The licence text names no program, so it could be another one's. It goes when nothing but YUMRAM.exe is left beside it.
+        try { if (Array.TrueForAll(Directory.GetFileSystemEntries(root), p => Is(p, "LICENSE") || Is(p, "YUMRAM.exe"))) Delete(Path.Combine(root, "LICENSE")); } catch { }
+    }
+
+    // True when everything next to YUMRAM.exe is YUMRAM's.
+    internal static bool Only(string root, string[] programDirs, string[] ownDirs, string[] files)
+    {
+        try
+        {
+            var known = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase) { "YUMRAM.exe", "Runtime", "diagnostics", "dist" };
+            known.UnionWith(programDirs); known.UnionWith(ownDirs);
+            foreach (string f in files) known.Add(f + ".tmp");
+            foreach (string p in OwnFilePatterns) foreach (string f in Directory.GetFiles(root, p)) known.Add(Path.GetFileName(f));
+            return Array.TrueForAll(Directory.GetFileSystemEntries(root), p => known.Contains(Path.GetFileName(p)));
+        }
+        catch { return false; }
+    }
+
+    static bool Is(string path, string name) { return string.Equals(Path.GetFileName(path), name, StringComparison.OrdinalIgnoreCase); }
+    static bool IsLink(string dir) { try { return (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0; } catch { return false; } }
+    static bool SaysYumram(string file) { try { return File.ReadAllText(file).IndexOf("YUMRAM", StringComparison.Ordinal) >= 0; } catch { return false; } }
+    static void Delete(string file) { try { if (File.Exists(file)) File.Delete(file); } catch { } }
+    static void DeleteAll(string dir, string pattern) { try { foreach (string f in Directory.GetFiles(dir, pattern)) Delete(f); } catch { } }
 }
 
 // 5.29.3 (Q-087): programs the ransomware guard has paused (Core\RansomGuard.cs writes ransom-paused.txt, one line each:

@@ -133,6 +133,59 @@ namespace YumZip
         }
     }
 
+    // 5.29.3: the files YUMRAM itself brings (Launcher\program-files.txt). YUMRAM's program folders have everyday names (Tools,
+    // Config, Core...), so in a folder it shares with other things they can hold somebody's own files. Uninstalling, the backup
+    // before an update and going back touch only what is on this list. Used by YUMRAM-Setup.exe and YUMRAM.exe.
+    public static class ProgramList
+    {
+        public const string FileName = @"Launcher\program-files.txt";
+        public static readonly string[] Top = { "VERSION", "LICENSE", "README.md", "CHANGELOG.md", "YUMRAM.exe" };
+
+        // The lists found in these folders together (a newer one also names what older versions had), or null when there is none.
+        public static HashSet<string> Read(params string[] folders)
+        {
+            HashSet<string> all = null;
+            foreach (string folder in folders)
+            {
+                string[] lines;
+                try { string f = Path.Combine(folder, FileName); if (!File.Exists(f)) continue; lines = File.ReadAllLines(f); } catch { continue; }
+                foreach (string line in lines)
+                {
+                    string t = line.Trim(); if (t.Length == 0 || t[0] == '#') continue;
+                    try { t = SafeZip.CheckEntryName(t); } catch (InvalidDataException) { continue; }
+                    if (all == null) all = new HashSet<string>(Top, StringComparer.OrdinalIgnoreCase);
+                    all.Add(t);
+                }
+            }
+            return all;
+        }
+
+        // Deletes the listed files in the program folders, then the folders that are empty after that. A folder that is a link is
+        // left alone with everything behind it.
+        public static void Remove(string root, HashSet<string> files)
+        {
+            string r = Path.GetFullPath(root).TrimEnd('\\');
+            var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string rel in files)
+            {
+                if (rel.IndexOf('\\') < 0) continue;   // the ones at the top are handled one by one
+                string f = Path.Combine(r, rel);
+                if (!IsLinkBelow(r, Path.GetDirectoryName(f))) { try { if (File.Exists(f)) File.Delete(f); } catch { } }
+                for (string d = Path.GetDirectoryName(rel); !string.IsNullOrEmpty(d); d = Path.GetDirectoryName(d)) dirs.Add(d);
+            }
+            var deepest = new List<string>(dirs); deepest.Sort((a, b) => b.Length.CompareTo(a.Length));
+            foreach (string d in deepest) { string p = Path.Combine(r, d); if (!IsLinkBelow(r, p)) { try { if (Directory.Exists(p)) Directory.Delete(p, false); } catch { } } }   // false: only an empty one goes
+        }
+
+        // True when the path or a folder between it and root is a link. root itself may be one: that is where YUMRAM is.
+        static bool IsLinkBelow(string root, string path)
+        {
+            for (string p = path; p != null && p.Length > root.Length; p = Path.GetDirectoryName(p))
+                try { if (Directory.Exists(p) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) return true; } catch { return true; }
+            return false;
+        }
+    }
+
     // 5.29.3 (Q-088): copying program files so that a power cut half-way is noticed. A small file in the YUMRAM folder says
     // "not finished" from before the first file is copied until after the last one. YUMRAM.exe sees it at the next start and
     // puts the kept previous version (.previous) back. Used by YUMRAM-Setup.exe and YUMRAM.exe.

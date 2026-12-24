@@ -30,6 +30,12 @@ try{
     Assert-That ([string](& $su 'UsableInstall' @([string]"$t\own place\")) -eq "$t\own place") 'The registered folder is used, also without YUMRAM.exe in it.'
     foreach($no in '',"$t\nothing here",'::bad<>'){ Assert-That ($null -eq (& $su 'UsableInstall' @([string]$no))) ('No YUMRAM there: "{0}"' -f $no) }
     Assert-That ([string](& $su 'PickedFolder' @([string]"$t\own place")) -eq "$t\own place" -and [string](& $su 'PickedFolder' @([string]"$t\payload.d")) -eq "$t\payload.d\YUMRAM") 'Browse: a YUMRAM folder is used itself, another one gets a YUMRAM folder.'
+    # 5.29.3: a folder typed in that holds other things: YUMRAM gets its own folder there. Not one that is empty, new, or YUMRAM's.
+    & $put "$t\shared\Tools\mine.txt" 'mine'; & $put "$t\damaged\YUMRAM.log" 'x'; New-Item -ItemType Directory -Path "$t\empty" -Force | Out-Null
+    Assert-That ([string](& $su 'TargetFolder' @([string]"$t\shared")) -eq "$t\shared\YUMRAM" -and [string](& $su 'TargetFolder' @([string]"$t\shared\")) -eq "$t\shared\YUMRAM") 'Other things there: its own folder.'
+    Assert-That ([string](& $su 'TargetFolder' @([string]([IO.Path]::GetPathRoot($t)))) -eq (Join-Path ([IO.Path]::GetPathRoot($t)) 'YUMRAM')) 'Never right on a drive.'
+    foreach($same in "$t\own place","$t\damaged","$t\empty","$t\not there yet"){ Assert-That ([string](& $su 'TargetFolder' @([string]$same)) -eq $same) ('Used itself: {0}' -f $same) }
+    Assert-That ([IO.File]::ReadAllText("$repo\Launcher\YumramSetup.cs") -match '(?s)dir = TargetFolder\(dir\);.*path\.Text = TargetFolder\(path\.Text\);') 'The quiet setup and the window both use it.'
     Assert-That ([bool](& $su 'SameFolder' @([string]"$t\own place\",[string]"$t\OWN PLACE")) -and -not [bool](& $su 'SameFolder' @([string]"$t\a",[string]"$t\b"))) 'The same folder, written differently, is the same.'
     & $put "$t\own place\config.json" '{ "UpdateCheckEnabled": false, "EnableOnlineResearch": true, "OnlineLookupsOptIn5288": true }'
     & $put "$t\before 5288\config.json" '{ "UpdateCheckEnabled": true, "EnableOnlineResearch": true }'
@@ -135,6 +141,10 @@ try{
     if($env:GITHUB_ACTIONS){   # Install looks for an open YUMRAM first
         $d=& $mixed 'again' $true; [void](& $su 'Install' @([string]$d,$false,$false,$false))
         Assert-That ((& $get "$d\VERSION") -eq '9.9.9' -and (& $get "$d\App\YUMRAM.ps1") -eq '# nine' -and (& $get "$d\.previous\App\YUMRAM.ps1") -eq '# whole old' -and -not (Test-Path -LiteralPath "$d\$mark")) 'Setup repairs it and keeps the good old version.'
+        # 5.29.3: files YUMRAM didn't bring are neither backed up nor touched.
+        $d="$t\beside"; & $put "$d\App\YUMRAM.ps1" '# five'; & $put "$d\VERSION" '5.0.0'; & $put "$d\YUMRAM.exe" 'exe five'; & $put "$d\Launcher\program-files.txt" "App/YUMRAM.ps1`r`n"; & $put "$d\Tools\mine.txt" 'mine'; & $put "$d\other.exe" 'other'
+        [void](& $su 'Install' @([string]$d,$false,$false,$false))
+        Assert-That ((& $get "$d\VERSION") -eq '9.9.9' -and (& $get "$d\.previous\App\YUMRAM.ps1") -eq '# five' -and (& $get "$d\Tools\mine.txt") -eq 'mine' -and -not (Test-Path -LiteralPath "$d\.previous\Tools") -and -not (Test-Path -LiteralPath "$d\.previous\other.exe")) 'The backup holds YUMRAM''s files only.'
         # A copy that fails puts the old files back (VERSION itself is the file in use here, so it never changed).
         $d="$t\locked"; & $put "$d\App\YUMRAM.ps1" '# five'; & $put "$d\VERSION" '5.0.0'; & $put "$d\YUMRAM.exe" 'exe five'
         $lock=New-Object IO.FileStream("$d\VERSION",[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read); $said=''

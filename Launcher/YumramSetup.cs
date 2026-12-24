@@ -50,6 +50,7 @@ static class YumramSetup
             else if (a.Equals("/NoOnlineResearch", StringComparison.OrdinalIgnoreCase)) off.Add("EnableOnlineResearch");
             else if (a.Equals("/NoSharedResults", StringComparison.OrdinalIgnoreCase)) off.Add("CommunityUseShared");
         }
+        dir = TargetFolder(dir);
         try { Version = ReadEmbeddedVersion(); } catch { Version = "?"; }
         if (silent)
         {
@@ -84,6 +85,21 @@ static class YumramSetup
     internal static bool HasYumram(string dir) { try { return File.Exists(Path.Combine(dir, @"App\YUMRAM.ps1")); } catch { return false; } }
     // The folder picked with Browse: a YUMRAM folder is used itself, in any other one YUMRAM gets its own folder.
     internal static string PickedFolder(string picked) { return HasYumram(picked) ? picked : Path.Combine(picked, "YUMRAM"); }
+    // 5.29.3: a folder typed in, or given with /D=, that holds other things: YUMRAM gets its own folder there too. It used to go
+    // right between them, over files of the same name. A YUMRAM that is damaged or only partly removed counts as YUMRAM's.
+    internal static string TargetFolder(string dir)
+    {
+        try
+        {
+            string full = Path.GetFullPath((dir ?? "").Trim().Trim('"'));
+            if (HasYumram(full) || !Directory.Exists(full)) return dir;
+            foreach (string own in new[] { ".git", "YUMRAM.exe", "YUMRAM.log", YumZip.ProgramCopy.MarkName, YumZip.ProgramList.FileName, @"clamav\quarantine", "uninstall-backups" })
+                if (File.Exists(Path.Combine(full, own)) || Directory.Exists(Path.Combine(full, own))) return dir;
+            if (Path.GetDirectoryName(full) != null && Directory.GetFileSystemEntries(full).Length == 0) return dir;
+            return Path.Combine(full, "YUMRAM");
+        }
+        catch { return dir; }   // Install says what is wrong with it
+    }
     internal static bool SameFolder(string a, string b)
     {
         try { return string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); } catch { return false; }
@@ -153,14 +169,15 @@ static class YumramSetup
         foreach (string e in ProgramRootExtensions) if (string.Equals(e, ext, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
-    static void CopyTree(string from, string to, bool renameRunningExe, bool goingBack)
+    // only (5.29.3): the names to copy, YUMRAM's own list; null = every program file (setup's own package, or no list to be found).
+    static void CopyTree(string from, string to, bool renameRunningExe, bool goingBack, System.Collections.Generic.HashSet<string> only)
     {
         var files = new System.Collections.Generic.List<string>(Directory.GetFiles(from, "*", SearchOption.TopDirectoryOnly));
         foreach (string d in ProgramDirs) { string p = Path.Combine(from, d); if (Directory.Exists(p)) files.AddRange(Directory.GetFiles(p, "*", SearchOption.AllDirectories)); }
         foreach (string file in YumZip.ProgramCopy.Order(files, from, goingBack))
         {
             string rel = file.Substring(from.Length).TrimStart('\\');
-            if (!IsProgramFile(rel)) continue;
+            if (!IsProgramFile(rel) || (only != null && !only.Contains(rel))) continue;
             string dest = Path.Combine(to, rel);
             if (YumZip.SafeZip.HasReparsePoint(Path.GetDirectoryName(dest), to)) throw new IOException("a link inside the install folder: " + Path.GetDirectoryName(dest));
             Directory.CreateDirectory(Path.GetDirectoryName(dest));
@@ -197,21 +214,22 @@ static class YumramSetup
             // 5.29.3 (Q-088): after an interrupted update the files here are a mix: never a backup, the one from before is kept.
             bool mixed = File.Exists(Path.Combine(dir, YumZip.ProgramCopy.MarkName));
             bool canGoBack = mixed ? HasYumram(previous) : upgrade;
+            var ours = YumZip.ProgramList.Read(staging, dir);
             if (upgrade && !mixed)
             {
                 if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
-                CopyTree(dir, fresh, false, false);
+                CopyTree(dir, fresh, false, false, ours);
                 if (!File.Exists(Path.Combine(fresh, @"App\YUMRAM.ps1"))) throw new IOException("The backup of the current version is incomplete. Nothing was changed.");
                 if (Directory.Exists(previous)) Directory.Delete(previous, true);
                 Directory.Move(fresh, previous);
             }
             FileStream mark = YumZip.ProgramCopy.Begin(dir);
-            try { CopyTree(staging, dir, true, false); }
+            try { CopyTree(staging, dir, true, false, null); }
             catch
             {
                 // Without a version to put back, or when that fails too, the mark stays: YUMRAM.exe says so at its next start.
                 bool back = false;
-                if (canGoBack) { try { CopyTree(previous, dir, true, true); back = true; } catch { } }
+                if (canGoBack) { try { CopyTree(previous, dir, true, true, ours); back = true; } catch { } }
                 if (back) YumZip.ProgramCopy.End(mark); else mark.Dispose();
                 throw;
             }
@@ -364,6 +382,7 @@ static class YumramSetup
                 string have = InstalledFolder();
                 if (have != null && !SameFolder(have, path.Text) && MessageBox.Show(this, "YUMRAM is already installed in\n" + have + "\n\nThis sets up a second copy in\n" + path.Text + "\n\nThe second copy has its own settings, not the ones you have now. The Start menu and Settings > Apps will open that one; the first copy stays in its folder.\n\nSet up a second copy?", "YUMRAM Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 go.Enabled = false; cancel.Enabled = false; path.Enabled = false; browse.Enabled = false;
+                path.Text = TargetFolder(path.Text);
                 status.ForeColor = Color.FromArgb(240, 232, 248); status.Text = HasYumram(path.Text) ? "Installing... YUMRAM closes for this if it is open." : "Installing..."; Refresh();
                 try { Install(path.Text, true, desktop.Checked, true); WriteChoices(path.Text, updates.Checked, research.Checked, null); status.ForeColor = Color.FromArgb(134, 239, 172); status.Text = "Installed. YUMRAM is in the Start menu and in Settings > Apps."; go.Text = "Finish"; go.Enabled = true; }
                 catch (Exception ex) { Problem(ex.Message); go.Enabled = true; cancel.Enabled = true; path.Enabled = true; browse.Enabled = true; }

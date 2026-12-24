@@ -55,6 +55,7 @@ try{
     $include=@('App','Config','Core','UI')
     foreach($d in $include){ Copy-Item -LiteralPath (Join-Path $root $d) -Destination (Join-Path $stage $d) -Recurse -Force }
     New-Item -ItemType Directory -Path (Join-Path $stage 'Launcher') -Force | Out-Null; Copy-Item -LiteralPath (Join-Path $root 'Launcher\SafeZip.cs') -Destination (Join-Path $stage 'Launcher')   # 5.28.4 (#17): the in-app updater unpacks with it
+    Copy-Item -LiteralPath (Join-Path $root 'Launcher\program-files.txt') -Destination (Join-Path $stage 'Launcher')   # 5.29.3: what uninstalling may delete
     # 5.15: the game benchmark (Settings > CPU > Measure games on this PC) ships with the program.
     New-Item -ItemType Directory -Path (Join-Path $stage 'Tools') -Force | Out-Null; Copy-Item -LiteralPath (Join-Path $root 'Tools\Bench-CpuCare.ps1') -Destination (Join-Path $stage 'Tools')
     foreach($f in 'README.md','CHANGELOG.md','LICENSE'){   # GPL: the licence text ships with every copy
