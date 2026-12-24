@@ -67,7 +67,6 @@ $script:Steps=@(
 $script:Steps+=@(1..35 | ForEach-Object { { } })   # let the 30-second graph fill
 $script:Steps+=@(
  { Save-YumShot 'Overview' },
- { Go 'Processes' }, { }, { }, { $st=(PW 'Processes').Tag; if(@($st.Rows).Count){ $st.Ui.Items.SelectedIndex=0 } }, { Save-YumShot 'WhatsRunning' },
  { Go 'ReclaimCenter' }, { }, { Save-YumShot 'ReclaimCenter' },
  { Go 'Startup' }, { }, { }, { }, { Save-YumShot 'StartupApps' },
  { Go 'WindowsBloat' }, { }, { }, { }, { Save-YumShot 'WindowsBloat' },
