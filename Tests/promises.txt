@@ -298,7 +298,7 @@ PromiseNetworkTest | UI/Xaml/Settings.xaml | Once a week it also downloads a pub
 Release58CpuBalanceTest | UI/Xaml/Settings.xaml | Programs CPU balance never holds back
 DataPlacesTest [YUMRAM keeps its data in the YUMRAM folder, the VPN in ProgramData] | UI/Xaml/Settings.xaml | Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC.
 Release58CpuBalanceTest | UI/Xaml/Settings.xaml | The program whose window is in front, a game YUMRAM recognises, Windows' core processes and services are left alone.
-OnlinePlacesTest | UI/Xaml/Settings.xaml | The privacy policy says more about them.
+OnlinePlacesTest | UI/Xaml/Settings.xaml | The privacy policy says more about the VPN, speed tests, DNS test, VirusTotal look-ups and Report a problem.
 VirusTotalTest | UI/Xaml/Settings.xaml | Then, after each scan, YUMRAM sends only the SHA-256 fingerprint of up to 8 flagged files (never the file, its name or its path) and takes off the list the ones about 70 antivirus engines all call clean.
 UpdatesAskFirstTest [Looking for updates installs nothing.] | UI/Xaml/Settings.xaml | This check itself installs nothing.
 UpdatesAskFirstTest [Switched off, YUMRAM asks for no updates by itself], UpdatesAskFirstTest [With the check switched off, only] | UI/Xaml/Settings.xaml | When off, YUMRAM asks only when you use the Updates or Health check page, or if you turned on "Update automatically while I'm away" on the Updates page.

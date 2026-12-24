@@ -149,7 +149,6 @@ Get-YumGuardMalwareHashes
 Initialize-YumFileWatchType
 # Core\HealthCheck.ps1
 Get-YumHealthItemLegacyKey
-Get-YumHealthKnownPath
 # Core\Intelligence.ps1
 Get-YumCachedExecutableIdentity
 Get-YumExecutableIdentity
@@ -303,7 +302,6 @@ Get-YumWireGuardStorePath
 Get-YumScanEngineInfo
 Get-YumScanSigner
 Read-YumLastScanLog
-Save-YumOwnScanState
 Stop-YumMemoryFindProcess
 Test-YumLastScanFindsRecheck
 Test-YumOwnScanEngine
@@ -433,7 +431,6 @@ Show-YumFromMiniBar
 Show-YumMiniBar
 # UI\SecurityPage.ps1
 Invoke-YumVpnConfigWatch
-New-YumScanFindRow
 Remove-YumVirusTotalCleanFinds
 Select-YumSecurityArea
 Select-YumVpnConfigFile

@@ -236,7 +236,9 @@ function Select-YumCountedScanFinds {
 function Invoke-YumOwnScan {
     # Runs a scan for the Security page and background jobs: $Shared gets Files, Current, Phase and
     # Found (Path, Threat); returns @{Success;Files;Found;Message;Log;Errors;Seconds}.
-    param([string[]]$Targets,$Shared,[switch]$Memory)
+    # 5.29.3 (line 203): -Whole = a Quick or Full scan. Only one that ran to its end replaces the finds listed before; after
+    # any other scan they stay in the report, and so in the list and the Health check, until they are dealt with.
+    param([string[]]$Targets,$Shared,[switch]$Memory,[switch]$Whole)
     if($null -eq $Shared){ $Shared=[hashtable]::Synchronized(@{Cancel=$false;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))}) }
     if($null -eq $Shared['Found']){ $Shared['Found']=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList)) }
     $Shared.Phase='Loading YUMRAM''s rules…'; $Shared.Files=0; $Shared.Started=Get-Date
@@ -277,9 +279,11 @@ function Invoke-YumOwnScan {
     $tooBig=0; $vdisk=0; try{ $tooBig=[int]$e.BigSkippedTotal; $vdisk=@(Get-YumScanBigSkipped -Engine $e | Where-Object { $_.Kind -eq 'Virtual disk' }).Count }catch{}
     $cov=[pscustomobject]@{Detected=$detFiles;Partly=[int]$e.PartlyRead;Unreadable=[int]$e.Errors;Skipped=$skippedAll;TooBig=$tooBig;VirtualDisks=$vdisk;Excluded=[int]$e.Excluded;UnsupportedRules=[int]$e.Report.Skipped
         Clean=[Math]::Max(0,[int]$Shared.Files-$detFiles-[int]$e.PartlyRead-[int]$e.Errors-$skippedAll)}
+    $stopped=[bool]$Shared['Cancel']; $ranToEnd=([bool]$Whole -and -not $stopped)
     $log=$null
     try{
         $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
+        $earlier=@(); if(-not $ranToEnd){ $earlier=@(Get-YumScanFindsLeft | Where-Object { $p=[string]$_.Path; $l=[string]$_.Line; -not @($found | Where-Object { [string]$_.Path -eq $p -or ('{0}: {1} ({2})' -f $_.Path,$_.Threat,$_.Layer) -eq $l }).Count }) }
         $lines=@(('YUMRAM scan {0:u} - engine: {1:N0} rules, {2:N0} hashes' -f (Get-Date),$e.RuleCount,$e.HashCount),('Scanned: '+($Targets -join '; ')),('Files: {0:N0}, found: {1}, unreadable: {2}, skipped (empty or over 200 MB): {3}, unchanged since checked clean: {5:N0}, {4:N1} s' -f [int]$Shared.Files,$found.Count,$e.Errors,$e.Skipped,$sw.Elapsed.TotalSeconds,$e.CleanSkipped))
         if($memCount -or $memLeft){ $lines+=('Memory of {0:N0} of your running programs checked. {1:N0} left alone: Windows'' sign-in program, protected programs, other accounts'' programs and those Windows gave no answer about.' -f $memCount,$memLeft) }
         # 5.28.9 (#59): after a threat-database update, files checked clean before are only checked against what is new.
@@ -303,10 +307,11 @@ function Invoke-YumOwnScan {
         if($e.Report.Skipped){ $lines+=('{0:N0} rule(s) in the threat database use features YUMRAM''s scanner does not support and were left out ({1:N0} rules in use).' -f $e.Report.Skipped,$e.RuleCount) }
         $lines+=('Result: {0:N0} clean, {1:N0} with a find, {2:N0} partly checked, {3:N0} unreadable, {4:N0} skipped (empty or over 200 MB, links, online-only), {5:N0} excluded.' -f $cov.Clean,$cov.Detected,$cov.Partly,$cov.Unreadable,$cov.Skipped,$cov.Excluded)
         foreach($h in $found){ $lines+=('{0}: {1} ({2})' -f $h.Path,$h.Threat,$h.Layer) }
+        if($earlier.Count){ $lines+=('Found by an earlier scan and still there ({0}):' -f $earlier.Count); foreach($h in $earlier){ $lines+=[string]$h.Line } }
         if(@($sel.Dropped).Count){ $lines+=('Not counted ({0}): a rule matched, but -' -f @($sel.Dropped).Count); foreach($h in @($sel.Dropped)){ $lines+=('  {0} [{1}]: {2}' -f $h.Path,$h.Threat,$h.Why) } }
         [IO.File]::WriteAllLines($log,[string[]]$lines)
     }catch{}
-    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($Shared['Cancel']){'Stopped.'}else{''});Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Rules=$e.RuleCount;Hashes=$e.HashCount;PartlyChecked=$partly;MemoryChecked=$memCount;Coverage=$cov}
+    return [pscustomobject]@{Success=$true;Files=[int]$Shared.Files;Found=$found;Message=$(if($stopped){'Stopped.'}else{''});Whole=$ranToEnd;Log=$log;Errors=$e.Errors;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Rules=$e.RuleCount;Hashes=$e.HashCount;PartlyChecked=$partly;MemoryChecked=$memCount;Coverage=$cov}
 }
 
 function Test-YumOwnScanEngine {
@@ -316,9 +321,17 @@ function Test-YumOwnScanEngine {
 }
 
 function Get-YumOwnScanState {
-    $cfg=$script:Yum.Config; $last=$null
+    # LastScan = the last Quick or Full scan that ran to its end. Found = the listed finds that are still there (lines 203, 205).
+    $cfg=$script:Yum.Config; $last=$null; $files=[int]$cfg['OwnScanFiles']; $found=[int]$cfg['OwnScanFound']
     try{ if($cfg['OwnScanLast']){ $last=[datetime]::Parse([string]$cfg['OwnScanLast'],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) } }catch{}
-    return [pscustomobject]@{LastScan=$last;Files=[int]$cfg['OwnScanFiles'];Found=[int]$cfg['OwnScanFound'];Rules=[int]$cfg['OwnScanRules'];Hashes=[int]$cfg['OwnScanHashes']}
+    if($null -ne $last -and [string]$cfg['OwnScanWhole'] -ne [string]$cfg['OwnScanLast']){
+        # Saved by an older version, which also kept the date of a stopped scan or of one folder. The weekly scan's own note
+        # was only ever written by a Quick or Full scan that ran to its end.
+        $real=$null; try{ $s=Get-YumClamAvState; if($s -and $s.PSObject.Properties['LastRealScan'] -and $s.LastRealScan){ $real=([datetime]$s.LastRealScan).ToLocalTime() } }catch{}
+        if($null -eq $real){ $last=$null }elseif($real -lt $last.ToLocalTime().AddMinutes(-1)){ $last=$real; $files=0 }
+    }
+    try{ if([IO.File]::Exists((Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'))){ $found=@(Get-YumScanFindsLeft).Count } }catch{}
+    return [pscustomobject]@{LastScan=$last;Files=$files;Found=$found;Rules=[int]$cfg['OwnScanRules'];Hashes=[int]$cfg['OwnScanHashes']}
 }
 
 function Test-YumLastScanFindsRecheck {
@@ -326,7 +339,7 @@ function Test-YumLastScanFindsRecheck {
     # last scan, and stays after an update that stops those false alarms. Once per version, the files listed in the last
     # scan are checked again with the new engine (see Update-YumLastScanFinds).
     $cfg=$script:Yum.Config
-    return ([int]$cfg['OwnScanFound'] -gt 0 -and [string]$cfg['OwnScanRecheckedVersion'] -ne [string]$cfg['Version'])
+    return ([int](Get-YumOwnScanState).Found -gt 0 -and [string]$cfg['OwnScanRecheckedVersion'] -ne [string]$cfg['Version'])
 }
 
 function Get-YumScanFindHost {
@@ -349,6 +362,33 @@ function Read-YumLastScanLog {
         }
     }
     return [pscustomobject]@{Head=[string[]]$head.ToArray();Finds=[object[]]$finds.ToArray()}
+}
+
+function Get-YumScanFindsLeft {
+    # The report's finds nobody has dealt with yet: the file that holds one is still on this PC, or it was in a program's
+    # memory and Windows hasn't started again since (then that program is gone).
+    param([string]$Path=(Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'))
+    $out=New-Object System.Collections.Generic.List[object]; $boot=$null
+    foreach($f in @((Read-YumLastScanLog -Path $Path).Finds)){
+        if([string]$f.Layer -eq 'memory'){
+            if($null -eq $boot){ $boot=[datetime]::MinValue; try{ $boot=[datetime](Get-YumBootTime) }catch{} }
+            if([IO.File]::GetLastWriteTime($Path) -gt $boot){ $out.Add($f) }
+        }else{ $h=Get-YumScanFindHost -Path $f.Path; if($h -and [IO.File]::Exists($h)){ $out.Add($f) } }
+    }
+    return $out.ToArray()
+}
+
+function Remove-YumLastScanFind {
+    # A find was dealt with although its file is still there (its program was ended, or VirusTotal calls the file clean): it
+    # no longer counts. The report keeps it, with why.
+    param([string[]]$Path,[string]$Why)
+    $log=Join-Path $script:Yum.ConfigDirectory 'last-yumram-scan.txt'
+    try{
+        $p=Read-YumLastScanLog -Path $log; $gone=@($p.Finds | Where-Object { $Path -contains [string]$_.Path }); if(-not $gone.Count){ return }
+        $when=[IO.File]::GetLastWriteTime($log)
+        $lines=@($p.Head)+@($p.Finds | Where-Object { $gone -notcontains $_ } | ForEach-Object { [string]$_.Line })+@($gone | ForEach-Object { '  {0} [{1}]: {2}' -f $_.Path,$_.Threat,$Why })
+        [IO.File]::WriteAllLines($log,[string[]]$lines); [IO.File]::SetLastWriteTime($log,$when)
+    }catch{ try{ Write-YumLogException -Context 'Scan report not updated' -Exception $_.Exception }catch{} }
 }
 
 function Get-YumLastScanFinds {
@@ -407,9 +447,11 @@ function Update-YumLastScanFinds {
 }
 
 function Save-YumOwnScanState {
+    # Only for a Quick or Full scan that ran to its end.
     param([int]$Files,[int]$Found,[int]$Rules,[int]$Hashes)
     $cfg=$script:Yum.Config
     $cfg['OwnScanLast']=(Get-Date).ToString('o'); $cfg['OwnScanFiles']=$Files; $cfg['OwnScanFound']=$Found
+    $cfg['OwnScanWhole']=$cfg['OwnScanLast']
     if($Rules){ $cfg['OwnScanRules']=$Rules; $cfg['OwnScanHashes']=$Hashes }
     [void](Save-YumConfig)
 }

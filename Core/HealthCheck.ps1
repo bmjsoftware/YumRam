@@ -17,11 +17,20 @@ function Get-YumHealthPageName {
 }
 
 function New-YumHealthItem {
-    param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Page='',[string]$StateText='',[int]$Count=0,[switch]$NotMade)
+    param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Page='',[string]$StateText='',[int]$Count=0,[switch]$NotMade,[object[]]$Parts=@())
+    # Parts (5.29.3, line 204): what the line is about, one by one (New-YumHealthPart), so "Mark as known" is about exactly these.
     # NotMade (5.29.3, Q-064): this check gave no answer. Such a line never counts as fine.
     if(-not $StateText){ $StateText=switch($State){'Good'{'Good'};'Warning'{'Worth a look'};'Bad'{'Fix this'};default{'Info'}} }
     $pt=if($Page -and (Get-Command Get-YumPageTitle -ErrorAction SilentlyContinue)){ Get-YumPageTitle -Key $Page }else{ Get-YumHealthPageName -Key $Page }
-    [pscustomobject]@{Area=$Area;Name=$Name;State=$State;StateText=$StateText;Text=$Text;Advice=$Advice;Page=$Page;ActionText=$(if($Page){'Open {0} ›' -f $pt}else{''});Count=$Count;Known=$false;OriginalState=$State;OriginalStateText=$StateText;OriginalAdvice=$Advice;NotMade=[bool]$NotMade}
+    [pscustomobject]@{Area=$Area;Name=$Name;State=$State;StateText=$StateText;Text=$Text;Advice=$Advice;Page=$Page;ActionText=$(if($Page){'Open {0} ›' -f $pt}else{''});Count=$Count;Known=$false;OriginalState=$State;OriginalStateText=$StateText;OriginalAdvice=$Advice;NotMade=[bool]$NotMade;Parts=@($Parts | Where-Object { $_ })}
+}
+function New-YumHealthPart {
+    # One gap, startup item or find. The Id is a short checksum: it goes into health-known.json, where no path has to stand.
+    # Numbers in it don't count, so the same gap with another number stays the same one (GitHub #40); a find's path is exact.
+    param([string]$Id,[string]$Name,[switch]$Loose)
+    $x=$(if($Loose){ ConvertTo-YumHealthKey $Id }else{ $Id.ToLowerInvariant() })
+    $sha=[Security.Cryptography.SHA256]::Create(); try{ $h=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($x))) -replace '-','').Substring(0,16).ToLowerInvariant() }finally{ $sha.Dispose() }
+    return [pscustomobject]@{Id=$h;Name=$Name}
 }
 
 function Get-YumHealthNotMade {
@@ -188,14 +197,14 @@ function Get-YumHealthReport {
         $c=@(Get-YumSecurityChecks); $bad=@($c | Where-Object { $_.State -eq 'Bad' }); $warn=@($c | Where-Object { $_.State -eq 'Warning' })
         $no=@($c | Where-Object { $_.PSObject.Properties['NotMade'] -and $_.NotMade })   # 5.29.3 (D-041): no answer is not "on"
         if($no.Count){ New-YumHealthItem 'Security' 'Protection only partly checked' 'Info' ('Not checked: {0}.' -f (($no | ForEach-Object Name) -join ', ')) 'Open Security and press Check again.' 'Security' -NotMade }
-        if($bad.Count){ New-YumHealthItem 'Security' ('{0} protection gap{1}' -f $bad.Count,$(if($bad.Count -eq 1){''}else{'s'})) 'Bad' (($bad | ForEach-Object Name) -join ', ') 'These leave the PC open to attacks. The Security page explains each one and says what to do.' 'Security' -Count $bad.Count }
-        elseif($warn.Count){ New-YumHealthItem 'Security' ('{0} protection setting{1} worth a look' -f $warn.Count,$(if($warn.Count -eq 1){''}else{'s'})) 'Warning' (($warn | ForEach-Object Name) -join ', ') 'Safer if you change them; each one is explained on the Security page.' 'Security' -Count $warn.Count }
+        if($bad.Count){ New-YumHealthItem 'Security' ('{0} protection gap{1}' -f $bad.Count,$(if($bad.Count -eq 1){''}else{'s'})) 'Bad' (($bad | ForEach-Object Name) -join ', ') 'These leave the PC open to attacks. The Security page explains each one and says what to do.' 'Security' -Count $bad.Count -Parts @($bad | ForEach-Object { New-YumHealthPart -Id ([string]$_.Name) -Name ([string]$_.Name) -Loose }) }
+        elseif($warn.Count){ New-YumHealthItem 'Security' ('{0} protection setting{1} worth a look' -f $warn.Count,$(if($warn.Count -eq 1){''}else{'s'})) 'Warning' (($warn | ForEach-Object Name) -join ', ') 'Safer if you change them; each one is explained on the Security page.' 'Security' -Count $warn.Count -Parts @($warn | ForEach-Object { New-YumHealthPart -Id ([string]$_.Name) -Name ([string]$_.Name) -Loose }) }
         elseif(-not $no.Count){ New-YumHealthItem 'Security' 'Protection is on' 'Good' ('{0} checks: antivirus, firewall, administrator prompts and more.' -f $c.Count) '' 'Security' }
     }
     & $add 'Threat check' {
         $all=@(Get-YumThreatFindings); $f=@($all | Where-Object { $_.Severity -in 'High','Medium' }); $no=@($all | Where-Object { $_.Severity -eq 'Unread' })
         if($no.Count){ New-YumHealthItem 'Security' 'Threat check only partly done' 'Info' ('Not checked: {0}.' -f $no[0].What) 'Open Security and press Check again.' 'Security' -NotMade }
-        if($f.Count){ New-YumHealthItem 'Security' ('{0} suspicious startup item{1}' -f $f.Count,$(if($f.Count -eq 1){''}else{'s'})) $(if(@($f | Where-Object { $_.Severity -eq 'High' }).Count){'Bad'}else{'Warning'}) (($f | Select-Object -First 3 | ForEach-Object { $_.What }) -join ', ') 'Something starts from a place malware likes. Look at it on the Security page and scan it with YUMRAM.' 'Security' -Count $f.Count }
+        if($f.Count){ New-YumHealthItem 'Security' ('{0} suspicious startup item{1}' -f $f.Count,$(if($f.Count -eq 1){''}else{'s'})) $(if(@($f | Where-Object { $_.Severity -eq 'High' }).Count){'Bad'}else{'Warning'}) (($f | Select-Object -First 3 | ForEach-Object { $_.What }) -join ', ') 'Something starts from a place malware likes. Look at it on the Security page and scan it with YUMRAM.' 'Security' -Count $f.Count -Parts @($f | ForEach-Object { New-YumHealthPart -Id ('{0}|{1}|{2}' -f $_.Where,$_.What,$_.Path) -Name ([string]$_.What) }) }
         elseif(-not $no.Count){ New-YumHealthItem 'Security' 'Nothing suspicious starts with Windows' 'Good' 'Startup entries, tasks, services, the hosts file and browser policies look normal.' '' 'Security' }
     }
     # 5.27.8 (user: "it should just be our antivirus"): YUMRAM's own scanner and its threat database, no ClamAV.
@@ -203,6 +212,12 @@ function Get-YumHealthReport {
         $ys=Get-YumOwnScanState; $last=$ys.LastScan
         $ti=$null; try{ $ti=Get-YumThreatDbInfo }catch{}
         $age=$null; try{ if($ti -and $ti.Built){ $age=((Get-Date)-[datetime]$ti.Built).TotalDays } }catch{}
+        # 5.28.6 (GitHub #40): finds need a look on the Security page. 5.29.3 (lines 203, 205): for as long as they are still there,
+        # also when the last scan is old or the threat list is missing.
+        if([int]$ys.Found -gt 0){
+            $left=@(); try{ $left=@(Get-YumScanFindsLeft) }catch{}
+            New-YumHealthItem 'Security' ('The last virus scan found {0} thing{1}' -f [int]$ys.Found,$(if([int]$ys.Found -eq 1){''}else{'s'})) 'Warning' $(if($last){'Last scan {0:d}: {1} found.' -f $last,[int]$ys.Found}else{'{0} found.' -f [int]$ys.Found}) 'Open Security to see what was found, then remove it or keep it if you trust it.' 'Security' -Count ([int]$ys.Found) -Parts @($left | ForEach-Object { New-YumHealthPart -Id ('{0}|{1}' -f ($_.Path -replace ' \(PID \d+\)$',''),$_.Threat) -Name ([IO.Path]::GetFileName((Get-YumScanFindHost -Path $_.Path))) })
+        }
         # 5.28.8 (CEO): no threat list yet - said plainly, with Try now (it also retries by itself).
         if($null -eq $ti){
             $hi=New-YumHealthItem 'Security' 'The threat list hasn''t downloaded yet' 'Warning' 'YUMRAM will try again when you''re online.' 'The YUMRAM virus scan is not fully protecting this PC until it arrives. Press Try now.' 'threatdb'
@@ -213,9 +228,8 @@ function Get-YumHealthReport {
             $hi=New-YumHealthItem 'Security' 'YUMRAM''s threat database is old' 'Warning' ('Threat database {0}.' -f $ti.Version) 'Press Update threat database - it downloads today''s malware rules and fingerprints (a few MB).' 'threatdb'
             $hi.ActionText='Update threat database ›'; $hi
         }
-        elseif($null -eq $last -or ((Get-Date)-$last).TotalDays -gt 14){ New-YumHealthItem 'Security' 'No virus scan for a while' 'Warning' $(if($last){'Last scan {0:d}.' -f $last}else{'Never scanned.'}) 'Run a Quick scan on the Security page (a few minutes).' 'Security' }
-        # 5.28.6 (GitHub #40): a recent scan that found something is not "Good" - it needs a look on the Security page.
-        elseif([int]$ys.Found -gt 0){ New-YumHealthItem 'Security' ('The last virus scan found {0} thing{1}' -f [int]$ys.Found,$(if([int]$ys.Found -eq 1){''}else{'s'})) 'Warning' ('Last scan {0:d}: {1} found.' -f $last,[int]$ys.Found) 'Open Security to see what was found, then remove it or keep it if you trust it.' 'Security' -Count ([int]$ys.Found) }
+        elseif($null -eq $last -or ((Get-Date)-$last).TotalDays -gt 14){ New-YumHealthItem 'Security' 'No virus scan for a while' 'Warning' $(if($last){'Last scan {0:d}.' -f $last}else{'No scan has run to its end yet.'}) 'Run a Quick scan on the Security page (a few minutes).' 'Security' }
+        elseif([int]$ys.Found -gt 0){}
         else{ New-YumHealthItem 'Security' 'Virus scan done recently' 'Good' ('Last scan {0:d}: nothing found.' -f $last) '' 'Security' }
     }
     if(-not $Offline){
@@ -350,11 +364,12 @@ function Get-YumHealthItemLegacyKey { param($Item) return ('{0}|{1}' -f [string]
 function Get-YumHealthItemKey { param($Item) return (ConvertTo-YumHealthKey (Get-YumHealthItemLegacyKey $Item)) }
 function Get-YumHealthKnownPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'health-known.json') }
 function Get-YumHealthKnown { try{ $p=Get-YumHealthKnownPath; if([IO.File]::Exists($p)){ $o=Get-Content -LiteralPath $p -Raw | ConvertFrom-Json; return @(@($o) | ForEach-Object { $_ } | Where-Object { $null -ne $_ }) } }catch{}; return @() }
+function Get-YumHealthPartIds { param($Item) if($null -ne $Item -and $Item.PSObject.Properties['Parts']){ foreach($p in @($Item.Parts)){ if($null -ne $p){ if($p -is [string]){ $p }else{ [string]$p.Id } } } } }
 function Set-YumHealthKnown {
     param([Parameter(Mandatory=$true)]$Item,[bool]$Known=$true)
     $k=Get-YumHealthItemKey $Item
     $list=@(Get-YumHealthKnown | Where-Object { (ConvertTo-YumHealthKey ([string]$_.Key)) -ne $k })   # old and new key forms
-    if($Known){ $list+=[pscustomobject]@{Key=$k;Name=[string]$Item.Name;Since=(Get-Date).ToString('o')} }
+    if($Known){ $list+=[pscustomobject]@{Key=$k;Name=[string]$Item.Name;Since=(Get-Date).ToString('o');Parts=@(Get-YumHealthPartIds $Item)} }
     [IO.File]::WriteAllText((Get-YumHealthKnownPath),(ConvertTo-Json -InputObject @($list) -Depth 3),(New-Object Text.UTF8Encoding $false))
 }
 function Set-YumHealthKnownStates {
@@ -366,7 +381,23 @@ function Set-YumHealthKnownStates {
         foreach($n in 'Known','OriginalState','OriginalStateText','OriginalAdvice'){ if($null -eq $i.PSObject.Properties[$n]){ $i | Add-Member -NotePropertyName $n -NotePropertyValue $(if($n -eq 'Known'){$false}elseif($n -eq 'OriginalState'){[string]$i.State}elseif($n -eq 'OriginalAdvice'){[string]$i.Advice}else{[string]$i.StateText}) -Force } }
         $k=Get-YumHealthItemKey $i
         $isProblem=([string]$i.OriginalState -in 'Bad','Warning')
+        # 5.29.3 (line 204): a gap, startup item or find that wasn't there when the line was marked makes it count again. A mark
+        # from an older version doesn't say which ones it was about: the ones there now are taken as marked.
+        $new=@()
         if($isProblem -and $known.ContainsKey($k)){
+            $ids=@(Get-YumHealthPartIds $i)
+            if($ids.Count){
+                if($known[$k].PSObject.Properties['Parts'] -and @($known[$k].Parts).Count){ $had=@(Get-YumHealthPartIds $known[$k]); $new=@($i.Parts | Where-Object { $had -notcontains [string]$_.Id }) }
+                else{
+                    $known[$k] | Add-Member -NotePropertyName Parts -NotePropertyValue $ids -Force
+                    if(-not (Get-Variable YumConfigNotSaved -Scope Script -ValueOnly -ErrorAction SilentlyContinue)){ try{ [IO.File]::WriteAllText((Get-YumHealthKnownPath),(ConvertTo-Json -InputObject @($known.Values) -Depth 3),(New-Object Text.UTF8Encoding $false)) }catch{} }   # the command line saves nothing
+                }
+            }
+        }
+        if($new.Count){
+            $i.Known=$false; $i.State=[string]$i.OriginalState; $i.StateText=[string]$i.OriginalStateText
+            $i.Advice=('{0} You marked an earlier problem of this kind as known. This one is new: {1}.' -f [string]$i.OriginalAdvice,((@($new | ForEach-Object { [string]$_.Name } | Select-Object -Unique)) -join ', ')).Trim()
+        } elseif($isProblem -and $known.ContainsKey($k)){
             if(-not [bool]$i.Known){
                 $since=''; try{ $since=' on {0}' -f ([datetime]$known[$k].Since).ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture) }catch{}
                 $i.Known=$true; $i.State='Info'; $i.StateText='Known problem'

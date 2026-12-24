@@ -631,13 +631,13 @@ function Update-YumClamPanel {
     try{ $ui.ClamUpdate.Style=$ui.ClamUpdate.TryFindResource($(if($dbOld){'PrimaryButton'}else{'GhostButton'})) }catch{}
     $ui.ClamUpdate.Content=$(if($null -eq $ti){'Try now'}elseif($dbOld){'Update threat database now'}else{'Update threat database'})
     $counts=if($ys.Rules){': {0:N0} malware rules, {1:N0} known-malware fingerprints' -f $ys.Rules,$ys.Hashes}elseif($ti){': {0:N0} known-malware fingerprints' -f [int]$ti.Hashes}else{''}
-    $last=if($ys.LastScan){'  Last scan {0:g}: {1:N0} files, {2}.' -f $ys.LastScan,$ys.Files,$(if($ys.Found){'{0} found' -f $ys.Found}else{'nothing found'})}else{''}
+    $last=if($ys.LastScan){'  Last scan {0:g}: {1}{2}.' -f $ys.LastScan,$(if($ys.Files){'{0:N0} files, ' -f $ys.Files}else{''}),$(if($ys.Found){'{0} found' -f $ys.Found}else{'nothing found'})}else{''}
     $db=if($ti -and $dbOld){'  •  threat database {0} is {1:N0} days old - press Update threat database now' -f $ti.Version,[math]::Floor($dbAge)}elseif($ti){'  •  threat database {0}' -f $ti.Version}else{''}
     $rg=''; try{ $rg=Get-YumRansomGuardLineText }catch{}
     # 5.28.8 (CEO): no threat list yet = said first, in plain words, with Try now - never "fully protected".
     $miss=Get-YumThreatDbMissingNote -Info $ti
     $ui.ClamStatus.Text=$(if($miss){('YUMRAM virus scanner - not fully protected yet. {0} Press Try now.{1}{2}' -f $miss,$last,$rg)}else{('YUMRAM virus scanner{0}.{1}{2}{3}' -f $counts,$last,$db,$rg)})
-    $ui.SumClamRun.Text=if($miss){'Threat list missing'}elseif($ys.LastScan){ if($ys.Found){'{0} found' -f $ys.Found}else{'Clean'} }else{'Ready - not run'}
+    $ui.SumClamRun.Text=if($miss){'Threat list missing'}elseif($ys.Found){'{0} found' -f $ys.Found}elseif($ys.LastScan){'Clean'}else{'Ready - not run'}
 }
 
 function Get-YumRansomGuardLineText {
@@ -892,7 +892,8 @@ function Remove-YumVirusTotalCleanFinds {
     $set=@{}; foreach($p in @($Paths)){ if($p){ $set[$p.ToLowerInvariant()]=$true } }
     $before=@($State.ClamFound).Count
     $State.ClamFound=@(@($State.ClamFound) | Where-Object { -not ($_.Data -and $_.Data.PSObject.Properties['Path'] -and $set.ContainsKey(([string]$_.Data.Path).ToLowerInvariant())) })
-    if(@($State.ClamFound).Count -ne $before){ Update-YumSecurityList -State $State; try{ $ys=Get-YumOwnScanState; if($ys -and $ys.LastScan){ Save-YumOwnScanState -Files ([int]$ys.Files) -Found @($State.ClamFound).Count -Rules ([int]$ys.Rules) -Hashes ([int]$ys.Hashes) } }catch{} }
+    Remove-YumLastScanFind -Path @($Paths) -Why 'every scanner at VirusTotal calls it clean'
+    if(@($State.ClamFound).Count -ne $before){ Update-YumSecurityList -State $State; try{ Update-YumClamPanel -State $State }catch{} }
 }
 
 function Start-YumVirusTotalAfterScan {
@@ -1402,7 +1403,7 @@ function Invoke-YumSecurityAction {
                 $pidN=0; if([string]$r.Data.Path -match '\(PID (\d+)\)'){ $pidN=[int]$Matches[1] }
                 $res=Stop-YumMemoryFindProcess -ProcessId $pidN -ExePath (([string]$r.Data.Path -split '>')[0])
                 $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
-                if($res.Success){ $State.ClamFound=@($State.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$r.Data.Path }); Update-YumSecurityList -State $State; try{ Show-YumToast -Text ([string]$res.Message) }catch{} }
+                if($res.Success){ Remove-YumLastScanFind -Path ([string]$r.Data.Path) -Why 'the program was ended'; $State.ClamFound=@($State.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$r.Data.Path }); Update-YumSecurityList -State $State; try{ Update-YumClamPanel -State $State }catch{}; try{ Show-YumToast -Text ([string]$res.Message) }catch{} }
             }
             'quarantine' {
                 $qs=''; $qi=''; if($r.Data.PSObject.Properties['Sha256']){ $qs=[string]$r.Data.Sha256 }; if($r.Data.PSObject.Properties['FileId']){ $qi=[string]$r.Data.FileId }   # 5.28.4 (#15): only the exact file the scan found
@@ -1414,7 +1415,7 @@ function Invoke-YumSecurityAction {
                     $o=@($res | Where-Object { $_ -and $_.PSObject.Properties['Success'] } | Select-Object -Last 1)
                     if(-not $o.Count){ $st.Ui.Details.Text='Not moved: YUMRAM could not finish. Try again.'; return }
                     $o=$o[0]; $st.Ui.Details.Text=[string]$o.Message; $st.Message=[string]$o.Message
-                    if($o.Success){ $st.ClamFound=@($st.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$o.Find }); $st.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $st; try{ Show-YumToast -Text 'Moved to quarantine' }catch{} }
+                    if($o.Success){ $st.ClamFound=@($st.ClamFound | Where-Object { [string]$_.Data.Path -ne [string]$o.Find }); $st.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $st; try{ Update-YumClamPanel -State $st }catch{}; try{ Show-YumToast -Text 'Moved to quarantine' }catch{} }
                 }
             }
             'restore' {
@@ -1548,7 +1549,7 @@ function Invoke-YumClamBackground {
                 Set-YumClamAvState -Values @{WeeklyTry=(Get-Date).ToString('o')}
                 $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='';Cancel=$false;Kind='Quick';Found=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})
                 try{ Show-YumToast -Text 'YUMRAM weekly quick scan started (in the background)' }catch{}
-                & $start 'weekly' { param($a) Invoke-YumOwnScan -Targets (Get-YumClamScanTargets -Kind Quick) -Shared $a.Shared -Memory } @{Shared=$sh}
+                & $start 'weekly' { param($a) Invoke-YumOwnScan -Targets (Get-YumClamScanTargets -Kind Quick) -Shared $a.Shared -Memory -Whole } @{Shared=$sh}
                 return
             }
         }
@@ -2030,7 +2031,7 @@ function Start-YumClamOperation {
         $c=$s.Tag; $st=$c.State
         if(-not $c.Handle.IsCompleted){ try{ & $c.Tick $st $c.Shared }catch{}; return }
         $s.Stop()
-        $res=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1; if($null -eq $res){ $res=[pscustomobject]@{Success=$false;Message='it stopped without an answer.';Found=@();Files=0;Log=''} } }catch{ $res=[pscustomobject]@{Success=$false;Message=(ConvertTo-YumPlainError $_)} }
+        $res=$null; try{ $res=$c.Ps.EndInvoke($c.Handle) | Select-Object -Last 1; if($null -eq $res){ $res=[pscustomobject]@{Success=$false;Message='it stopped without an answer.';Found=@();Files=0;Log=''} } }catch{ $res=[pscustomobject]@{Success=$false;Message=(ConvertTo-YumPlainError $_);Found=@();Files=0;Log=''} }
         try{ $c.Ps.Dispose() }catch{}
         $st.Busy=$false; $st.ClamOp=''; $st.Progress=$null
         try{ & $c.Done $st $res }catch{ try{Write-YumLogException -Context 'ClamAV page update failed' -Exception $_.Exception}catch{} }
@@ -2045,6 +2046,19 @@ function Start-YumClamDbUpdate {
     Start-YumClamOperation -State $State -Op 'update' -Shared $sh -Work { param($a,$S) $r=Update-YumThreatDb; if($r.Success){ Set-YumClamAvState -Values @{ThreatDbChecked=(Get-Date).ToString('o')} }; $r } -Tick { param($st,$S) $st.Ui.ClamStatus.Text=[string]$S.Step; $st.Ui.Details.Text=[string]$S.Step } -Done { param($st,$r) $st.Message=('Virus list: {0}' -f $r.Message); $st.Ui.Details.Text=$st.Message }
 }
 
+function Get-YumEarlierFindRows {
+    # 5.29.3 (line 203): the rows listed before a scan that stay after it: none after a Quick or Full scan that ran to its end,
+    # otherwise all that are still there and were not found again.
+    param($Result,[object[]]$Rows=@(),[object[]]$Earlier=@())
+    if($Result.PSObject.Properties['Whole'] -and $Result.Whole){ return }
+    $again=@($Rows | Where-Object { $_ } | ForEach-Object { [string]$_.Data.Path })
+    foreach($x in @($Earlier | Where-Object { $_ })){
+        $p=[string]$x.Data.Path; if($again -contains $p){ continue }
+        $h=Get-YumScanFindHost -Path $p
+        if(($x.Data.PSObject.Properties['Layer'] -and [string]$x.Data.Layer -eq 'memory') -or ($h -and [IO.File]::Exists($h))){ $x }
+    }
+}
+
 function Start-YumClamScanRun {
     param([hashtable]$State,[ValidateSet('Quick','Full','Folder')][string]$Kind,[string]$Folder)
     # 5.28.4: one scan at a time - starting another used to relabel the running scan and clear its finds.
@@ -2055,11 +2069,11 @@ function Start-YumClamScanRun {
     $targets=@(if($Kind -eq 'Quick'){ 'Quick' }else{ Get-YumClamScanTargets -Kind $Kind -Folder $Folder })
     if(-not $targets.Count){ $State.Ui.Details.Text='Nothing to scan.'; return }
     $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='Starting…';Cancel=$false;Kind=$Kind;Found=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))})
-    $State.ClamFound=@()
+    $State['EarlierFound']=@($State.ClamFound); $State.ClamFound=@()
     $label=switch($Kind){'Quick'{'Quick scan'};'Full'{'Full scan'};default{'Scan of '+$Folder}}
     $State.ClamLabel=$label
     $State.ScanEngineName='YUMRAM'
-    $work={ param($a,$S) if($S.Kind -eq 'Quick'){ $S.Phase='Finding programs that start with Windows…'; $a=@(Get-YumClamScanTargets -Kind Quick) }; Invoke-YumOwnScan -Targets $a -Shared $S -Memory:($S.Kind -eq 'Quick') }
+    $work={ param($a,$S) if($S.Kind -eq 'Quick'){ $S.Phase='Finding programs that start with Windows…'; $a=@(Get-YumClamScanTargets -Kind Quick) }; Invoke-YumOwnScan -Targets $a -Shared $S -Memory:($S.Kind -eq 'Quick') -Whole:($S.Kind -in 'Quick','Full') }
     Start-YumClamOperation -State $State -Op 'scan' -Shared $sh -Argument $targets -Work $work -Tick {
         param($st,$S) $ui=$st.Ui
         $secs=[int]((Get-Date)-[datetime]$(if($S['Started']){$S.Started}else{Get-Date})).TotalSeconds
@@ -2069,8 +2083,8 @@ function Start-YumClamScanRun {
         if($S.Found.Count -ne @($st.ClamFound).Count){ $st.ClamFound=@($S.Found | ForEach-Object { New-YumScanFindRow -Find $_ -Engine $st.ScanEngineName }); Update-YumSecurityList -State $st }
     } -Done {
         param($st,$r)
-        $st.ClamFound=@(@($r.Found) | ForEach-Object { New-YumScanFindRow -Find $_ -Engine $st.ScanEngineName })
-        $n=@($st.ClamFound).Count
+        $rows=@(@($r.Found) | ForEach-Object { New-YumScanFindRow -Find $_ -Engine $st.ScanEngineName }); $n=$rows.Count
+        $st.ClamFound=@($rows+@(Get-YumEarlierFindRows -Result $r -Rows $rows -Earlier @($st['EarlierFound'])))
         $skip=0; try{ $skip=[int]$r.Errors }catch{}
         # 5.28.4 (GitHub #11): files read only in part are named, never counted as clean.
         $part=0; try{ if($r.PSObject.Properties['Coverage'] -and $r.Coverage){ $part=[int]$r.Coverage.Partly } }catch{}
@@ -2085,9 +2099,9 @@ function Start-YumClamScanRun {
         Update-YumSecurityList -State $st
         if($n){ try{ $st.Ui.Items.SelectedItem=$st.ClamFound[0] }catch{} }
         try{ Start-YumVirusTotalAfterScan -State $st -Found @($r.Found) }catch{}   # 5.28.5: with the user's own key
-        try{ Save-YumOwnScanState -Files ([int]$r.Files) -Found $n -Rules ([int]$r.Rules) -Hashes ([int]$r.Hashes) }catch{}
+        try{ if($r.PSObject.Properties['Whole'] -and $r.Whole){ Save-YumOwnScanState -Files ([int]$r.Files) -Found $n -Rules ([int]$r.Rules) -Hashes ([int]$r.Hashes) } }catch{}
         try{ $k=$st['ClamShared']; if($k -and [string]$k.Kind -in 'Quick','Full' -and -not $k.Cancel){ Set-YumClamAvState -Values @{LastRealScan=(Get-Date).ToString('o')} } }catch{}   # 5.25.1: the weekly scan counts from here
-        try{ Show-YumToast -Text $(if($n){'{2} found {0} threat{1}' -f $n,$(if($n -eq 1){''}else{'s'}),$st.ScanEngineName}elseif($miss){'{0}: nothing found, but the threat list hasn''t downloaded yet' -f $st.ScanEngineName}else{'{0}: nothing found' -f $st.ScanEngineName}) }catch{}
+        try{ Show-YumToast -Text $(if([string]$r.Message -eq 'Stopped.'){ if($n){'Scan stopped. {0} found so far. Not everything was checked.' -f $n}else{'Scan stopped. Not everything was checked.'} }elseif($r.Message){[string]$st.Message}elseif($n){'{2} found {0} threat{1}' -f $n,$(if($n -eq 1){''}else{'s'}),$st.ScanEngineName}elseif($miss){'{0}: nothing found, but the threat list hasn''t downloaded yet' -f $st.ScanEngineName}else{'{0}: nothing found' -f $st.ScanEngineName}) }catch{}
     }
 }
 

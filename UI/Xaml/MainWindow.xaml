@@ -567,8 +567,8 @@
                   <CheckBox x:Name="AutoClean" Content="Light RAM clean when a game is noticed" ToolTip="Only while Automatic care is on. Runs after YUMRAM notices a game that is already running (a normal, light clean). To prepare memory BEFORE a game starts, use Play a game with YUMRAM."/>
                   <TextBlock Text="Game CPU priority" Style="{StaticResource Caption}" Margin="0,10,0,6"/>
                   <ComboBox x:Name="PriorityBox" AutomationProperties.Name="Game CPU priority">
-                    <ComboBoxItem Content="Keep existing"/>
-                    <ComboBoxItem Content="Normal (default)"/>
+                    <ComboBoxItem Content="Keep existing (default)"/>
+                    <ComboBoxItem Content="Normal"/>
                     <ComboBoxItem Content="Above normal (game preference)"/>
                     <ComboBoxItem Content="High (advanced)"/>
                   </ComboBox>

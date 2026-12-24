@@ -142,7 +142,7 @@
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="StartWithWindows" Content="Start YUMRAM when I sign in to Windows" Margin="0"/>
             <CheckBox x:Name="StartMonitoringAutomatically" Content="Start looking after memory as soon as YUMRAM opens" Style="{StaticResource Gap}"/>
-            <CheckBox x:Name="CloseToBackground" Content="The X button keeps YUMRAM running in the background" Style="{StaticResource Gap}" ToolTip="On: closing the window hides it and YUMRAM keeps protecting your RAM and games. Right-click the tray icon (near the clock) and choose Exit YUMRAM to quit fully."/>
+            <CheckBox x:Name="CloseToBackground" Content="The X button keeps YUMRAM running in the background" Style="{StaticResource Gap}" ToolTip="On: closing the window hides it, and YUMRAM stays open. Right-click the tray icon (near the clock) and choose Exit YUMRAM to quit fully."/>
             <TextBlock Text="To quit fully: right-click the tray icon near the clock and choose Exit YUMRAM. Recommended: on." Style="{StaticResource Detail}"/>
             <CheckBox x:Name="MinimizeToTray" Content="Minimize to the notification area instead of the taskbar" Style="{StaticResource Gap}"/>
             <CheckBox x:Name="MiniBarOnMinimize" Content="Minimize or close to a small floating bar (RAM, CPU, GPU, disk)" Style="{StaticResource Gap}" ToolTip="The bar stays on top and can be dragged anywhere. Its – button hides it to the tray icon near the clock (it may be under the ^ arrow)."/>
@@ -349,7 +349,7 @@
             <TextBlock Text="Needs YUMRAM to run as administrator. Off by default." Style="{StaticResource Detail}"/>
             <Grid Style="{StaticResource Row}" Margin="0,20,0,18"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="Game CPU priority" Style="{StaticResource RowLabel}"/><TextBlock Text="CPU scheduling only; this does not add RAM or GPU power." Style="{StaticResource RowHint}"/></StackPanel>
-              <ComboBox x:Name="GamePriority" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Game CPU priority"><ComboBoxItem Content="Keep existing"/><ComboBoxItem Content="Normal (default)"/><ComboBoxItem Content="Above normal (game preference)"/><ComboBoxItem Content="High (advanced)"/></ComboBox></Grid>
+              <ComboBox x:Name="GamePriority" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Game CPU priority"><ComboBoxItem Content="Keep existing (default)"/><ComboBoxItem Content="Normal"/><ComboBoxItem Content="Above normal (game preference)"/><ComboBoxItem Content="High (advanced)"/></ComboBox></Grid>
             <Border Style="{StaticResource Inset}">
               <StackPanel>
                 <CheckBox x:Name="GamePowerMode" Content="Gaming power mode: use a faster Windows power plan while I play, and put my plan back after" Margin="0"/>
@@ -421,7 +421,7 @@
               <TextBlock Text="Game tips file: off (you turned it off before)." Style="{StaticResource Detail}" VerticalAlignment="Center" Margin="0,0,10,0"/>
               <Button x:Name="PrivacyTipsTurnOn" Content="Turn on" Style="{StaticResource GhostButton}" AutomationProperties.Name="Turn the game tips file on"/>
             </WrapPanel>
-            <TextBlock Text="The VPN, speed tests, DNS test, VirusTotal look-ups and Report a problem go online only when you use them. The privacy policy says more about them." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <TextBlock Text="The privacy policy says more about the VPN, speed tests, DNS test, VirusTotal look-ups and Report a problem." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <TextBlock Text="Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC. Of these, only what you choose to share (your game results) or put in a report yourself is sent. The VPN's settings, key and log are in C:\ProgramData\YUMRAM." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <WrapPanel Margin="0,14,0,0">
               <Button x:Name="GoUpdates" Content="Update settings" Style="{StaticResource GhostButton}" Margin="0,0,8,0"/>
