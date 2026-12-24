@@ -46,7 +46,7 @@ Committed locally, waiting for the weekly push:
 
 ### Filed after 5.28.9 shipped (CEO, 2026-12-14)
 
-- [ ] **On or after 2026-12-23: remove the logging correction from Docs/SHARED-DATA.md** (CEO, 2026-12-15). The note
+- [x] **On or after 2026-12-23: remove the logging correction from Docs/SHARED-DATA.md** (CEO, 2026-12-15). The note
   under "3. What is never stored" says Cloudflare request logging was on until 2026-12-15 00:33 UTC; the kept entries
   are gone 7 days later. Remove the note and its comment line, nothing else.
 - [x] **Reproducible release builds** (about 2-3 h). Building the same commit twice gives different files today, so the

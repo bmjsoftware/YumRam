@@ -56,7 +56,7 @@ and only until your own PC has measured games — your own measurements always w
 ## For the maintainer
 
 ### Privacy: who sees what
-- **Owner only:** each person's shared results. They live only in the results server's Cloudflare KV store. 5.28.9: the
+- **Owner only:** each person's shared results. They live in the results server's Cloudflare KV store. 5.28.9: the
   server itself never serves them (no export); the owner reads the store through Cloudflare's KV API with an API token
   that has only "Workers KV Storage: Read" (`Tools\Show-CommunityGames.ps1`). Saved copies and spreadsheets stay outside
   the repository and are never committed (`.gitignore` also blocks `yumram-results*.json`, `results-export*.json`,
@@ -101,7 +101,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-CommunityKnowled
 git add Community/cpu-community.json; git commit -m "Community results update"; git push
 ```
 
-The server stores only the cleaned JSON and deletes it at the end of the day it arrived plus 2 years (every expiry is
+The server stores the cleaned JSON and deletes it at the end of the day it arrived plus 2 years. Once a day it also adds
+the day's results to the month's record, which is deleted 2 years after its newest result (every expiry is
 set to the end of a UTC day, so nothing stored shows a time of day); the IP address is never stored (it is hashed
 with that day's own random salt, which is deleted at the end of the next UTC day like the counters, only
 to limit each address to 30 submissions a day). Each accepted submission also rewrites one key, "pulse", with a
