@@ -35,7 +35,7 @@ try{
     Assert-That ([string](& $su 'TargetFolder' @([string]"$t\shared")) -eq "$t\shared\YUMRAM" -and [string](& $su 'TargetFolder' @([string]"$t\shared\")) -eq "$t\shared\YUMRAM") 'Other things there: its own folder.'
     Assert-That ([string](& $su 'TargetFolder' @([string]([IO.Path]::GetPathRoot($t)))) -eq (Join-Path ([IO.Path]::GetPathRoot($t)) 'YUMRAM')) 'Never right on a drive.'
     foreach($same in "$t\own place","$t\damaged","$t\empty","$t\not there yet"){ Assert-That ([string](& $su 'TargetFolder' @([string]$same)) -eq $same) ('Used itself: {0}' -f $same) }
-    Assert-That ([IO.File]::ReadAllText("$repo\Launcher\YumramSetup.cs") -match '(?s)dir = TargetFolder\(dir\);.*path\.Text = TargetFolder\(path\.Text\);') 'The quiet setup and the window both use it.'
+    Assert-That ([IO.File]::ReadAllText("$repo\Launcher\YumramSetup.cs") -match '(?s)dir = TargetFolder\(dir\);.*real = TargetFolder\(path\.Text\);.*!SameFolder\(have, real\).*path\.Text = real;') 'The quiet setup and the window both use it.'
     Assert-That ([bool](& $su 'SameFolder' @([string]"$t\own place\",[string]"$t\OWN PLACE")) -and -not [bool](& $su 'SameFolder' @([string]"$t\a",[string]"$t\b"))) 'The same folder, written differently, is the same.'
     & $put "$t\own place\config.json" '{ "UpdateCheckEnabled": false, "EnableOnlineResearch": true, "OnlineLookupsOptIn5288": true }'
     & $put "$t\before 5288\config.json" '{ "UpdateCheckEnabled": true, "EnableOnlineResearch": true }'
@@ -50,6 +50,10 @@ try{
         Assert-That ($upd.Checked -and -not $res.Checked) 'New folder: the normal choices.'
         $path.Text="$t\own place"; Assert-That (-not $upd.Checked -and $res.Checked) 'The folder with a YUMRAM: its choices.'
         Assert-That (@($form.Controls | Where-Object { $_.Text -eq 'Install to (YUMRAM is already here and will be updated)' }).Count -eq 1) 'The window says that YUMRAM is there.'
+        # The line under the folder field says where YUMRAM really goes, and nothing covers it.
+        $where=& $f 'where'; $leave={ [void]$path.GetType().GetMethod('OnLeave',$npi).Invoke($path,[object[]]@([EventArgs]::Empty)) }
+        $path.Text="$t\shared"; & $leave; Assert-That ($where.Text -eq "This folder has other things in it, so YUMRAM gets its own folder: $t\shared\YUMRAM") ('Shared folder: {0}' -f $where.Text)
+        $path.Text="$t\own place"; & $leave; Assert-That ($where.Text -eq "YUMRAM will be installed in $t\own place" -and @($form.Controls | Where-Object { $_ -ne $where -and $_.Bounds.IntersectsWith($where.Bounds) }).Count -eq 0) ('Own folder: {0}' -f $where.Text)
         $path.Text="$t\new"; $upd.GetType().GetMethod('OnClick',$npi).Invoke($upd,[object[]]@([EventArgs]::Empty))
         Assert-That (-not $upd.Checked) 'Unticked by the person.'
         $path.Text="$t\before 5288"; Assert-That (-not $upd.Checked -and -not $res.Checked) 'A choice made in the window stays when the folder changes.'

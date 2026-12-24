@@ -35,13 +35,13 @@ static class YumramSetup
     [STAThread]
     static int Main(string[] args)
     {
-        bool silent = false, shortcuts = true, register = true, launch = true; int look = 60;
+        bool silent = false, shortcuts = true, register = true, launch = true, asked = false; int look = 60;
         var off = new System.Collections.Generic.List<string>();
         string dir = InstalledFolder() ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\YUMRAM");
         foreach (var a in args)
         {
             if (a.Equals("/S", StringComparison.OrdinalIgnoreCase)) silent = true;
-            else if (a.StartsWith("/D=", StringComparison.OrdinalIgnoreCase)) dir = a.Substring(3).Trim('"');
+            else if (a.StartsWith("/D=", StringComparison.OrdinalIgnoreCase)) { dir = a.Substring(3).Trim('"'); asked = true; }
             else if (a.Equals("/NoShortcuts", StringComparison.OrdinalIgnoreCase)) shortcuts = false;
             else if (a.Equals("/NoRegister", StringComparison.OrdinalIgnoreCase)) register = false;
             else if (a.Equals("/NoLaunch", StringComparison.OrdinalIgnoreCase)) launch = false;
@@ -56,7 +56,7 @@ static class YumramSetup
         {
             // A silent upgrade without switches keeps the choices already made; each switch turns its feature off.
             // /NoLaunch: a YUMRAM that was open and had to close for the upgrade is opened again all the same (5.29.3).
-            try { Install(dir, shortcuts, false, register); if (off.Count > 0) WriteChoices(dir, off.Contains(ChoiceKeys[0]) ? false : (bool?)null, off.Contains(ChoiceKeys[1]) ? false : (bool?)null, off.Contains(ChoiceKeys[2]) ? false : (bool?)null); if (launch || (ClosedRunning && File.Exists(Path.Combine(dir, "YUMRAM.exe")))) Start(dir);
+            try { Install(dir, shortcuts, false, register); if (asked) Console.WriteLine("Installed in " + dir); if (off.Count > 0) WriteChoices(dir, off.Contains(ChoiceKeys[0]) ? false : (bool?)null, off.Contains(ChoiceKeys[1]) ? false : (bool?)null, off.Contains(ChoiceKeys[2]) ? false : (bool?)null); if (launch || (ClosedRunning && File.Exists(Path.Combine(dir, "YUMRAM.exe")))) Start(dir);
                 // Nobody opens YUMRAM now (winget), so nothing would tell that its program file went a moment later (line 182, D-068).
                 if (!launch && !StaysThere(Path.Combine(dir, "YUMRAM.exe"), look)) { Console.Error.WriteLine(AfterFinish(dir, false)); return FileGone; }
                 return 0; }
@@ -99,6 +99,12 @@ static class YumramSetup
             return Path.Combine(full, "YUMRAM");
         }
         catch { return dir; }   // Install says what is wrong with it
+    }
+    // Under the folder field, before Install is pressed (WORDS-LOST-FILES-QA, part 2).
+    internal static string WhereText(string typed)
+    {
+        string real = TargetFolder(typed);
+        return (real == typed ? "YUMRAM will be installed in " : "This folder has other things in it, so YUMRAM gets its own folder: ") + real;
     }
     internal static bool SameFolder(string a, string b)
     {
@@ -336,7 +342,7 @@ static class YumramSetup
     class SetupForm : Form
     {
         public int Result = 1;
-        TextBox path; CheckBox desktop, launch, updates, research; Button go, cancel; Label status;
+        TextBox path; CheckBox desktop, launch, updates, research; Button go, cancel; Label status, where; string whereFor;
         bool updatesSet, researchSet;   // ticked or unticked by the person: a change of folder leaves it
         public SetupForm(string dir)
         {
@@ -349,7 +355,9 @@ static class YumramSetup
             var lbl = new Label { Text = FolderLabel(dir), AutoSize = true, Location = new Point(26, 136) };
             path = new TextBox { Text = dir, Location = new Point(26, 158), Size = new Size(380, 26), BackColor = Color.FromArgb(36, 26, 48), ForeColor = ForeColor, BorderStyle = BorderStyle.FixedSingle };
             var browse = new Button { Text = "Browse...", Location = new Point(414, 156), Size = new Size(80, 28), FlatStyle = FlatStyle.Flat };
-            browse.Click += (s, e) => { using (var fb = new FolderBrowserDialog { SelectedPath = path.Text }) if (fb.ShowDialog(this) == DialogResult.OK) path.Text = PickedFolder(fb.SelectedPath); };
+            browse.Click += (s, e) => { using (var fb = new FolderBrowserDialog { SelectedPath = path.Text }) if (fb.ShowDialog(this) == DialogResult.OK) { path.Text = PickedFolder(fb.SelectedPath); ShowWhere(); } };
+            where = new Label { AutoSize = false, Size = new Size(468, 36), Location = new Point(26, 188), ForeColor = Color.FromArgb(190, 180, 205) };
+            path.Leave += (s, e) => ShowWhere();
             desktop = new CheckBox { Text = "Desktop shortcut", Checked = true, AutoSize = true, Location = new Point(26, 198) };
             launch = new CheckBox { Text = "Start YUMRAM when setup finishes", Checked = true, AutoSize = true, Location = new Point(26, 224) };
             // Privacy (issue #9): what contacts a service on its own, switchable before YUMRAM first runs.
@@ -379,17 +387,23 @@ static class YumramSetup
                     if (trouble != null) MessageBox.Show(this, trouble, "YUMRAM Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     Close(); return;
                 }
-                string have = InstalledFolder();
-                if (have != null && !SameFolder(have, path.Text) && MessageBox.Show(this, "YUMRAM is already installed in\n" + have + "\n\nThis sets up a second copy in\n" + path.Text + "\n\nThe second copy has its own settings, not the ones you have now. The Start menu and Settings > Apps will open that one; the first copy stays in its folder.\n\nSet up a second copy?", "YUMRAM Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                // Enter in the folder field: the line under it wasn't there yet, so it comes first when YUMRAM goes somewhere else.
+                bool seen = whereFor == path.Text; ShowWhere();
+                string have = InstalledFolder(), real = TargetFolder(path.Text);
+                if (!seen && real != path.Text) return;
+                if (have != null && !SameFolder(have, real) && MessageBox.Show(this, "YUMRAM is already installed in\n" + have + "\n\nThis sets up a second copy in\n" + real + "\n\nThe second copy has its own settings, not the ones you have now. The Start menu and Settings > Apps will open that one; the first copy stays in its folder.\n\nSet up a second copy?", "YUMRAM Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 go.Enabled = false; cancel.Enabled = false; path.Enabled = false; browse.Enabled = false;
-                path.Text = TargetFolder(path.Text);
+                path.Text = real; ShowWhere();
                 status.ForeColor = Color.FromArgb(240, 232, 248); status.Text = HasYumram(path.Text) ? "Installing... YUMRAM closes for this if it is open." : "Installing..."; Refresh();
                 try { Install(path.Text, true, desktop.Checked, true); WriteChoices(path.Text, updates.Checked, research.Checked, null); status.ForeColor = Color.FromArgb(134, 239, 172); status.Text = "Installed. YUMRAM is in the Start menu and in Settings > Apps."; go.Text = "Finish"; go.Enabled = true; }
                 catch (Exception ex) { Problem(ex.Message); go.Enabled = true; cancel.Enabled = true; path.Enabled = true; browse.Enabled = true; }
             };
-            Controls.AddRange(new Control[] { title, sub, lbl, path, browse, desktop, launch, priv, updates, research, note, policy, status, go, cancel });
+            foreach (Control c in new Control[] { desktop, launch, priv, updates, research, note, policy, status, go, cancel }) c.Top += 36;
+            ClientSize = new Size(ClientSize.Width, ClientSize.Height + 36); ShowWhere();
+            Controls.AddRange(new Control[] { title, sub, lbl, path, browse, where, desktop, launch, priv, updates, research, note, policy, status, go, cancel });
             AcceptButton = go; CancelButton = cancel;
         }
+        void ShowWhere() { whereFor = path.Text; where.Text = WhereText(path.Text); }
         // The whole message is readable: the window grows with it.
         internal void Problem(string why)
         {
