@@ -130,6 +130,7 @@ function Update-YumTray {
         }
         $state=if($null -ne $script:Yum.TelemetryTimer){'monitoring'}else{'paused'}
         $text=('YUMRAM: {0}% used, {1:N1} GB free ({2})' -f $p,$AvailableGB,$state)
+        if([int]$script:Yum['OwnExeGone'] -ge 2){ $text=('YUMRAM.exe is missing - {0}% RAM used' -f $p) }   # 5.29.3 (Invoke-YumOwnExeWatch)
         if([string]$script:Yum['VpnNoAnswer']){ $text=('YUMRAM: VPN not answering - {0}% RAM used' -f $p) }   # 5.28.9 (GitHub #60)
         if($text.Length -gt 63){$text=$text.Substring(0,63)}   # NotifyIcon.Text limit on .NET Framework
         if($icon.Text -ne $text){$icon.Text=$text}
@@ -329,14 +330,14 @@ function Invoke-YumOwnExeWatch {
     if([int]$y['OwnExeGone'] -ne 2){ return }
     Write-YumLog 'YUMRAM.exe is missing from YUMRAM''s folder. YUMRAM goes on; the person was told.'
     Show-YumOverviewBox -Name 'ExeBanner' -On $true
-    Show-YumTrayNotice -Title 'YUMRAM' -Text 'YUMRAM.exe is missing. YUMRAM keeps running until you close it. Click to see what to do.' -Warning -OnClick 'overview'
+    Show-YumTrayNotice -Title 'YUMRAM.exe is missing' -Text 'YUMRAM keeps running until you close it. After that, it can''t be opened from its icon. Click to see what to do.' -Warning -OnClick 'overview'
 }
 function Confirm-YumExitWithoutExe {
     # Closing by hand while YUMRAM.exe is missing asks first; "Keep it open" is the default. An update, the setup, a restart and
     # Windows shutting down don't ask.
     param([scriptblock]$Ask={ param($Text) (Show-YumConfirmOption -Title 'YUMRAM' -Heading $Text -OkText 'Close anyway' -CancelText 'Keep it open' -Warning -DefaultCancel).Ok })
     if(-not (Test-YumOwnExeMissing)){ return $true }
-    return [bool](& $Ask 'YUMRAM.exe is missing, so YUMRAM can''t be opened again after you close it. Close it anyway?')
+    return [bool](& $Ask 'YUMRAM.exe is missing, so YUMRAM can''t be opened from its icon after you close it. Close it anyway?')
 }
 function Invoke-YumUnfinishedUpdateWatch {
     # 5.29.3 (D-048, D-065): an update that never landed is said at YUMRAM's next start, after one try. Not when an update that
@@ -354,10 +355,12 @@ function Invoke-YumUnfinishedUpdateWatch {
     $head='The update to YUMRAM {0} didn''t finish.' -f $v; $first='You still have version {0}, and your settings are unchanged.' -f $have
     if($null -ne $y.Ui['UnfinishedBanner']){
         $y.Ui.UnfinishedTitle.Text=$head
-        $y.Ui.UnfinishedText.Text=$first+' YUMRAM was closed until now, so it did nothing in that time.'+"`n`n"+'You can try the update again. If it breaks off again, look in Windows Security, under "Protection history". If an entry there names YUMRAM, leave Windows Security on, don''t press Allow, and tell us the name it shows.'
+        $y.Ui.UnfinishedText.Text=$first+"`n`n"+'You can try the update again. If it breaks off again, look in Windows Security, under "Protection history". If an entry there names YUMRAM, leave Windows Security on, don''t press Allow, and tell us the name it shows.'
         Show-YumOverviewBox -Name 'UnfinishedBanner' -On $true
     }
-    Show-YumTrayNotice -Title 'YUMRAM' -Text ($head+' '+$first) -Warning -OnClick 'overview'
+    # The message near the clock only when the window isn't on the screen: the box says it already.
+    $seen=$false; try{ $seen=([bool]$y.Window.IsVisible -and $y.Window.WindowState -ne [System.Windows.WindowState]::Minimized) }catch{}
+    if(-not $seen){ Show-YumTrayNotice -Title 'The last update didn''t finish' -Text ($head+' '+$first) -Warning -OnClick 'overview' }
 }
 
 function Remove-YumTray {

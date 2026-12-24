@@ -224,7 +224,7 @@
         <Border x:Name="ExeBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Warning}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
           <StackPanel>
             <TextBlock Text="YUMRAM.exe is missing from YUMRAM's folder." FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <TextBlock Text="YUMRAM keeps running until you close it. After that it can't be opened again." Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+            <TextBlock Text="YUMRAM keeps running until you close it. After that, it can't be opened from its icon." Style="{StaticResource Caption}" TextWrapping="Wrap"/>
             <TextBlock Text="Look in Windows Security, under &quot;Protection history&quot;, whether an entry names YUMRAM." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"><Run FontWeight="SemiBold" Text="If there is one:"/><Run Text=" leave Windows Security on, don't press Allow, and don't restore anything. Tell us the name it shows, with &quot;Report a problem&quot; on the About page."/></TextBlock>
             <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"><Run FontWeight="SemiBold" Text="If there is none:"/><Run Text=" run YUMRAM's setup again. It puts the file back and keeps your settings."/></TextBlock>

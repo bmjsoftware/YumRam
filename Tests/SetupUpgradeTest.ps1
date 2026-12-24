@@ -118,7 +118,7 @@ try{
     # Line 182: "Finish" in the setup's window when YUMRAM.exe is gone, or can't be started.
     $say={ param([bool]$Start) [string](& $su 'AfterFinish' @([string]$d,$Start)) }
     Assert-That ((& $say $false) -eq '') 'The file is there and nothing is to be opened: nothing to say.'
-    Assert-That ((& $say $true) -match "Windows didn't open YUMRAM") 'A start that fails is said in the setup, not by Windows'' error window.'   # a made-up file, Windows can't run it
+    Assert-That ((& $say $true) -match "Windows didn't open YUMRAM: \S.*\n\nPlease try to open YUMRAM yourself\.") 'A start that fails is said in the setup, not by Windows'' error window.'   # a made-up file, Windows can't run it
     Remove-Item -LiteralPath "$d\YUMRAM.exe"
     foreach($s in $true,$false){ $x=& $say $s; Assert-That ($x -match 'YUMRAM\.exe is no longer' -and $x -match 'Protection history' -and $x -match 'run this setup again' -and $x -notmatch '(?i)Windows Security (has )?(removed|deleted|took|blocked)') 'Gone: said, with both ways on, and nobody is named as a fact.' }
     Assert-That ([IO.File]::ReadAllText("$repo\Launcher\YumramSetup.cs") -match 'string trouble = AfterFinish\(path\.Text, launch\.Checked\)') '"Finish" uses it.'

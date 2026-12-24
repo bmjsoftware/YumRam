@@ -311,8 +311,7 @@ static class YumramSetup
         string exe = Path.Combine(dir, "YUMRAM.exe"), why = null;
         if (start && File.Exists(exe)) { try { Start(dir); } catch (Exception ex) { why = ex.Message; } }
         if (!File.Exists(exe)) return "Setup finished, but YUMRAM.exe is no longer in YUMRAM's folder, so YUMRAM can't be opened. Look in Windows Security, under \"Protection history\". If an entry names YUMRAM, leave Windows Security on, don't press Allow, and tell us the name it shows. If there is none, run this setup again.";
-        // Stand-in words until QA's are here: the file is there, but Windows didn't start it.
-        return why == null ? null : "Setup finished, but Windows didn't open YUMRAM: " + why;
+        return why == null ? null : "Setup finished, but Windows didn't open YUMRAM: " + why + "\n\nPlease try to open YUMRAM yourself. If that doesn't work either, tell us what Windows says.";
     }
     public static void Start(string dir) { Process.Start(new ProcessStartInfo(Path.Combine(dir, "YUMRAM.exe")) { WorkingDirectory = dir, UseShellExecute = true }); }
 

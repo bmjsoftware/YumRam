@@ -21,7 +21,7 @@ $t=Join-Path $env:TEMP ('yum-untold-'+[guid]::NewGuid().ToString('N')); $inst=Jo
 [IO.File]::WriteAllText("$inst\App\YUMRAM.ps1",'# app')
 $exe="$inst\YUMRAM.exe"; $put={ [IO.File]::WriteAllText($exe,'made up') }
 [xml]$x=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\MainWindow.xaml'); $page=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x))
-$oldDir=$script:Yum.ConfigDirectory; $oldFile=$script:Yum.ConfigFile; $oldUi=$script:Yum['Ui']; $oldVer=$script:Yum.Config['Version']
+$oldDir=$script:Yum.ConfigDirectory; $oldFile=$script:Yum.ConfigFile; $oldUi=$script:Yum['Ui']; $oldVer=$script:Yum.Config['Version']; $oldWin=$script:Yum['Window']; $oldIcon=$script:Yum['TrayIcon']; $oldKey=$script:Yum['TrayLastKey']
 try{
     $script:Yum['InstallRoot']=$inst; $script:Yum.ConfigDirectory=$inst
     $script:Yum['Ui']=[ordered]@{}; foreach($n in 'ExeBanner','UnfinishedBanner','UnfinishedTitle','UnfinishedText','UnfinishedOk'){ $script:Yum.Ui[$n]=$page.FindName($n); Assert-That ($null -ne $script:Yum.Ui[$n]) "The page has $n." }
@@ -44,17 +44,21 @@ try{
     Assert-That ((& $shown 'ExeBanner') -and $script:tray.Count -eq 1 -and $script:tray[0].OnClick -eq 'overview') 'After the second look: the box, and one message near the clock that opens the Overview.'
     foreach($s in 90,150,600){ Invoke-YumOwnExeWatch -Now $at.AddSeconds($s) }
     Assert-That ((& $shown 'ExeBanner') -and $script:tray.Count -eq 1 -and @($script:logged | Where-Object { $_ -match 'YUMRAM\.exe is missing' }).Count -eq 1) 'The box stays; the message and the log line come once.'
+    # The text of the icon near the clock (a stand-in icon; its picture isn't redrawn while the number stays the same).
+    $script:Yum['TrayIcon']=[pscustomobject]@{Text='';Icon=$null}; $script:Yum['TrayLastKey']='50|'+[string](Get-YumTrayLevel -Percent 50)
+    Update-YumTray -Percent 50 -AvailableGB 8; Assert-That ($script:Yum['TrayIcon'].Text -eq 'YUMRAM.exe is missing - 50% RAM used') ('The icon says it: {0}' -f $script:Yum['TrayIcon'].Text)
     & $put; Invoke-YumOwnExeWatch -Now $at.AddSeconds(640); Assert-That (-not (& $shown 'ExeBanner')) 'The file is back: the box goes.'
+    Update-YumTray -Percent 50 -AvailableGB 8; Assert-That ($script:Yum['TrayIcon'].Text -match '^YUMRAM: 50% used') 'And the icon says the usual.'; $script:Yum['TrayIcon']=$oldIcon
     Remove-Item -LiteralPath $exe; Invoke-YumOwnExeWatch -Now $at.AddSeconds(680); Assert-That (-not (& $shown 'ExeBanner')) 'Gone again: again two looks.'
     Invoke-YumOwnExeWatch -Now $at.AddSeconds(720); Assert-That ((& $shown 'ExeBanner') -and $script:tray.Count -eq 2) 'Back and gone again: said again.'
     $w=& $words $script:Yum.Ui.ExeBanner.Child
-    foreach($s in "YUMRAM.exe is missing from YUMRAM's folder.",'under "Protection history"',"If there is one: leave Windows Security on, don't press Allow, and don't restore anything.","If there is none: run YUMRAM's setup again. It puts the file back and keeps your settings."){ Assert-That ($w.Contains($s)) "The box says: $s  (it reads: $w)" }
+    foreach($s in "YUMRAM.exe is missing from YUMRAM's folder.","YUMRAM keeps running until you close it. After that, it can't be opened from its icon.",'under "Protection history"',"If there is one: leave Windows Security on, don't press Allow, and don't restore anything.","If there is none: run YUMRAM's setup again. It puts the file back and keeps your settings."){ Assert-That ($w.Contains($s)) "The box says: $s  (it reads: $w)" }
     Assert-That ($w -notmatch $blames) 'The box names nobody as a fact.'
-    Assert-That ($script:tray[0].Text.Length -le 250 -and $script:tray[0].Text -match '^YUMRAM\.exe is missing\.' -and $script:tray[0].Text -notmatch $blames) 'The message fits.'
+    Assert-That ($script:tray[0].Text.Length -le 250 -and $script:tray[0].Title -eq 'YUMRAM.exe is missing' -and $script:tray[0].Text -match 'can''t be opened from its icon\. Click to see what to do\.$' -and $script:tray[0].Text -notmatch $blames) 'The message fits.'
 
     # ---- 2. closing by hand, and the Health check
     $script:asked=''
-    Assert-That (-not (Confirm-YumExitWithoutExe -Ask { param($q) $script:asked=$q; $false }) -and $script:asked -match 'can''t be opened again after you close it\. Close it anyway\?') 'Missing: closing asks first, and "Keep it open" keeps it open.'
+    Assert-That (-not (Confirm-YumExitWithoutExe -Ask { param($q) $script:asked=$q; $false }) -and $script:asked -match 'can''t be opened from its icon after you close it\. Close it anyway\?') 'Missing: closing asks first, and "Keep it open" keeps it open.'
     Assert-That (Confirm-YumExitWithoutExe -Ask { param($q) $true }) '"Close anyway" closes.'
     $tray=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1')); Assert-That ($tray -match "-OkText 'Close anyway' -CancelText 'Keep it open' -Warning -DefaultCancel") '"Keep it open" is the default button.'
     $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\HealthCheck.ps1')),[ref]$null,[ref]$null)
@@ -70,6 +74,7 @@ try{
     $start=(Get-Date).AddMinutes(-3); $ago={ param([int]$Minutes) $a=Get-Content -LiteralPath $p -Raw | ConvertFrom-Json; $a.Last=(Get-Date).AddMinutes(-$Minutes).ToString('o'); ($a | ConvertTo-Json) | Set-Content -LiteralPath $p -Encoding UTF8 }
     $next={ $script:Yum['UnfinishedNext']=$null; $script:tray.Clear(); Show-YumOverviewBox -Name 'UnfinishedBanner' -On $false; Invoke-YumUnfinishedUpdateWatch -Started $start }   # the next start
     $said={ (& $shown 'UnfinishedBanner') -and $script:tray.Count -eq 1 }; $quiet={ -not (& $shown 'UnfinishedBanner') -and $script:tray.Count -eq 0 }
+    $script:Yum['Window']=[pscustomobject]@{IsVisible=$false;WindowState='Normal'}
     & $next; Assert-That ((& $quiet) -and (Get-YumUnfinishedUpdate -Started $start) -eq '') 'No try: nothing to say.'
     Add-YumUpdateAttempt -Version '5.29.4'
     Assert-That ((Get-YumUnfinishedUpdate -Started $start) -eq '') 'A try of this YUMRAM itself is not over yet.'
@@ -77,13 +82,16 @@ try{
     & $ago 5; Assert-That ((Get-YumUnfinishedUpdate -Started $start) -eq '5.29.4') 'One try of an earlier YUMRAM that never landed is found.'
     & $next; Assert-That (& $said) 'Said at the next start after ONE try.'
     $u=$script:Yum.Ui; Assert-That ($u.UnfinishedTitle.Text -eq 'The update to YUMRAM 5.29.4 didn''t finish.' -and $u.UnfinishedText.Text -match '^You still have version 5\.29\.3, and your settings are unchanged\.' -and $u.UnfinishedText.Text -match 'tell us the name it shows\.$' -and $u.UnfinishedText.Text -notmatch $blames) 'With both versions, and nobody named as a fact.'
-    Assert-That ($script:tray[0].Text.Length -le 250 -and $script:tray[0].OnClick -eq 'overview') 'The message fits and opens the Overview.'
+    Assert-That ($script:tray[0].Text.Length -le 250 -and $script:tray[0].OnClick -eq 'overview' -and $script:tray[0].Title -eq 'The last update didn''t finish') 'The message fits and opens the Overview.'
     & $next; Assert-That (& $quiet) 'The start after that says nothing.'
     Assert-That ([int](Get-YumUpdateAttempts).Count -eq 1) 'The count stays: one failed try is tried again.'
     Add-YumUpdateAttempt -Version '5.29.4'; & $ago 5; & $next; Assert-That ((& $said) -and [int](Get-YumUpdateAttempts).Count -eq 2) 'A second try is counted and said again.'
     Add-YumUpdateAttempt -Version '5.29.4'; & $ago 5; $script:Yum['StartNote']='The last update was interrupted, so YUMRAM went back to version 5.29.3.'; & $next
     Assert-That ((& $quiet) -and (Get-YumUnfinishedUpdate -Started $start) -eq '') 'YUMRAM.exe already put a half update right and said so: not twice.'
     $script:Yum['StartNote']=$null; Add-YumUpdateAttempt -Version '5.29.4'; Set-YumUnfinishedUpdateTold; & $ago 5; & $next; Assert-That (& $quiet) 'What was said is not said again.'
+    $script:Yum['Window']=[pscustomobject]@{IsVisible=$true;WindowState='Normal'}; Add-YumUpdateAttempt -Version '5.29.4'; & $ago 5; & $next
+    Assert-That ((& $shown 'UnfinishedBanner') -and $script:tray.Count -eq 0) 'With the window open the box is enough.'
+    $script:Yum['Window']=[pscustomobject]@{IsVisible=$true;WindowState='Minimized'}; Add-YumUpdateAttempt -Version '5.29.4'; & $ago 5; & $next; Assert-That (& $said) 'Minimized, the message comes too.'
     Add-YumUpdateAttempt -Version '5.29.4'; & $ago 5; $script:Yum.Config['Version']='5.29.4'; & $next
     Assert-That ((& $quiet) -and -not (Test-Path -LiteralPath $p)) 'After an update that worked nothing is said.'
     # A failure YUMRAM said itself, while it stayed open.
@@ -102,9 +110,11 @@ try{
     # ---- 4. all of it is wired in
     $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
     Assert-That ($mw -match 'try\{ Invoke-YumOwnExeWatch \}' -and $mw -match 'try\{ Invoke-YumUnfinishedUpdateWatch \}' -and $mw -match '-and \(Confirm-YumExitWithoutExe\)\)\)\{ \$e\.Cancel=\$true \}' -and $mw -match "'ExeBanner','UnfinishedBanner'" -and $mw -match 'UnfinishedOk\.Add_Click') 'The window looks, shows both boxes, and asks before it closes.'
+    # No question when it isn't the person who closes: the setup, the uninstaller, going back and an update end in Exit-YumApp, and Windows' own shutdown message sets the same mark.
+    Assert-That ($mw -match "elseif\(-not \[bool\]\`$script:Yum\['ExitRequested'\] -and -not \(" -and $mw -match "\`$msg -eq 0x11 -or \`$msg -eq 0x16\)\{ \`$script:Yum\['ExitRequested'\]=\`$true" -and $tray -match "(?s)function Exit-YumApp \{.*?\`$script:Yum\['ExitRequested'\]=\`$true") 'Asked by a program or by Windows: no question.'
     Assert-That ($tray -match "elseif\(\`$what -eq 'overview'\)\{ Open-YumPage -Key 'Overview' \}") 'A click on the message opens the Overview.'
 }finally{
-    $script:Yum.ConfigDirectory=$oldDir; $script:Yum.ConfigFile=$oldFile; $script:Yum['Ui']=$oldUi; $script:Yum.Config['Version']=$oldVer; $script:Yum['InstallRoot']=$null
+    $script:Yum.ConfigDirectory=$oldDir; $script:Yum.ConfigFile=$oldFile; $script:Yum['Ui']=$oldUi; $script:Yum.Config['Version']=$oldVer; $script:Yum['InstallRoot']=$null; $script:Yum['Window']=$oldWin; $script:Yum['TrayIcon']=$oldIcon; $script:Yum['TrayLastKey']=$oldKey; $script:Yum['OwnExeGone']=0
     try{ $page.Close() }catch{}
     Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue
 }

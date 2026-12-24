@@ -307,7 +307,7 @@ function Get-YumHealthReport {
     }
     & $add 'YUMRAM itself' {
         # 5.29.3 (D-065): WORDS-UNTOLD-CASES-QA, part A. What to do stands in the box on the Overview.
-        if(Test-YumOwnExeMissing){ New-YumHealthItem 'YUMRAM' 'YUMRAM''s own program file' 'Bad' 'YUMRAM can''t be opened again after you close it.' '' '' 'Missing' }
+        if(Test-YumOwnExeMissing){ New-YumHealthItem 'YUMRAM' 'YUMRAM''s own program file' 'Bad' 'YUMRAM can''t be opened from its icon after you close it.' '' '' 'Missing' }
     }
     & $add 'Installed programs' {
         $br=@(Get-YumInstalledPrograms | Where-Object { [bool]$_.Broken })
