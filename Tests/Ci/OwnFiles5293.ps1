@@ -73,8 +73,8 @@ $act=Join-Path $Out 'act.ps1'
 [IO.File]::WriteAllText($act,'param([string]$Dir,[string]$What,[string]$List)
 $ErrorActionPreference="Stop"; . (Join-Path $Dir "App\Bootstrap.ps1"); Initialize-YumConfig
 switch($What){
-  "hand"   { foreach($r in @(Invoke-YumDiskCleanup -Keys @($List -split ","))){ "DID clean $($r.Key): deleted=$($r.Deleted) skipped=$($r.Skipped) $($r.Note)" } }
-  "weekly" { foreach($r in @(Invoke-YumDiskCleanup -Keys @($List -split ",") -Automatic)){ "DID clean $($r.Key): deleted=$($r.Deleted) skipped=$($r.Skipped) $($r.Note)" } }
+  "hand"   { foreach($r in @((Invoke-YumDiskCleanup -Keys @($List -split ",")).Rows)){ "DID clean $($r.Key): deleted=$($r.Deleted) skipped=$($r.Skipped) $($r.Note)" } }
+  "weekly" { foreach($r in @((Invoke-YumDiskCleanup -Keys @($List -split ",") -Automatic).Rows)){ "DID clean $($r.Key): deleted=$($r.Deleted) skipped=$($r.Skipped) $($r.Note)" } }
 }',(New-Object Text.UTF8Encoding $false))
 function Invoke-Act([string]$What,[string]$List){ $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $act -Dir $script:Yum $What $List }; $k=@($o | Where-Object { $_ -match '^DID ' }); foreach($l in $k){ Say $l }; if(-not $k.Count){ throw ("$What did not work: "+(($o | Select-Object -Last 4) -join ' ')) } }
 
