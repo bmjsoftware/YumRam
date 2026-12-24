@@ -305,6 +305,10 @@ function Get-YumHealthReport {
             New-YumHealthItem 'Startup' ('Ready {0} s after you sign in' -f $sec) $st ([string]$rs.Text) $(if($st -eq 'Good'){'Quick start.'}else{'Turn off apps you do not need at sign-in, or let YUMRAM start them a minute later ("Start 1 minute after sign-in" on the Startup apps page) - the desktop is usable sooner and they still open.'}) 'Startup' $(if($st -eq 'Good'){'Quick'}elseif($st -eq 'Info'){'OK'}else{'Slow start'})
         }
     }
+    & $add 'YUMRAM itself' {
+        # 5.29.3 (D-065). Stand-in words until QA's are here.
+        if(Test-YumOwnExeMissing){ New-YumHealthItem 'YUMRAM' 'YUMRAM.exe is missing' 'Bad' 'YUMRAM works until you close it. After that you can''t open it from its icon.' 'Run the setup again to repair it. If Windows Security shows a message about YUMRAM, read that first.' }
+    }
     & $add 'Installed programs' {
         $br=@(Get-YumInstalledPrograms | Where-Object { [bool]$_.Broken })
         if($br.Count){ New-YumHealthItem 'Programs' ('{0} broken uninstall entr{1}' -f $br.Count,$(if($br.Count -eq 1){'y'}else{'ies'})) 'Info' (($br | Select-Object -First 3 | ForEach-Object Name) -join ', ') 'The program is gone but its entry stayed in the list. Clean it up on the Uninstall page.' 'Uninstaller' 'Optional' }

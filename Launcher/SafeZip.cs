@@ -146,7 +146,28 @@ namespace YumZip
             var f = new FileStream(Path.Combine(dir, MarkName), FileMode.Create, FileAccess.Write, FileShare.None);
             byte[] text = System.Text.Encoding.ASCII.GetBytes("YUMRAM is copying its program files. This file goes away when that is done.\r\n");
             f.Write(text, 0, text.Length); f.Flush(true);
+            TakeNote(dir);   // from here the mark tells
             return f;
+        }
+
+        // 5.29.3 (D-048, D-065): the updater was ended after the old YUMRAM had closed and before it copied anything: nothing opened
+        // again, and nobody said why. The updater leaves this note first; the installed YUMRAM (5.28.6 or newer) shows it once at its
+        // next start and deletes it. Its only purpose is telling the person. A note that is already there is never touched.
+        public const string NoteName = "config-reset-notice.txt";
+        const string NoteStart = "The last update didn't finish.";   // UI\Tray.ps1 knows "The last update" at the start of a note
+        public static void LeaveNote(string dir, string version)
+        {
+            try
+            {
+                // Stand-in words until QA's are here (D-065). 400 characters at most: that is what 5.29.0 shows.
+                byte[] text = System.Text.Encoding.UTF8.GetBytes(NoteStart + " You still have version " + version + ", and your settings are unchanged. You can install the update again. If Windows Security shows a message about YUMRAM, read that first.");
+                using (var f = new FileStream(Path.Combine(dir, NoteName), FileMode.CreateNew, FileAccess.Write, FileShare.None)) { f.Write(text, 0, text.Length); f.Flush(true); }
+            }
+            catch { }   // there is a note already, or the folder can't be written: the update goes on
+        }
+        public static void TakeNote(string dir)
+        {
+            try { string n = Path.Combine(dir, NoteName); if (File.Exists(n) && File.ReadAllText(n).StartsWith(NoteStart, StringComparison.Ordinal)) File.Delete(n); } catch { }
         }
         public static void End(FileStream mark) { string p = mark.Name; mark.Dispose(); File.Delete(p); }
 

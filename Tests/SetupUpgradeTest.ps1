@@ -108,6 +108,13 @@ try{
     try{ Assert-That ([string](& $lc 'FinishInterruptedUpdate' @([string]$d)) -match 'being updated right now' -and (& $get "$d\App\YUMRAM.ps1") -eq '# half new') 'While an update is copying, nothing is touched.' }finally{ $hold.Dispose() }
     & $put "$t\plain\App\YUMRAM.ps1" '# fine'; Assert-That ($null -eq (& $lc 'FinishInterruptedUpdate' @([string]"$t\plain"))) 'Without the mark nothing happens.'
 
+    # D-065: an update that stops before it copied anything leaves its note; a note that is there stays as it is.
+    $d="$t\noted"; & $put "$d\App\YUMRAM.ps1" '# old'; & $put "$d\VERSION" '5.0.0'; & $put "$d\YUMRAM.exe" 'exe old'; $pk="$t\half package"; & $put "$pk\App\YUMRAM.ps1" '# new'; & $put "$pk\VERSION" '5.1.0'
+    $go={ $e=''; try{ [void](& $lc 'ApplyUpdate' @([string[]]@('--apply-update',$pk,'--target',$d,'--wait-pid','0','--no-restart'),[string]$pk)) }catch{ $e=[string]$_.Exception }; $e }
+    Assert-That ((& $go) -match 'YUMRAM\.exe missing') 'A package without YUMRAM.exe is not installed.'
+    Assert-That ((& $get "$d\config-reset-notice.txt") -match "didn't finish.*5\.0\.0" -and (& $get "$d\VERSION") -eq '5.0.0' -and -not (Test-Path -LiteralPath "$d\$mark")) 'The old version will say that the update didn''t finish.'
+    & $put "$d\config-reset-notice.txt" 'Another note.'; [void](& $go); Assert-That ((& $get "$d\config-reset-notice.txt") -eq 'Another note.') 'A note that is there is never overwritten.'
+
     # Setup over such a folder: the new version goes in, and the kept version stays the whole old one, never the mix.
     if($env:GITHUB_ACTIONS){   # Install looks for an open YUMRAM first
         $d=& $mixed 'again' $true; [void](& $su 'Install' @([string]$d,$false,$false,$false))

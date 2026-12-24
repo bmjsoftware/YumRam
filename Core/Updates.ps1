@@ -374,7 +374,7 @@ function Register-YumUpdaterFailure {
         $why=$(if($Message -match '^Windows security'){ 'Windows security stopped its updater before it could start' }else{ 'its updater stopped before it could install the update' })
         try{
             $n=2; $a=Get-YumUpdateAttempts; if($a -and [string]$a.Version -eq [string]$ver -and $a.PSObject.Properties['Count']){ $n=[math]::Max(2,[int]$a.Count) }
-            ([pscustomobject]@{Version=[string]$ver;Count=$n;Last=(Get-Date).ToString('o');Reason=$why} | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
+            ([pscustomobject]@{Version=[string]$ver;Count=$n;Last=(Get-Date).ToString('o');Reason=$why;Told=$true} | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
         }catch{}
     }
     try{ $script:Yum['UpdateInstallNow']=$false; $script:Yum['UpdateStaged']='' }catch{}
@@ -596,6 +596,28 @@ function Add-YumUpdateAttempt {
         $o=[ordered]@{Version=$Version;Count=$n;Last=(Get-Date).ToString('o')}
         if($a -and [string]$a.Version -eq $Version -and $a.PSObject.Properties['Reason']){ $o.Reason=[string]$a.Reason }   # 5.28.6 (GitHub #39)
         ([pscustomobject]$o | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
+    }catch{}
+}
+
+function Get-YumUnfinishedUpdate {
+    # 5.29.3 (D-048, D-065): the version of an update that an earlier YUMRAM started and that never landed, or ''. It is said
+    # after one try, whether YUMRAM or "Install and restart" started it. '' while that try can still be running (90 seconds),
+    # for a try of this YUMRAM itself, and once it was said (Set-YumUnfinishedUpdateTold).
+    param([datetime]$Now=(Get-Date),[datetime]$Started=(Get-Process -Id $PID).StartTime)
+    try{
+        $a=Get-YumUpdateAttempts
+        if($null -eq $a -or -not $a.PSObject.Properties['Last'] -or ($a.PSObject.Properties['Told'] -and [bool]$a.Told)){ return '' }
+        $last=[datetime]$a.Last
+        if($last -ge $Started -or ($Now-$last).TotalSeconds -lt 90){ return '' }
+        return [string]$a.Version
+    }catch{ return '' }
+}
+function Set-YumUnfinishedUpdateTold {
+    # The count and the reason stay: two tries of one version still stop the automatic ones. The next try is said again.
+    try{
+        $a=Get-YumUpdateAttempts; if($null -eq $a){ return }
+        $a | Add-Member -NotePropertyName Told -NotePropertyValue $true -Force
+        ($a | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
     }catch{}
 }
 

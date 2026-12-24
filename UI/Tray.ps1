@@ -89,7 +89,7 @@ function Initialize-YumTray {
     $open.Add_Click({ Show-YumMainWindow })
     $free.Add_Click({ try{ if(Request-YumMemoryReclaim -Mode Quick){ $script:Yum.TrayReclaimPending=$true; Set-YumFooter 'Freeing RAM from the tray…' } }catch{ Write-YumLogException -Context 'Tray Free RAM failed' -Exception $_.Exception } })
     $mon.Add_Click({ try{ if($null -eq $script:Yum.TelemetryTimer){Start-YumMonitoring}else{Stop-YumMonitoring} }catch{ Write-YumLogException -Context 'Tray monitoring toggle failed' -Exception $_.Exception } })
-    $exit.Add_Click({ $go=$true; try{ $go=((Confirm-YumExitWithPausedPrograms) -and (Confirm-YumExitWhileWiping)) }catch{}; if($go){ Exit-YumApp -Reason 'tray menu' } })   # 5.28.8: asks first while a program is still paused
+    $exit.Add_Click({ $go=$true; try{ $go=((Confirm-YumExitWithPausedPrograms) -and (Confirm-YumExitWhileWiping) -and (Confirm-YumExitWithoutExe)) }catch{}; if($go){ Exit-YumApp -Reason 'tray menu' } })   # 5.28.8: asks first while a program is still paused
     $menu.Add_Opening({
         try{
             $script:Yum.TrayMenuMonitor.Text=if($null -eq $script:Yum.TelemetryTimer){'Start monitoring'}else{'Stop monitoring'}
@@ -308,6 +308,66 @@ function Show-YumTrayNotice {
     if($Title.Length -gt 63){$Title=$Title.Substring(0,60)+'...'}  # balloon title limit is 63
     $script:Yum['TrayNoticeClick']=$OnClick
     try{ $script:Yum.TrayIcon.ShowBalloonTip(5000,$Title,$Text,$(if($Warning){[System.Windows.Forms.ToolTipIcon]::Warning}else{[System.Windows.Forms.ToolTipIcon]::Info})) }catch{}
+}
+
+function Send-YumLastingNotice {
+    # 5.29.3 (D-065): said once near the clock, and once inside YUMRAM as soon as its window is open - after an automatic
+    # update the window is often hidden. Call it again and again: it says each only once. Returns $true when both are said.
+    # Without the tray icon Show-YumTrayNotice already keeps it for the window.
+    param([Parameter(Mandatory=$true)][string]$Key,[string]$Title,[string]$Text)
+    $k='Notice:'+$Key; $st=$script:Yum[$k]; if($null -eq $st){ $st=@{Tray=$false;Window=$false}; $script:Yum[$k]=$st }
+    if(-not $st.Tray){ $st.Tray=$true; if($null -eq $script:Yum.TrayIcon){ $st.Window=$true }; Show-YumTrayNotice -Title $Title -Text $Text -Warning }
+    if(-not $st.Window){
+        $w=$script:Yum.Window
+        if($null -ne $w -and $w.IsVisible -and $w.WindowState -ne [System.Windows.WindowState]::Minimized){ $st.Window=$true; Show-YumToast -Kind Warn -Seconds 12 -Text $Text }
+    }
+    return ($st.Tray -and $st.Window)
+}
+
+# Stand-in words until QA's are here (D-065). Both causes, and no word on who took the file as a fact.
+$script:YumOwnExeWords=@{
+    Title='YUMRAM.exe is missing'
+    Text='YUMRAM works until you close it. After that you can''t open it from its icon. To repair it, run the setup again. If Windows Security shows a message about YUMRAM, read that first.'
+    Ask="YUMRAM.exe is missing from YUMRAM's folder. If you close YUMRAM now, you can't open it again from its icon. Running the setup again repairs it.`n`nClose YUMRAM anyway?"
+}
+function Invoke-YumOwnExeWatch {
+    # 5.29.3 (D-048, D-065): the open YUMRAM looks whether its YUMRAM.exe is still there: 20 seconds after the start, then every
+    # 30 seconds. It is said after two looks in a row, so a file that is just being replaced is no message. Its only
+    # purpose is telling the person (D-025).
+    param([datetime]$Now=(Get-Date))
+    $y=$script:Yum
+    if($null -eq $y['OwnExeNext']){ $y['OwnExeNext']=$Now.AddSeconds(20); return }
+    if($Now -lt [datetime]$y['OwnExeNext']){ return }
+    if(-not (Test-YumOwnExeMissing)){ $y['OwnExeNext']=$Now.AddSeconds(30); $y['OwnExeGone']=0; $y['Notice:OwnExe']=$null; return }
+    $n=[int]$y['OwnExeGone']+1; $y['OwnExeGone']=$n; $y['OwnExeNext']=$Now.AddSeconds(30)
+    if($n -lt 2){ return }
+    if($n -eq 2){ Write-YumLog 'YUMRAM.exe is missing from YUMRAM''s folder. YUMRAM goes on; it can''t be opened from its icon until YUMRAM.exe is back.' }
+    if(-not (Send-YumLastingNotice -Key 'OwnExe' -Title $script:YumOwnExeWords.Title -Text $script:YumOwnExeWords.Text)){ $y['OwnExeNext']=$Now.AddSeconds(5) }   # said in the window as soon as it opens
+}
+function Confirm-YumExitWithoutExe {
+    # Closing by hand while YUMRAM.exe is missing asks first (No is the default). An update, the setup and a restart don't ask.
+    param([scriptblock]$Ask={ param($Text) [System.Windows.MessageBox]::Show($script:Yum.Window,$Text,'YUMRAM',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question,[System.Windows.MessageBoxResult]::No) -eq [System.Windows.MessageBoxResult]::Yes })
+    if(-not (Test-YumOwnExeMissing)){ return $true }
+    return [bool](& $Ask $script:YumOwnExeWords.Ask)
+}
+function Invoke-YumUnfinishedUpdateWatch {
+    # 5.29.3 (D-048, D-065): an update that never landed is said at YUMRAM's next start, after one try. When the updater's own
+    # note already said so at this start (config-reset-notice.txt), it isn't said twice.
+    param([datetime]$Now=(Get-Date),[datetime]$Started=(Get-Process -Id $PID).StartTime)
+    $y=$script:Yum
+    if($null -ne $y['UnfinishedNext'] -and $Now -lt [datetime]$y['UnfinishedNext']){ return }
+    $y['UnfinishedNext']=$Now.AddSeconds(5)
+    $v=[string]$y['UnfinishedUpdate']
+    if(-not $v){
+        if(($Now-$Started).TotalMinutes -gt 10){ $y['UnfinishedNext']=[datetime]::MaxValue; return }   # a try of an earlier YUMRAM is found by now
+        $v=Get-YumUnfinishedUpdate -Now $Now -Started $Started; if(-not $v){ return }
+        Set-YumUnfinishedUpdateTold; $y['UnfinishedUpdate']=$v
+        Write-YumLog ('The update to {0} did not finish; this is still version {1}.' -f $v,[string]$y.Config['Version'])
+        if([string]$y['StartNote'] -match '^The last update'){ $y['UnfinishedNext']=[datetime]::MaxValue; return }
+    }
+    # Stand-in words until QA's are here (D-065).
+    $t='The update to YUMRAM {0} didn''t finish. You still have version {1}, and your settings are unchanged. If Windows Security shows a message about YUMRAM, read that first.' -f $v,[string]$y.Config['Version']
+    if(Send-YumLastingNotice -Key 'Unfinished' -Title 'The last update didn''t finish' -Text $t){ $y['UnfinishedNext']=[datetime]::MaxValue }
 }
 
 function Remove-YumTray {

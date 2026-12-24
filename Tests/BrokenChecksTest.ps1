@@ -49,6 +49,7 @@ $breaks=@(
 $silent=@{
     'Battery'='no answer and no battery look the same in Windows'' report; a PC without a battery must not get a line'
     'Start-up speed'='YUMRAM''s own timing; there is none until Windows has started once with YUMRAM'
+    'YUMRAM itself'='speaks only when YUMRAM.exe is gone from a folder that can be read, and never says that all is well'
     'Installed programs'='speaks only when it finds a broken entry, and never says that all is well'
 }
 $listed=@(@($breaks | ForEach-Object { $_.Step })+@($silent.Keys) | Select-Object -Unique)

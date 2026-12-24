@@ -668,7 +668,7 @@ function Initialize-YumConfig {
     }
     # 5.28.6 (GitHub #39): a notice an earlier start of YUMRAM kept for this one.
     if (-not [string]$script:Yum['ConfigResetNotice']) {
-        try { $nf = Get-YumConfigResetNoticePath; if ([IO.File]::Exists($nf)) { $t = ([IO.File]::ReadAllText($nf)).Trim(); if ($t) { $script:Yum['ConfigResetNotice'] = $(if ($t.Length -gt 400) { $t.Substring(0, 400) } else { $t }) } } } catch { }
+        try { $nf = Get-YumConfigResetNoticePath; if ([IO.File]::Exists($nf)) { $t = ([IO.File]::ReadAllText($nf)).Trim(); if ($t) { $script:Yum['StartNote'] = $t; $script:Yum['ConfigResetNotice'] = $(if ($t.Length -gt 400) { $t.Substring(0, 400) } else { $t }) } } } catch { }
     }
     $script:Yum.Config = $defaults
     # 5.16.1 repair: name lists must hold names. A list once saved as {} was shown in Settings as
