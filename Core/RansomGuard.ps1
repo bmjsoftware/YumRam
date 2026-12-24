@@ -150,7 +150,7 @@ function Invoke-YumRansomIncidentAction {
         # 5.28.6 (GitHub #38): the messages named a scan button that does not exist - the real one is "Scan a folder".
         if(-not $sha -or -not $fid){ $msg='{0} It was not moved to quarantine: YUMRAM could not read which file it was at the alarm. Scan its folder with "Scan a folder" on the Security page: {1}' -f $msg,$path }
         else{
-            $q=Move-YumToQuarantine -Path $path -Threat 'Ransomware behaviour (decoy files)' -Sha256 $sha -FileId $fid
+            $q=Move-YumToQuarantine -Path $path -Threat 'Ransomware behaviour (decoy files)' -Sha256 $sha -FileId $fid -WaitSeconds 10
             $msg=$(if($q.Success){'{0} and moved to quarantine.' -f $msg.TrimEnd('.')}elseif($q.PSObject.Properties['Changed'] -and [bool]$q.Changed){'{0} Its file was changed or replaced since the alarm, so it was left alone - scan its folder with "Scan a folder" on the Security page: {1}' -f $msg,$path}else{'{0} Quarantine: {1}' -f $msg,$q.Message})
         }
     }

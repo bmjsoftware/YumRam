@@ -34,13 +34,41 @@ function Start-YumSecurityJob {
     $t.Start()
 }
 
+function Get-YumQuarantineQuestion {
+    # The three questions about a file in quarantine (WORDS-LOST-FILES-QA, part 4).
+    param([ValidateSet('save','restore','delete')][string]$Kind,$Item)
+    $named=[bool][string]$Item.Original; $size=Format-YumBytes ([long]$Item.Size)
+    switch($Kind){
+        'save' {
+            $d=''; try{ $d=('{0:d}' -f [datetime]$Item.Date) }catch{}
+            $when=$(if(-not $d){ '' }elseif($Item.PSObject.Properties['Recovered'] -and [bool]$Item.Recovered){ ' YUMRAM noticed it here on {0}.' -f $d }else{ ' It was moved here on {0}.' -f $d })
+            return [pscustomobject]@{Heading='Save this file to a folder?';Button='Save to a folder';Message=(('YUMRAM no longer knows its name, where it was or why it was moved here. Size: {0}.{1}' -f $size,$when)+"`n`nOnly do this if you're sure it isn't harmful.`n`n"+('It gets the name "{0}", without an ending, so a double-click doesn''t start it. It also stays in quarantine.' -f (Get-YumQuarantineCopyName -Item $Item)))}
+        }
+        'restore' {
+            $from=$(if($Item.PSObject.Properties['PlaceFrom'] -and [string]$Item.PlaceFrom -eq 'log'){ "`n`nYUMRAM found this place in its log. Please check that it's right." }else{ '' })
+            return [pscustomobject]@{Heading='Put this file back?';Button='Put it back';Message=([string]$Item.Original+$from+"`n`n"+('Why it was quarantined: {0}. Only do this if you are sure it is a false alarm.' -f $Item.Threat))}
+        }
+        default {
+            $m=$(if($named){ [IO.Path]::GetFileName([string]$Item.Original)+"`n`n"+('It was in {0}. Why it was moved here: {1}.' -f (Split-Path ([string]$Item.Original)),$Item.Threat)+"`n`nYUMRAM can't bring it back." }
+                else{ ('YUMRAM no longer knows its name or where it was. It may be one of your own files. Size: {0}.' -f $size)+"`n`nYUMRAM can't bring it back. To keep it, choose Cancel, then `"Save to a folder`"." })
+            return [pscustomobject]@{Heading='Delete this file for good?';Button='Delete for good';Message=$m}
+        }
+    }
+}
+function Confirm-YumQuarantineStep {
+    # Cancel is the marked button on all three: Enter alone changes nothing.
+    param([string]$Kind,$Item)
+    $q=Get-YumQuarantineQuestion -Kind $Kind -Item $Item
+    return [bool](Show-YumConfirmOption -Title 'YUMRAM - Quarantine' -Heading $q.Heading -Message $q.Message -OkText $q.Button -CancelText 'Cancel' -Warning -DefaultCancel).Ok
+}
+
 function ConvertTo-YumQuarantineRows {
     @(Get-YumQuarantine | ForEach-Object {
         $d=$null; try{ $d=[datetime]$_.Date }catch{}
         $when=$(if($d){'  •  {0:g}' -f $d}else{''})
         if([string]::IsNullOrEmpty([string]$_.Original)){
-            # 5.28.4 (#15): a file found in quarantine without its record (YUMRAM was stopped mid-way). Where it came from is unknown.
-            New-YumSecurityRow -Area 'Quarantine' -Name 'In quarantine: recovered file' -State 'Info' -Text ('{0}  •  SHA-256 {1}{2}' -f $_.Threat,$_.Sha256,$when) -Advice 'This file was found in quarantine after YUMRAM was stopped while moving it. Where it came from is not known, so it cannot be put back. Delete it for good.' -Action 'delete' -ActionText 'Delete for good' -Data $_
+            # A file in quarantine without its record (5.29.0 and older could lose it, line 225). Words: WORDS-LOST-FILES-QA, part 4.
+            New-YumSecurityRow -Area 'Quarantine' -Name 'In quarantine: file without a name' -State 'Info' -Text ('{0}  •  SHA-256 {1}{2}' -f (Format-YumBytes ([long]$_.Size)),$_.Sha256,$when) -Advice 'YUMRAM no longer knows this file''s name or where it was. It may be harmful, or it may be one of your own files. If you aren''t sure, leave it here.' -Action 'quarsave' -ActionText 'Save to a folder' -Data $_
         } else {
             New-YumSecurityRow -Area 'Quarantine' -Name ('In quarantine: {0}' -f [IO.Path]::GetFileName([string]$_.Original)) -State 'Info' -Text ('{0}  •  was in {1}{2}' -f $_.Threat,(Split-Path ([string]$_.Original)),$when) -Advice 'It cannot run from quarantine. Delete it for good, or put it back if you are sure it is a false alarm (check it at virustotal.com first).' -Action 'restore' -ActionText 'Put it back' -Data $_
         }
@@ -474,7 +502,7 @@ function Update-YumSecurityList {
     }
     # Security: the VPN, this network and DNS are on the VPN page now.
     $checks=@($State.Checks | Where-Object { $null -ne $_ -and [string]$_.Name -ne 'VPN' })
-    $rows=@(@($checks)+@($State['Guard'])+@($State.Exposure)+@($State.Threats)+@($State.Ext)+@($State.ClamFound)+@($State.Quarantine)+@($State['ClamLeft'])+@(Get-YumDefenderUndoRow)+@($State.Privacy) | Where-Object { $null -ne $_ })
+    $rows=@(@($checks)+@($State['Guard'])+@($State.Exposure)+@($State.Threats)+@($State.Ext)+@($State.ClamFound)+@($State.Quarantine)+@(if($script:YumQuarantineBusy){ New-YumSecurityRow -Area 'Quarantine' -Name 'In quarantine' -State 'Info' -Text 'YUMRAM is still moving a file. This list may not be complete yet.' })+@($State['ClamLeft'])+@(Get-YumDefenderUndoRow)+@($State.Privacy) | Where-Object { $null -ne $_ })
     # Problems first, then the rest in their order.
     $rank=@{Bad=0;Warning=1;Info=2;Good=3}
     $rows=@($rows | Sort-Object @{Expression={ $rank[[string]$_.State] }},@{Expression={ [array]::IndexOf($rows,$_) }})
@@ -757,7 +785,7 @@ function Update-YumSecurityExplanation {
     $ui.Act.Content=[string]$r.ActionText
     $ui.Act.Tag=$State
     # Second button: delete for good (quarantine and ClamAV finds).
-    $second=switch([string]$r.Action){ 'restore'{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change ({0})' -f [string]$r.Data.Undo.Alias}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
+    $second=switch([string]$r.Action){ { $_ -in 'restore','quarsave' }{'Delete for good'}; { $_ -in 'wgconnect','wgdisconnect' }{'Remove this tunnel'}; 'warpon'{'Read Cloudflare''s terms ›'}; 'guardstop'{'It''s mine - allow it'}; 'defboost'{ if(Get-YumDefenderUndo){'Undo Defender boost'}else{''} };'quarantine'{'Check with VirusTotal'}; 'adblockupdate'{'Turn off'}; { $_ -in 'dnstest','dnsset' }{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Undo'] -and $r.Data.Undo){'Undo the DNS change ({0})' -f [string]$r.Data.Undo.Alias}else{''} }; 'openloc'{ if($r.Data -and $null -ne $r.Data.PSObject.Properties['Path'] -and [string]$r.Data.Path){'Check on VirusTotal ›'}else{''} }; default{''} }
     $ui.Act2.Visibility=$(if($second){'Visible'}else{'Collapsed'}); $ui.Act2.Content=$second; $ui.Act2.Tag=$State
 }
 
@@ -891,7 +919,7 @@ function Invoke-YumSecurityAction {
     $btn=$State['ClickButton']; $State['ClickButton']=$null   # 5.28.6 (#38): the button pressed (it shows "working…")
     if($null -eq $r -and -not $Action){return}
     $a=$(if($Action){$Action}else{[string]$r.Action})
-    if($Second){ $a=switch($a){ 'restore'{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'virustotal'}; 'adblockupdate'{'adblockoff'}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
+    if($Second){ $a=switch($a){ { $_ -in 'restore','quarsave' }{'delete'}; { $_ -in 'wgconnect','wgdisconnect' }{'wgremove'}; 'warpon'{'open:'+$script:YumWarpTermsUrl}; 'guardstop'{'guardallow'}; 'defboost'{'defundo'};'quarantine'{'virustotal'}; 'adblockupdate'{'adblockoff'}; 'openloc'{'virustotal'}; { $_ -in 'dnstest','dnsset' }{'dnsundo'}; default{''} } }
     try{
         if($a -like 'open:*'){ Start-Process $a.Substring(5); return }
         switch($a){
@@ -1390,14 +1418,21 @@ function Invoke-YumSecurityAction {
                 }
             }
             'restore' {
-                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Put this file back?`n`n{0}`n`nWhy it was quarantined: {1}. Only do this if you are sure it is a false alarm." -f $r.Data.Original,$r.Data.Threat),'YUMRAM - Quarantine',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning)
-                if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+                if(-not (Confirm-YumQuarantineStep -Kind 'restore' -Item $r.Data)){ return }
                 $res=Restore-YumFromQuarantine -Id ([string]$r.Data.Id); $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
                 $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State
             }
+            'quarsave' {
+                if(-not (Confirm-YumQuarantineStep -Kind 'save' -Item $r.Data)){ return }
+                $dlg=New-Object System.Windows.Forms.FolderBrowserDialog; $dlg.Description='Save to a folder'; $dlg.ShowNewFolderButton=$true
+                if($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK){ return }
+                Start-YumFileWork -State $State -Button $btn -Busy 'Saving…' -Argument ([pscustomobject]@{Id=[string]$r.Data.Id;Folder=[string]$dlg.SelectedPath}) -Work { param($x) Save-YumQuarantineCopy -Id $x.Id -Folder $x.Folder } -Done { param($st,$res)
+                    $o=@($res | Where-Object { $_ -and $_.PSObject.Properties['Success'] } | Select-Object -Last 1)
+                    $st.Ui.Details.Text=$(if($o.Count){ [string]$o[0].Message }else{ 'Not saved: YUMRAM could not finish. The file is still in quarantine.' }); $st.Message=[string]$st.Ui.Details.Text
+                }
+            }
             'delete' {
-                $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Delete this file for good?`n`n{0}`n`nThis cannot be undone." -f $r.Data.Original),'YUMRAM - Quarantine',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning)
-                if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+                if(-not (Confirm-YumQuarantineStep -Kind 'delete' -Item $r.Data)){ return }
                 $res=Remove-YumQuarantineItem -Id ([string]$r.Data.Id); $ui.Details.Text=[string]$res.Message; $State.Message=[string]$res.Message
                 $State.Quarantine=@(ConvertTo-YumQuarantineRows); Update-YumSecurityList -State $State
             }

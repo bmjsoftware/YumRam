@@ -51,10 +51,10 @@ $t=ConvertTo-YumThreatRow ([pscustomobject]@{Severity='Medium';Where='Browser';W
 $t=ConvertTo-YumThreatRow ([pscustomobject]@{Severity='';Where='Browser';What='x';Why='y';Path=''}); Assert-That ($t.State -eq 'Info' -and $t.Action -eq 'ownquick' -and $t.ActionText -eq 'Run a quick virus scan') 'No level is only information; with no file the button offers a quick scan.'; Pass
 
 # Security: quarantine rows - a file from a drive that is not plugged in, and a recovered file without its record.
-function Get-YumQuarantine { @([pscustomobject]@{Original='Z:\Games\setup.exe';Threat='Bad.Thing';Sha256='AB12';Date='2026-12-12T08:00:00'},[pscustomobject]@{Original='';Threat='Other';Sha256='CD34';Date='not a date'}) }
+function Get-YumQuarantine { @([pscustomobject]@{Original='Z:\Games\setup.exe';Threat='Bad.Thing';Size=5;Sha256='AB12';Date='2026-12-12T08:00:00'},[pscustomobject]@{Original='';Threat='Other';Size=2048;Sha256='CD34';Date='not a date'}) }
 $q=@(ConvertTo-YumQuarantineRows)
 Assert-That ($q.Count -eq 2 -and $q[0].Name -eq 'In quarantine: setup.exe' -and $q[0].Text -match 'was in Z:\\Games' -and $q[0].Area -eq 'Quarantine') ('Quarantine row: {0} / {1}' -f $q[0].Name,$q[0].Text); Pass
-Assert-That ($q[1].Name -eq 'In quarantine: recovered file' -and $q[1].Text -match 'SHA-256 CD34' -and $q[1].Text -notmatch [char]0x2022+'\s*$') 'A recovered file says so; a broken date is left out, not shown wrong.'; Pass
+Assert-That ($q[1].Name -eq 'In quarantine: file without a name' -and $q[1].Text -match 'SHA-256 CD34' -and $q[1].Text -notmatch [char]0x2022+'\s*$') 'A file without its record says so; a broken date is left out, not shown wrong.'; Pass
 Remove-Item Function:\Get-YumQuarantine
 
 # Intelligence intro: shown until the first scan or "Not now"; never to someone who already has data.

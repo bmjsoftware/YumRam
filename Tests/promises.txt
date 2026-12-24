@@ -232,6 +232,7 @@ VpnAround5293 [VPN part reaches the registration server, once], VpnAround5293 [n
 no promise | UI/SecurityPage.ps1 | YUMRAM virus scanner - not fully protected yet.
 no promise | UI/SecurityPage.ps1 | You are on an open Wi-Fi (no password) - anyone nearby can read what is not encrypted.
 QuarantineSafetyTest | UI/SecurityPage.ps1 | You can put it back from quarantine later.
+no promise | UI/SecurityPage.ps1 | YUMRAM can't bring it back.
 VpnAround5293 [none of the attempts left through the network card] | UI/SecurityPage.ps1 | Your internet stays blocked, so programs can't open new connections around the VPN.
 no promise | UI/SecurityPage.ps1 | a few details are hidden
 ScanCoverageTest,VirusScanTest | UI/SecurityPage.ps1 | it cannot run from there, and you can put it back if it turns out to be a false alarm.

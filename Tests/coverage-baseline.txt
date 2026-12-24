@@ -31,7 +31,6 @@ Get-YumQuarantineItemState
 Protect-YumQuarantinePayload
 Read-YumQuarantineIndexFile
 Remove-YumOldClamAv
-Repair-YumQuarantine
 Reset-YumRestoredPermissions
 Set-YumQuarantineItemState
 # Core\Cleanup.ps1
@@ -168,7 +167,6 @@ Initialize-YumGpuInfoType
 Initialize-YumNvmlType
 Start-YumLiveSampler
 # Core\Logging.ps1
-Get-YumLogPath
 Write-YumLogException
 # Core\MemoryReclaim.ps1
 Get-YumMemoryReclaimSnapshot
