@@ -334,7 +334,7 @@ function New-YumVpnRows {
     if($Place -and $Place.Online){
         $kind=if($Place.Wifi){ if($Place.Open){'open Wi-Fi - no password'}else{'Wi-Fi with a password'} }else{'wired / other network'}
         $st=if($Place.Open -and (-not @($Tunnels).Count -or $Reach -in 'Part','None')){'Warning'}else{'Good'}
-        $txt=('{0}: {1}{2}' -f $(if($Place.Name){$Place.Name}else{'This network'}),$kind,$(if($Place.Category -eq 'Public'){' • Windows treats it as public (other devices cannot see this PC)'}else{''}))
+        $txt=('{0}: {1}{2}' -f $(if($Place.Name){$Place.Name}else{'This network'}),$kind,$(if($Place.Category -eq 'Public'){' • Windows treats it as public'}else{''}))
         $adv=if($st -eq 'Warning' -and @($Tunnels).Count){'Anyone nearby can read traffic on an open Wi-Fi, and the VPN that is on does not carry all of yours. Connect one that does before you sign in anywhere. '+$script:YumOtherVpnNote}elseif($st -eq 'Warning'){'Anyone nearby can read traffic on an open Wi-Fi. Connect your VPN before you sign in anywhere.'}else{'Fine. On cafés, hotels and airports'' Wi-Fi, connect your VPN.'}
         # 5.28.9 (TODO 170): the open Wi-Fi warning has its fix right on it - the same as the big VPN button (connects the
         # chosen location, or sets up the free VPN once).

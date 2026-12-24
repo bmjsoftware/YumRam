@@ -75,6 +75,7 @@ foreach($c in @(@('None','Warning'),@('Part','Warning'),@('All','Good'),@('AllBu
     $n=@(New-YumVpnRows -Place $open -Tunnels @('Work VPN') -Reach $c[0] | Where-Object { $_.Name -eq 'This network' })[0]
     Assert-That (([string]$n.Advice -match 'your other VPN may not work') -eq ($c[1] -eq 'Warning')) 'Said before Connect: the other VPN may stop working.'
     Assert-That ($n.State -eq $c[1]) ('Open Wi-Fi, reach "{0}": {1}' -f $c[0],$n.State)
+    Assert-That ([string]$n.Text -eq 'Cafe: open Wi-Fi - no password • Windows treats it as public') ('The network''s line says what Windows calls it, and nothing about other devices: {0}' -f $n.Text)
 }
 $script:Yum.Config['OpenWifiWarning']=$true; $script:Yum.Config['VpnAutoConnectOpenWifi']=$true
 $script:Said=@(); $script:Started=0; $script:State=[pscustomobject]@{HomeOrgs=@();HomeDns=@();WarnedWifi=@()}; $script:Reach='None'
