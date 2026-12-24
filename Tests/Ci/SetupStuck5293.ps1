@@ -166,7 +166,7 @@ try{
     $q=Test-Typing $true; Result 'd the setup''s note takes nothing from somebody typing' ($q.Ready -and $q.Whole -and $q.Lost -eq 0 -and $q.Under -eq 10) ('typing worked before it: {0}; all letters arrived: {1}; another window was in front at {2} of 10 letters; the small window was under the pointer at {3} of 10' -f $q.Ready,$q.Whole,$q.Lost,$q.Under)
 
     # ---- the published 5.29.0, compared with its published checksum, and the new setup of this branch
-    $o=Invoke-Native { gh release download v5.29.0 --repo $env:GITHUB_REPOSITORY --dir (Join-Path $Out 'pub') --pattern 'YUMRAM-Setup-5.29.0.exe' }; if($LASTEXITCODE){ throw ($o -join ' ') }
+    $o=Invoke-Native { gh release download v5.29.0 --repo bmjsoftware/YumRam --dir (Join-Path $Out 'pub') --pattern 'YUMRAM-Setup-5.29.0.exe' }; if($LASTEXITCODE){ throw ($o -join ' ') }
     $OldSetup=Join-Path $Out 'pub\YUMRAM-Setup-5.29.0.exe'; if((Get-FileHash -LiteralPath $OldSetup -Algorithm SHA256).Hash -ne '0ca3f97e2d3fe31061b8e1c8776f303a471ce96166ae3f4c3df342ad63b25c88'){ throw 'Not the published 5.29.0.' }
     $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Repo 'Tools\Build-Release.ps1') -OutDir (Join-Path $Out 'new') }; if($LASTEXITCODE){ throw ('Build failed: {0}' -f (($o | Select-Object -Last 5) -join ' | ')) }
     $new5=([IO.File]::ReadAllText((Join-Path $Repo 'VERSION'))).Trim(); $NewSetup=Join-Path $Out "new\YUMRAM-Setup-$new5.exe"; Say ('the published 5.29.0 (checksum compared) and the new setup {0}' -f $new5)

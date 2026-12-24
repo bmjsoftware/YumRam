@@ -85,6 +85,7 @@ try{
     $mp=Get-MpCmdRun   # an update can bring a newer scanner
     $s=Get-MpComputerStatus; $now=Get-MpPreference; $left=@(@($now.ExclusionPath)+@($now.ExclusionExtension)+@($now.ExclusionProcess) | Where-Object { $_ })
     Say ('Defender: definitions {0} ({1:yyyy-MM-dd HH:mm}), engine {2}' -f $s.AntivirusSignatureVersion,$s.AntivirusSignatureLastUpdated,$s.AMEngineVersion)
+    Say ('Real-time protection on this machine: {0}' -f $(if([bool]$s.RealTimeProtectionEnabled){ 'on' }else{ 'off' }))   # every result names it
     if(-not $s.AMServiceEnabled -or -not $s.AntivirusEnabled){ throw 'Defender is switched off on this machine, so the release cannot be checked.' }
     if(((Get-Date)-$s.AntivirusSignatureLastUpdated).TotalHours -gt 48){ throw 'Defender''s definitions are more than two days old, so the release cannot be checked.' }
     if($left.Count){ throw ('Not checked: Defender still skips {0}' -f ($left -join ', ')) }
