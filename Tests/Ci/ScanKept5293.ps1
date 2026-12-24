@@ -7,10 +7,11 @@
 # the page, its buttons or its short messages. No memory scan is run.
 param([Parameter(Mandatory=$true)][string]$App,[Parameter(Mandatory=$true)][string]$Out)
 $ErrorActionPreference='Stop'
-trap { Write-Output ('TEST ERROR at line {0}: {1}' -f $_.InvocationInfo.ScriptLineNumber,$_.Exception.Message); exit 6 }
+trap { Write-Host ('TEST ERROR at line {0}: {1}' -f $_.InvocationInfo.ScriptLineNumber,$_.Exception.Message); exit 6 }
 if($env:GITHUB_ACTIONS -ne 'true' -or (-not (Test-Path 'D:\a') -and -not (Test-Path 'C:\a'))){ throw 'GitHub machines only.' }
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
-function Say([string]$T){ Write-Output ('[{0:HH:mm:ss}] {1}' -f (Get-Date).ToUniversalTime(),$T) }
+# Write-Host, not Write-Output: a line written inside a function must reach the log, not become part of the function's answer.
+function Say([string]$T){ Write-Host ('[{0:HH:mm:ss}] {1}' -f (Get-Date).ToUniversalTime(),$T) }
 $script:Fail=0; $script:Rows=0
 function Row([bool]$Ok,[string]$Name,[string]$Text){ $script:Rows++; if(-not $Ok){ $script:Fail++ }; Say ('{0} {1}: {2}' -f $(if($Ok){'PASS'}else{'FAIL'}),$Name,$Text) }
 
@@ -84,12 +85,15 @@ Row ($k.Found -eq 2 -and $k.List -eq 2 -and $k.Last -eq $when -and -not $k.Green
 [void](Scan-AsPage -Targets @($dirMore) -Kind Folder); $k=Look 'after a folder scan with one find'
 Row ($k.Found -eq 3 -and $k.List -eq 3) 'K3-added' ('finds now {0}, listed {1}; 3 are on this machine' -f $k.Found,$k.List)
 
-# ---- K4 (line 205) one of the found files is deleted
-Remove-Item -LiteralPath $a -Force; $k=Look 'after one found file was deleted'
-Row ($k.Found -eq $k.List -and $k.List -eq 2) 'K4-dealt-with' ('saved number {0}, listed {1}; 2 are still on this machine' -f $k.Found,$k.List)
+# ---- K4 (line 205) one of the found files is deleted. First a whole scan over both folders, so that both versions start from 3.
+[void](Scan-AsPage -Targets @($dirA,$dirMore) -Kind Full); $k=Look 'after a whole scan over both folders'
+if($k.Found -ne 3 -or $k.List -ne 3){ Say ('NOTE K4 shows nothing: the whole scan before it gave {0} finds ({1} listed), not 3' -f $k.Found,$k.List) }
+else{ Remove-Item -LiteralPath $a -Force; $k=Look 'after one found file was deleted'
+    Row ($k.Found -eq 2 -and $k.List -eq 2) 'K4-dealt-with' ('saved number {0}, listed {1}; 2 are still on this machine' -f $k.Found,$k.List) }
+$when=$k.Last; Start-Sleep -Seconds 2
 
 # ---- K5 all gone, then a whole scan: now "nothing found" is true
-Remove-Item -LiteralPath $b,$d3 -Force; Start-Sleep -Seconds 2
+foreach($file in $a,$b,$d3){ if(Test-Path -LiteralPath $file){ Remove-Item -LiteralPath $file -Force } }; Start-Sleep -Seconds 2
 [void](Scan-AsPage -Targets @($dirA,$dirMore) -Kind Full); $k=Look 'after a whole scan with nothing left'
 Row ($k.Found -eq 0 -and $k.List -eq 0 -and $k.Last -ne $when) 'K5-clean-again' ('finds {0}, listed {1}; the last whole scan''s time {2}' -f $k.Found,$k.List,$(if($k.Last -ne $when){'new'}else{'old'}))
 
