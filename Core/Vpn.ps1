@@ -63,10 +63,27 @@ function ConvertFrom-YumWlanInterfaces {
     return [pscustomobject]$o
 }
 
+function Test-YumWifiNoAnswer {
+    # 5.29.3 (line 233). Pure (tested): a Wi-Fi adapter is connected, and what Windows said about it could not be read
+    # (Windows in another language, or it shows no details). Then "open Wi-Fi" can't be ruled out.
+    param($Wlan,[bool]$WifiAdapterUp)
+    return ($WifiAdapterUp -and -not ($null -ne $Wlan -and [bool]$Wlan.Connected))
+}
+
+function Get-YumOpenWifiSwitchNote {
+    # 5.29.3 (line 233). Pure (tested): the line under "Connect by itself on open Wi-Fi", only while the switch is on and
+    # Windows gave no answer about this Wi-Fi. '' = no line.
+    param($Rows,[bool]$On)
+    if(-not $On){ return '' }
+    $r=@(@($Rows) | Where-Object { $null -ne $_ -and [string]$_.Name -eq 'This network' } | Select-Object -First 1)
+    if($r.Count -and [string]$r[0].StateText -eq 'Not checked'){ return 'YUMRAM can''t tell on this Wi-Fi, so it won''t connect by itself here.' }
+    return ''
+}
+
 function Get-YumNetworkPlace {
     # The network you are on now: Wi-Fi name, whether it needs a password, Public/Private in Windows.
     $prof=$null; try{ $prof=Get-NetConnectionProfile -ErrorAction Stop | Where-Object { $_.IPv4Connectivity -eq 'Internet' -or $_.IPv6Connectivity -eq 'Internet' } | Select-Object -First 1 }catch{}
-    $w=[pscustomobject]@{Ssid='';Authentication='';Connected=$false}
+    $w=[pscustomobject]@{Ssid='';Authentication='';Connected=$false}; $wifiName=''
     try{ $out=@(& netsh.exe wlan show interfaces 2>$null); if($LASTEXITCODE -eq 0 -or $out.Count){ $w=ConvertFrom-YumWlanInterfaces -Lines $out } }catch{}
     # Windows 11 hides live Wi-Fi details unless Location is on. The saved profile of the connected network says the
     # same (password or open) without Location, so use it then.
@@ -74,6 +91,7 @@ function Get-YumNetworkPlace {
         try{
             $wifiIf=@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -eq 'Wireless80211' } | ForEach-Object { $_.Name })
             $wp=$null; try{ $wp=Get-NetConnectionProfile -ErrorAction Stop | Where-Object { $wifiIf -contains $_.InterfaceAlias } | Select-Object -First 1 }catch{}
+            if($wp){ $wifiName=[string]$wp.Name }
             if($wp -and [string]$wp.Name -and [string]$wp.Name -notmatch '"'){
                 $lines=@(& netsh.exe wlan show profile ('name="{0}"' -f $wp.Name) 2>$null)
                 $auths=@($lines | Where-Object { $_ -match '^\s*Authentication\s*:\s*(.+)$' } | ForEach-Object { ($_ -split ':',2)[1].Trim() })
@@ -82,7 +100,10 @@ function Get-YumNetworkPlace {
         }catch{}
     }
     $open=($w.Connected -and $w.Authentication -match '^(?i)open$')
-    return [pscustomobject]@{Name=$(if($w.Connected -and $w.Ssid){$w.Ssid}elseif($prof){[string]$prof.Name}else{''});Wifi=[bool]$w.Connected;Open=$open;Authentication=[string]$w.Authentication;Category=$(if($prof){[string]$prof.NetworkCategory}else{''});Online=($null -ne $prof)}
+    # 5.29.3 (line 233): on Wi-Fi without an answer the row says "Not checked", never "wired" or "Good" (the Health check's rule).
+    $air=$false; try{ $air=(@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -eq 'Wireless80211' -and $_.GetIPProperties().GatewayAddresses.Count }).Count -gt 0) }catch{}
+    $none=Test-YumWifiNoAnswer -Wlan $w -WifiAdapterUp $air
+    return [pscustomobject]@{Name=$(if($w.Connected -and $w.Ssid){$w.Ssid}elseif($none){$wifiName}elseif($prof){[string]$prof.Name}else{''});Wifi=[bool]$w.Connected;Open=$open;Authentication=[string]$w.Authentication;Category=$(if($prof){[string]$prof.NetworkCategory}else{''});Online=($null -ne $prof);NoAnswer=$none}
 }
 
 function ConvertFrom-YumTraceText {
@@ -331,7 +352,12 @@ function New-YumVpnRows {
     # 5.29.3 (Q-109): -Reach (Get-YumVpnWebReach): on open Wi-Fi a VPN that doesn't carry websites is no protection.
     param($Place,[string[]]$Tunnels,$Conn=$null,[string[]]$HomeOrgs=@(),[string[]]$HomeDns=@(),[string]$Reach='',[bool]$HomeKnown=$false)
     $rows=@()
-    if($Place -and $Place.Online){
+    # 5.29.3 (line 233): Wi-Fi, and Windows gave no answer about it: neither green nor yellow, and no "wired".
+    $none=($Place -and $null -ne $Place.PSObject.Properties['NoAnswer'] -and [bool]$Place.NoAnswer)
+    if($none){
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'This network' -State 'Info' -StateText 'Not checked' -Text ('{0}: Wi-Fi. Windows did not tell YUMRAM whether it has a password.' -f $(if($Place.Name){$Place.Name}else{'This network'})) -Advice 'If you joined it without a password, connect your VPN.' -NotMade
+    }
+    elseif($Place -and $Place.Online){
         $kind=if($Place.Wifi){ if($Place.Open){'open Wi-Fi - no password'}else{'Wi-Fi with a password'} }else{'wired / other network'}
         $st=if($Place.Open -and (-not @($Tunnels).Count -or $Reach -in 'Part','None')){'Warning'}else{'Good'}
         $txt=('{0}: {1}{2}' -f $(if($Place.Name){$Place.Name}else{'This network'}),$kind,$(if($Place.Category -eq 'Public'){' • Windows treats it as public'}else{''}))

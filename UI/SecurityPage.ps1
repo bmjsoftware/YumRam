@@ -296,6 +296,16 @@ function Update-YumVpnSimple {
     $ab=@($State['AdBlock'] | Where-Object { $null -ne $_ } | Select-Object -First 1)
     if($ui.Contains('TileAds')){ $ui.TileAds.Text=$(if($ab.Count){[string]$ab[0].Text}else{'Checking'+[char]0x2026}); $ui.TileAdsBtn.Content=$(if($ab.Count){[string]$ab[0].ActionText}else{'Turn on'}); $ui.TileAdsBtn.IsEnabled=[bool]$ab.Count }
     $State['AutoBusy']=$true; try{ $ui.AutoOpenWifi.IsChecked=($script:Yum.Config['VpnAutoConnectOpenWifi'] -ne $false) } finally { $State['AutoBusy']=$false }
+    Update-YumOpenWifiNote -State $State
+}
+
+function Update-YumOpenWifiNote {
+    # 5.29.3 (line 233): under the switch, while it is on and Windows gave no answer about this Wi-Fi.
+    param([hashtable]$State)
+    try{
+        $ui=$State.Ui; $t=Get-YumOpenWifiSwitchNote -Rows @($State['Net']) -On ([bool]$ui.AutoOpenWifi.IsChecked)
+        $ui.AutoOpenWifiNote.Text=$t; $ui.AutoOpenWifiNote.Visibility=$(if($t){'Visible'}else{'Collapsed'})
+    }catch{}
 }
 
 function Set-YumWarpNeedsRepair {
@@ -2121,7 +2131,7 @@ function Show-YumVpn {
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\Vpn.xaml')
         $window=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $ui=@{}
-        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroOff','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigPowerIcon','BigState','BigSub','BigOff','Place','TileSeen','TileSeenBtn','TileAds','TileAdsBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
+        foreach($n in 'Items','Reload','HeroIcon','SumState','SumFix','HeroAct','HeroOff','HeroCheck','HeroSpeed','ViewMode','HeroCard','SimplePanel','DetailedPanel','BigPower','BigPowerText','BigPowerIcon','BigState','BigSub','BigOff','Place','TileSeen','TileSeenBtn','TileAds','TileAdsBtn','TileSpeed','TileSpeedBtn','TileNet','AutoOpenWifi','AutoOpenWifiNote','ListTitle','ExplainTitle','ExplainText','ExplainAdviceLabel','ExplainAdvice','Act','Act2','Close','Details'){ $ui[$n]=$window.FindName($n); if($null -eq $ui[$n]){ throw "VPN page control missing: $n" } }
         $state=@{Mode='Vpn';Window=$window;Ui=$ui;Net=@();Wg=@();VpnApp=@();Dns=@();Speed=@(New-YumSpeedRow);SpeedBusy=$false;Conn=$null;DnsJob=$null;WgJob=$null;Jobs=0;Busy=$false;Message=''}
         $window.Tag=$state; $script:YumVpnPageState=$state
         foreach($c in 'Items','Reload','Act','Act2','Close','HeroCheck','HeroSpeed','HeroOff','BigOff','ViewMode','BigPower','Place','TileSeenBtn','TileSpeedBtn','TileAdsBtn','AutoOpenWifi'){ $ui[$c].Tag=$state }; $ui.HeroAct.DataContext=$state   # HeroAct.Tag is the row it stands for
@@ -2148,7 +2158,7 @@ function Show-YumVpn {
         $ui.TileSeenBtn.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Action 'vpncheck' }catch{} })
         $ui.TileSpeedBtn.Add_Click({param($s,$e) try{ Invoke-YumSecurityAction -State $s.Tag -Action 'speedtest' }catch{} })
         $ui.TileAdsBtn.Add_Click({param($s,$e) try{ $r=@($s.Tag['AdBlock'])[0]; if($r -and [string]$r.Action){ Invoke-YumSecurityAction -State $s.Tag -Action ([string]$r.Action) } }catch{} })   # 5.28.4
-        $ui.AutoOpenWifi.Add_Click({param($s,$e) try{ if($s.Tag['AutoBusy']){ return }; Update-YumConfigValue -Name VpnAutoConnectOpenWifi -Value ([bool]$s.IsChecked); if($s.IsChecked){ Clear-YumVpnAutoHold; $script:Yum['WifiWatchSig']='' }; Show-YumToast -Text $(if($s.IsChecked){'The VPN connects by itself on open Wi-Fi.'}else{'YUMRAM only warns on open Wi-Fi.'}) }catch{} })
+        $ui.AutoOpenWifi.Add_Click({param($s,$e) try{ if($s.Tag['AutoBusy']){ return }; Update-YumConfigValue -Name VpnAutoConnectOpenWifi -Value ([bool]$s.IsChecked); if($s.IsChecked){ Clear-YumVpnAutoHold; $script:Yum['WifiWatchSig']='' }; Update-YumOpenWifiNote -State $s.Tag; Show-YumToast -Text $(if($s.IsChecked){'The VPN connects by itself on open Wi-Fi.'}else{'YUMRAM only warns on open Wi-Fi.'}) }catch{} })
         $ui.HeroSpeed.Add_Click({param($s,$e) try{ $st=$s.Tag; foreach($r in @($st.Ui.Items.ItemsSource)){ if([string]$r.Name -eq 'Internet speed'){ $st.Ui.Items.SelectedItem=$r } }; Invoke-YumSecurityAction -State $st -Action 'speedtest' }catch{} })
         $ui.Close.Add_Click({param($s,$e) $s.Tag.Window.Close() })
         Start-YumSecurityLoad -State $state
