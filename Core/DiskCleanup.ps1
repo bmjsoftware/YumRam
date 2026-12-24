@@ -661,7 +661,7 @@ function Invoke-YumDiskCleanup {
             else { foreach($r in @($c.Roots)){ if(-not $r){continue}; $w=Invoke-YumCategoryWalk -Category $c -Root ([string]$r) -Delete; $freed+=$w.Freed; $del+=$w.Deleted; $skip+=$w.Skipped; foreach($dp in $w.DeletedPaths){ [void]$deletedList.Add(('{0}	{1}' -f $c.Name,$dp)) } } }
         }catch{ $note=$_.Exception.Message }
         if($null -ne $Progress){ $Progress.Done=[int]$Progress.Done+1; $Progress.Freed=[long]$Progress.Freed+$freed }
-        [pscustomobject]@{Key=$c.Key;Name=$c.Name;Freed=$freed;Deleted=$del;Skipped=$skip;Note=$note;Left=(Get-YumLeftAloneNote -Items $c.LeftAlone)}
+        [pscustomobject]@{Key=$c.Key;Name=$c.Name;Freed=$freed;Deleted=$del;Skipped=$skip;Note=$note;Left=$(if($null -ne $c.PSObject.Properties['LeftAlone']){ Get-YumLeftAloneNote -Items $c.LeftAlone }else{ '' })}
     }
     $out=@($out); $leftRows=@($out | Where-Object { $null -ne $_.PSObject.Properties['Left'] -and $_.Left })
     $total=[long](Get-YumSum $out 'Freed')
