@@ -3,6 +3,7 @@
 # GITHUB'S MACHINES ONLY. YUMRAM's own functions do what the buttons do; the uninstall is the one Windows' Apps list starts, quiet, without administrator rights.
 #   REMOVE-shared-plain   icon on the shared desktop, game removed without administrator rights: is the original still somewhere?
 #   REMOVE-shared-admin   the same with administrator rights: is the original back?
+#   REMOVE-shared-held    the same as -plain, but Windows refuses to delete YUMRAM's icon (stand-in: the icon is marked read-only): is the original still somewhere?
 #   SAME-NAME             another icon with the same name: is it still somewhere?
 #   UNINSTALL-own         icon on the person's own desktop: back after the uninstall?
 #   UNINSTALL-shared      icon on the shared desktop: is the original still somewhere after the uninstall?
@@ -84,7 +85,7 @@ function Get-Starts([string]$F){ if(-not (Test-Path -LiteralPath $F)){ return 'n
 $places=@($own,$all,$keep)
 
 try{   # a game removed from the list, first without rights, then with them
-    foreach($c in @(@('shared-plain','QaIconTwo',$true),@('shared-admin','QaIconThree',$false))){
+    foreach($c in @(@('shared-plain','QaIconTwo',$true),@('shared-admin','QaIconThree',$false),@('shared-held','QaIconFive',$true))){
         try{
             $t=New-Prog $c[1]; $i=New-Icon $all $c[1] $t
             Invoke-Step @{What='swap';Dir=$at;Name=$c[1];Target=$t}
@@ -93,9 +94,12 @@ try{   # a game removed from the list, first without rights, then with them
                 $acl=@((Get-Acl -LiteralPath $exe).Access | Where-Object { $_.AccessControlType -eq 'Allow' -and [string]$_.IdentityReference -match 'Users$|Everyone|Authenticated' -and [string]$_.FileSystemRights -match 'Read|Full|Modify' })
                 Result 'OTHERS' ($acl.Count -gt 0) ('the icon on the shared desktop starts a program in one person''s own folder; ordinary accounts may read it: {0}' -f ($acl.Count -gt 0))
             }
+            try{ Say ('{0}: YUMRAM''s icon on the shared desktop belongs to {1}' -f $c[0],[string](Get-Acl -LiteralPath $i.Path).Owner) }catch{}
+            if($c[0] -eq 'shared-held'){ (Get-Item -LiteralPath $i.Path -Force).IsReadOnly=$true; Say 'shared-held: YUMRAM''s icon is marked read-only now, so Windows refuses to delete it (stand-in for a delete that is refused)' }
             Invoke-Step @{What='remove';Dir=$at;Name=$c[1];Target=$t} -Plain:($c[2])
             $w=Find-Icon $i.Hash $places
             Result ('REMOVE-'+$c[0]) ([bool]$w) ('the original is {0}; the icon on the desktop starts: {1}' -f (Show-Place $w),(Get-Starts $i.Path))
+            if($c[0] -eq 'shared-held' -and (Test-Path -LiteralPath $i.Path)){ (Get-Item -LiteralPath $i.Path -Force).IsReadOnly=$false; [IO.File]::Delete($i.Path); Say 'shared-held: the test took its leftover icon away, so the rows after this one are not changed by it' }
         }catch{ Result ('REMOVE-'+$c[0]) $false ('error: '+$_.Exception.Message) }
     }
     try{   # a web link icon and another icon with the same name next to it
