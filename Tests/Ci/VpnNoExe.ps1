@@ -15,9 +15,9 @@ if($Step -eq 'add'){
     $ca="[Interface]`nPrivateKey = $($a.Private)`nAddress = 10.77.1.2/32`nDNS = 10.77.2.1`nListenPort = 51902`n`n[Peer]`nPublicKey = $($b.Public)`nAllowedIPs = 0.0.0.0/0`nEndpoint = 127.0.0.1:51901`nPersistentKeepalive = 15`n"
     $cb="[Interface]`nPrivateKey = $($b.Private)`nAddress = 10.77.2.1/32`nListenPort = 51901`n`n[Peer]`nPublicKey = $($a.Public)`nAllowedIPs = 10.77.1.2/32`nEndpoint = 127.0.0.1:51902`nPersistentKeepalive = 15`n"
     # both at the same time: a tunnel without an answer gives up after 22 s, and only the other one can answer it
-    $j1=Start-YumWireGuardAdd -Path (Join-Path $Out 'goback-server.conf') -Text $cb
+    $j1=Start-YumWireGuardAdd -Path (Join-Path $Out 'noexe-server.conf') -Text $cb
     for($i=0;$i -lt 360;$i++){ if([string](Get-Service -Name ('YumTunnel$'+$j1.Name) -ErrorAction SilentlyContinue | ForEach-Object { $_.Status }) -eq 'Running' -or $null -ne (Read-YumVpnAdminResult -Job $j1.Job)){ break }; Start-Sleep -Milliseconds 500 }
-    $j2=Start-YumWireGuardAdd -Path (Join-Path $Out 'goback-full.conf') -Text $ca
+    $j2=Start-YumWireGuardAdd -Path (Join-Path $Out 'noexe-full.conf') -Text $ca
     $r1=$null; $r2=$null
     for($i=0;$i -lt 180 -and ($null -eq $r1 -or $null -eq $r2);$i++){
         Start-Sleep 1; if($null -eq $r1){ $r1=Read-YumVpnAdminResult -Job $j1.Job }; if($null -eq $r2){ $r2=Read-YumVpnAdminResult -Job $j2.Job }
