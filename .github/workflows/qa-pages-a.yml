@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: 087eb092079a3ed88b025bd854d51da4de890b7c
+  APP_COMMIT: 55293148030351ba3cb1063180f3f24924ad99d2
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -43,7 +43,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/PagesA.ps1 -Out "$env:RUNNER_TEMP/qa" -Only StartRun
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/PagesA.ps1 -Out "$env:RUNNER_TEMP/qa"
           exit $LASTEXITCODE
       - name: Keep the pictures and text results (30 days)
         if: always()

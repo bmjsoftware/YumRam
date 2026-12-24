@@ -92,6 +92,8 @@ function Test-Shred([string]$Ver){
     $t0=Get-Date; Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -ArgumentList '--shred',('"{0}"' -f $top) | Out-Null
     $q=Wait-Box 'YUMRAM - Shredder' 90; if(-not $q){ throw 'the shredder''s question did not open' }
     $ask=Get-BoxText $q; Say ('SHRED {0}: YUMRAM asks: "{1}"' -f $Ver,$ask); Save-Screen "shred-$Ver-1-question"; Push-Box $q '1'; $said=''
+    # Q-117 (D-126: the words had no row of their own): the question no longer promises that nothing can ever be recovered, and says that copies in other places stay
+    Assert-Fix $Ver 'SHRED-117' ($ask -match 'Copies in other places stay' -and $ask -notmatch '(?i)never be recovered|not with recovery tools') ('the question says that copies in other places stay: {0}; it still says "never be recovered" or "not with recovery tools": {1}' -f ($ask -match 'Copies in other places stay'),($ask -match '(?i)never be recovered|not with recovery tools'))
     for($i=0;$i -lt 45 -and -not $said;$i++){ Start-Sleep 2; $m=Find-Box 'YUMRAM - Shredder'; if($m){ $s=Get-BoxText $m; if($s -and $s -ne $ask){ $said=$s; Save-Screen "shred-$Ver-2-result"; try{ $b=$m.FindFirst($TS::Descendants,(New-Cond $AE::ControlTypeProperty $CT::Button)); Invoke-El $b }catch{} } } }
     foreach($l in @(Get-LogSince $logf $t0 | Where-Object { $_ -match 'Shredder: \d' })){ Say ('LOG '+$l); if(-not $said){ $said=$l } }
     [void](Invoke-Native { icacls.exe $shut /remove:d ('*'+$sid) }); $there=(Test-Path -LiteralPath $in) -and [IO.File]::ReadAllText($in) -ceq $body; $gone=-not (Test-Path -LiteralPath (Join-Path $top 'letter.txt'))
@@ -159,12 +161,19 @@ function New-Drive{
 function Test-Bin([string]$Ver){
     Get-ChildItem 'Q:\' -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'System Volume' } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     for($i=1;$i -le 6;$i++){ New-Big "Q:\Films\copy $i\qabin-$i.bin" 40 7; Start-Sleep -Milliseconds 200 }
+    # D-126, an old answer: the Recycle Bin of Q: already holds two things the person deleted earlier (30 MB each, through Windows itself)
+    Add-Type -AssemblyName Microsoft.VisualBasic; $early=0
+    foreach($i in 1,2){ $f="Q:\Old\earlier-$i.bin"; New-Big $f 30 (10+$i); try{ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($f,'OnlyErrorDialogs','SendToRecycleBin') }catch{ Say ('BIN {0}: an earlier file could not be put into the Recycle Bin: {1}' -f $Ver,$_.Exception.Message) } }
+    $early=@(Get-ChildItem 'Q:\$Recycle.Bin' -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Length -eq 30MB }).Count; Say ('BIN {0}: deleted earlier and in the Recycle Bin of Q: before YUMRAM does anything: {1} of 2' -f $Ver,$early)
     $w=Open-Dup; [void](Search-Dup $w 'Whole drive Q:' 6); $t=Read-Dup $w 'qabin-*'; $ticked=@($t.Keys | Where-Object { $t[$_] }).Count; Say ('BIN {0}: {1} copies in the list, {2} ticked' -f $Ver,$t.Count,$ticked)
     $b=Get-In $w 'Remove'; if(-not $b.Current.IsEnabled){ throw 'the button to move them is grey' }; Invoke-El $b
     $q=Wait-Box 'YUMRAM - Find duplicates' 30; if(-not $q){ throw 'the question did not open' }; $ask=Get-BoxText $q; Say ('BIN {0}: YUMRAM asks: "{1}"' -f $Ver,$ask); Save-Screen "bin-$Ver-1-question"; Push-Box $q '1'
     Start-Sleep 5; for($i=0;$i -lt 60 -and -not (Get-In $w 'Scan').Current.IsEnabled;$i++){ Start-Sleep 2 }; Start-Sleep 5; Save-Screen "bin-$Ver-2-result"
     $left=@(Get-ChildItem 'Q:\Films' -Recurse -File -Filter 'qabin-*' -ErrorAction SilentlyContinue).Count; $bin=@(Get-ChildItem 'Q:\$Recycle.Bin' -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Length -eq 40MB }).Count
     Say ('BIN {0}: afterwards {1} of 6 stand where they were, {2} are in the Recycle Bin; YUMRAM says "{3}" "{4}"' -f $Ver,$left,$bin,(Get-In $w 'Summary').Current.Name,(Get-In $w 'Details').Current.Name)
+    $earlyLeft=@(Get-ChildItem 'Q:\$Recycle.Bin' -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Length -eq 30MB }).Count
+    if($early -lt 2){ Note ('BIN {0}: the earlier files were not in the Recycle Bin, so the case "it already holds something" shows nothing' -f $Ver) }else{
+        Assert-Fix $Ver 'BIN-51-earlier' ($ask -match 'already has' -and $ask -match '(?i)oldest') ('the Recycle Bin already held 2 things: the question says so and that the oldest go for good: {0}; of the 2, still in the Recycle Bin after OK: {1}' -f ($ask -match 'already has' -and $ask -match '(?i)oldest'),$earlyLeft) }
     if($ticked -lt 3 -or $left -eq 6){ Note ('BIN {0}: nothing was moved or too few were ticked, so this shows nothing' -f $Ver) }else{
         Assert-Fix $Ver 'BIN-51-kept' ($left+$bin -eq 6) ('files gone for good: {0}' -f (6-$left-$bin)); Assert-Fix $Ver 'BIN-51-told' ($ask -match 'Recycle Bin of Q:') ('the question speaks of the size of this Recycle Bin: {0}' -f ($ask -match 'Recycle Bin of Q:')) }
     try{ Invoke-El (Get-In $w 'Close') }catch{}; Start-Sleep 3
