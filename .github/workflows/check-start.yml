@@ -1,0 +1,47 @@
+# One-off, never merged: where a start that stands still is waiting (lines 3 and 31). GitHub's machines only.
+name: check-start
+on:
+  push:
+    branches: [ 'pr/check-start-threads' ]
+permissions:
+  contents: read
+jobs:
+  starts:
+    name: starts ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: 1, busy: 0 }
+          - { part: 2, busy: 0 }
+          - { part: 3, busy: 0 }
+          - { part: 4, busy: 0 }
+          - { part: 5, busy: 2 }
+          - { part: 6, busy: 2 }
+          - { part: 7, busy: 4 }
+          - { part: 8, busy: 4 }
+    runs-on: windows-2025
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the setup
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
+          if($LASTEXITCODE){ throw 'the build failed' }
+      - name: Many starts
+        shell: powershell
+        run: |
+          $v=([IO.File]::ReadAllText('VERSION')).Trim()
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github\oneoff\start-threads.ps1 -Setup "$env:RUNNER_TEMP\build\YUMRAM-Setup-$v.exe" -Out "$env:RUNNER_TEMP\starts" -Minutes 55 -Busy ${{ matrix.busy }}
+          exit $LASTEXITCODE
+      - name: Keep the text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: starts-${{ matrix.part }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}\starts\*.txt
