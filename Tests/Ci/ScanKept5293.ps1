@@ -7,6 +7,7 @@
 # the page, its buttons or its short messages. No memory scan is run.
 param([Parameter(Mandatory=$true)][string]$App,[Parameter(Mandatory=$true)][string]$Out)
 $ErrorActionPreference='Stop'
+trap { Write-Output ('TEST ERROR at line {0}: {1}' -f $_.InvocationInfo.ScriptLineNumber,$_.Exception.Message); exit 6 }
 if($env:GITHUB_ACTIONS -ne 'true' -or (-not (Test-Path 'D:\a') -and -not (Test-Path 'C:\a'))){ throw 'GitHub machines only.' }
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
 function Say([string]$T){ Write-Output ('[{0:HH:mm:ss}] {1}' -f (Get-Date).ToUniversalTime(),$T) }
@@ -40,7 +41,11 @@ foreach($file in $a,$b,$d3){ [IO.File]::WriteAllText($file,("@echo off`r`nrem "+
 function Scan-AsPage([string[]]$Targets,[string]$Kind,[switch]$StopAtOnce){
     # UI\SecurityPage.ps1: the scan's own line and the line that saves, copied. New version: lines 2076 and 2102; 5.29.0: 1717 and 1743.
     $sh=[hashtable]::Synchronized(@{Files=0;Current='';Phase='Starting';Cancel=[bool]$StopAtOnce;Kind=$Kind;Found=[Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))})
-    if($new){ $r=Invoke-YumOwnScan -Targets $Targets -Shared $sh -Whole:($Kind -in 'Quick','Full') }else{ $r=Invoke-YumOwnScan -Targets $Targets -Shared $sh }
+    if($new){ $back=@(Invoke-YumOwnScan -Targets $Targets -Shared $sh -Whole:($Kind -in 'Quick','Full')) }else{ $back=@(Invoke-YumOwnScan -Targets $Targets -Shared $sh) }
+    # The scan's answer is the object with "Found"; anything else the function let out is only counted and named by its kind.
+    $r=@($back | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Found'] -and $_.PSObject.Properties['Files'] }) | Select-Object -Last 1
+    if($back.Count -ne 1){ Say ('   the scan gave back {0} things, kinds: {1}' -f $back.Count,((@($back | ForEach-Object { if($null -eq $_){'nothing'}else{$_.GetType().Name} }) | Select-Object -First 8) -join ', ')) }
+    if($null -eq $r){ Say 'NO RESULT: the scan gave back no answer with finds in it'; Say 'SUMMARY: no result'; exit 5 }
     $n=@($r.Found).Count
     if($new){ if($r.PSObject.Properties['Whole'] -and $r.Whole){ Save-YumOwnScanState -Files ([int]$r.Files) -Found $n -Rules ([int]$r.Rules) -Hashes ([int]$r.Hashes) } }
     else{ Save-YumOwnScanState -Files ([int]$r.Files) -Found $n -Rules ([int]$r.Rules) -Hashes ([int]$r.Hashes) }
