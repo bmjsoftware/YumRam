@@ -7,6 +7,7 @@
 #   CLEAN-recent                crash dumps from today and 6 days ago: still there after both cleans? (new in 5.29.3)
 #   CLEAN-control               an old dump in the ordinary folder does go (else the CLEAN rows say nothing)
 #   WINDOW-*                    the uninstall's own window: "No" is marked, Enter alone removes nothing, and what it says at the end
+#   KEEP-two / -control         two programs move files to quarantine at the same time, or one alone: can every file be put back, whole?
 # PASS always means: nothing of the person's was lost (WINDOW rows: and the window says the right thing). NOT tested: a real mouse click, other drives.
 # Needs GuardStatus5290.ps1 and SecurityPage5293.ps1 next to it.
 param([Parameter(Mandatory=$true)][string]$Out,[ValidateSet('New','Old')][string]$Which='New',[string]$Tag='v5.29.0')
@@ -123,11 +124,13 @@ if($Which -eq 'New'){
 
 # ---- YUMRAM's own functions, each in its own process
 $act=Join-Path $Out 'act.ps1'
-[IO.File]::WriteAllText($act,'param([string]$Dir,[string]$What,[string]$List)
+[IO.File]::WriteAllText($act,'param([string]$Dir,[string]$What,[string]$List,[string]$Go)
 $ErrorActionPreference="Stop"; . (Join-Path $Dir "App\Bootstrap.ps1"); Initialize-YumConfig
 switch($What){
-  "hand"   { foreach($r in @((Invoke-YumDiskCleanup -Keys @($List -split ",")).Rows)){ "DID clean $($r.Key): deleted=$($r.Deleted) skipped=$($r.Skipped) $($r.Note)" } }
-  "weekly" { foreach($r in @((Invoke-YumDiskCleanup -Keys @($List -split ",") -Automatic).Rows)){ "DID clean $($r.Key): deleted=$($r.Deleted) skipped=$($r.Skipped) $($r.Note)" } }
+  "hand"   { $x=Invoke-YumDiskCleanup -Keys @($List -split ","); foreach($r in @(if($x -isnot [array] -and $x.PSObject.Properties["Rows"]){ $x.Rows }else{ $x })){ "DID clean $($r.Key): deleted=$($r.Deleted) skipped=$($r.Skipped) $($r.Note)" } }
+  "weekly" { $x=Invoke-YumDiskCleanup -Keys @($List -split ",") -Automatic; foreach($r in @(if($x -isnot [array] -and $x.PSObject.Properties["Rows"]){ $x.Rows }else{ $x })){ "DID clean $($r.Key): deleted=$($r.Deleted) skipped=$($r.Skipped) $($r.Note)" } }
+  "move"   { $f=@([IO.File]::ReadAllLines($List)); [IO.File]::WriteAllText("$List.ready","x"); $n=0; while(-not [IO.File]::Exists($Go)){ Start-Sleep -Milliseconds 20 }; foreach($p in $f){ if((Move-YumToQuarantine -Path $p -Threat "QA").Success){ $n++ } }; "DID move $n of $($f.Count)" }
+  "back"   { foreach($p in @([IO.File]::ReadAllLines($List))){ $q=@(Get-YumQuarantine | Where-Object { $_.Original -eq $p })[0]; if($q){ [void](Restore-YumFromQuarantine -Id $q.Id) } }; "DID back; entries without a place left: $(@(Get-YumQuarantine | Where-Object { -not $_.Original }).Count)" }
 }',(New-Object Text.UTF8Encoding $false))
 function Invoke-Act([string]$What,[string]$List){ $o=Invoke-Native { powershell.exe -NoProfile -ExecutionPolicy Bypass -File $act -Dir $script:Yum $What $List }; $k=@($o | Where-Object { $_ -match '^DID ' }); foreach($l in $k){ Say $l }; if(-not $k.Count){ throw ("$What did not work: "+(($o | Select-Object -Last 4) -join ' ')) } }
 
@@ -153,4 +156,17 @@ try{
     }
 }catch{ Result 'CLEAN' $false ('error: '+$_.Exception.Message) }
 
+foreach($way in 'control','two'){   # quarantine: one program alone, then two at the same time
+    try{
+        $base="C:\QaKeep-$way"; $own=New-Own $base @(1..40 | ForEach-Object { 'file{0:00}.txt' -f $_ }); $all=@($own.Keys); $go=Join-Path $Out "go-$way"; $lists=@()
+        $sets=New-Object Collections.Generic.List[string[]]; if($way -eq 'two'){ $sets.Add([string[]]$all[0..19]); $sets.Add([string[]]$all[20..39]) }else{ $sets.Add([string[]]$all) }
+        $i=0; $ps=@(); foreach($s in $sets){ $i++; $l=Join-Path $Out "$way-$i.txt"; [IO.File]::WriteAllLines($l,$s); $lists+=$l
+            $ps+=Start-Process powershell.exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}" -Dir "{1}" -What move -List "{2}" -Go "{3}"' -f $act,$script:Yum,$l,$go) -PassThru -WindowStyle Hidden -RedirectStandardOutput "$l.out" }
+        $t=(Get-Date).AddMinutes(3); while(@($lists | Where-Object { -not (Test-Path "$_.ready") }).Count){ if((Get-Date) -gt $t){ throw 'the programs were not ready' }; Start-Sleep -Milliseconds 100 }
+        [IO.File]::WriteAllText($go,'x'); foreach($p in $ps){ if(-not $p.WaitForExit(600000)){ throw 'moving did not finish' } }; foreach($l in $lists){ Say ((Get-Content -LiteralPath "$l.out") -join ' ') }
+        $away=@($all | Where-Object { -not (Test-Path -LiteralPath $_) }).Count; if($away -lt 30){ Note "KEEP-${way}: only $away of 40 were moved, not judged"; continue }
+        $l=Join-Path $Out "$way-all.txt"; [IO.File]::WriteAllLines($l,[string[]]$all); Invoke-Act 'back' $l
+        Result "KEEP-$way" (-not @(Get-Lost $own).Count) ("$away were moved; after putting back: "+(Show-Lost $own $base))
+    }catch{ Result "KEEP-$way" $false ('error: '+$_.Exception.Message) }
+}
 Finish

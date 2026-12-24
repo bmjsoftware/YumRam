@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: e97ca331cb150b949b0ae39df0d6a18c6ef1f4fe
+  APP_COMMIT: 05f629e1f2159b4b33af7f2c2bdb76a1a57f1836
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -18,6 +18,8 @@ jobs:
         include:
           - { name: new 2025, os: windows-2025, which: New }
           - { name: new 2022, os: windows-2022, which: New }
+          - { name: old 2025, os: windows-2025, which: Old }
+          - { name: old 2022, os: windows-2022, which: Old }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
