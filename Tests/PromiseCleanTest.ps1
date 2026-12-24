@@ -23,6 +23,7 @@ try{
     $put={ param([string]$File) New-Item -ItemType Directory -Path (Split-Path $File) -Force | Out-Null; [IO.File]::WriteAllText($File,('mine: '+$File)) }
     foreach($s in 'steamapps\shadercache\440','steamapps\temp\440','steamapps\workshop\temp'){ & $put (Join-Path $steam "$s\junk.bin") }
     foreach($s in 'steamapps\common\Game\game.exe','steamapps\common\Game\saves\slot1.sav','steamapps\downloading\440\part.bin','steamapps\workshop\content\440\1\mod.bin','steamapps\appmanifest_440.acf','userdata\1\440\remote\save.dat','userdata\1\config\localconfig.vdf','config\loginusers.vdf'){ & $put (Join-Path $steam $s) }
+    & $put (Join-Path $steam 'steam.exe')
     # Apps whose folder is only on the list when it is there.
     foreach($s in 'Local\Packages\Claude_test\LocalCache\Roaming\Claude\Cache','Local\Adobe\Acrobat\DC\Cache','Roaming\GIMP\2.10\tmp'){ & $put (Join-Path $u "AppData\$s\junk.bin") }
     # Browsers: two profiles each, and Firefox.

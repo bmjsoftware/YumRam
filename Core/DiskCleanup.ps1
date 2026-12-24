@@ -37,6 +37,7 @@ public static class YumDiskWalk {
     public static Result WalkEx(string root, string[] patterns, double minAgeHours, bool delete, string[] skipExt, string[] skipDirPrefix, bool anyDate) {
         var r = new Result();
         if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return r;
+        if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) return r;   // 5.29.3: the folder itself is a link: what is behind it isn't ours to clean
         DateTime cutoff = DateTime.UtcNow.AddHours(-minAgeHours);
         var stack = new Stack<DirectoryInfo>(); stack.Push(new DirectoryInfo(root));
         var dirs = new List<DirectoryInfo>();
@@ -172,6 +173,45 @@ $script:YumTempKeepDirs=@('Temp1_','Temp2_','Temp3_','Rar$','7z','.git')
 # stays as a second check.
 $script:YumTempCleanTypes=@('*.tmp','*.temp','*.log','*.etl','*.dmp','*.mdmp','*.hdmp','*.cache','*.pma','*.cvr','*.ses','*.cab','*.msi','*.msp','*.mst','*.msix','*.msixbundle','*.appx','*.appxbundle','*.exe','*.dll','*.ocx','*.sys','*.mui','*.cat','*.node','*.pyd','*.pyc')
 
+function Test-YumCleanupFolder {
+    # 5.29.3: may cleaning start in this folder? Somebody who moved, for example, the crash dump folder to another drive with a
+    # link would lose what else is behind it. So never in a folder that is a link, and never on a whole drive. As administrator
+    # no folder on the way may be a link either, up to the ones only an administrator can replace.
+    param([string]$Path,[bool]$Elevated=$false,
+        [string[]]$Bases=@('UserProfile','Windows','CommonApplicationData','ProgramFiles','ProgramFilesX86' | ForEach-Object { [Environment]::GetFolderPath($_) }))   # Windows' own answer, not a variable
+    try{
+        $p=[IO.Path]::GetFullPath($Path).TrimEnd('\')
+        if($p -match '^[A-Za-z]:$' -or $p -match '^\\\\[^\\]+\\[^\\]+$'){ return $false }
+        if(-not [IO.Directory]::Exists($p)){ return $true }   # nothing there, nothing to lose
+        if([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint){ return $false }
+        if($Elevated){
+            $stop=@($Bases | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\') })
+            for($d=[IO.Path]::GetDirectoryName($p);$d -and $stop -notcontains $d -and [IO.Path]::GetDirectoryName($d);$d=[IO.Path]::GetDirectoryName($d)){
+                if([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint){ return $false }
+            }
+        }
+        return $true
+    }catch{ return $false }
+}
+function Test-YumTempFolderName {
+    # 5.29.3: Windows' TEMP setting can point anywhere, also at a drive or a folder with other things. It counts as a Temp folder
+    # only when a folder on its path is called that (Temp, tmp, WinTemp, Temporary files...).
+    param([string]$Path)
+    foreach($part in @(([string]$Path).TrimEnd('\') -split '\\' | Select-Object -Skip 1)){ if($part -match '(?i)^((.*[\W_\d])?te?mp([\W_\d].*)?|(win|windows|my|user)te?mp|te?mpfiles|temporary([\W_].*)?)$'){ return $true } }
+    return $false
+}
+function Select-YumCleanupFolders {
+    # Takes the folders out of each category where cleaning may not start. They are kept in LeftAlone, so the page can say so.
+    # Downloads (TopOnly) stays: a moved Downloads folder is still the person's Downloads, and its files go to the Recycle Bin.
+    param($Categories)
+    $admin=$false; try{ $admin=Test-YumIsElevated }catch{}
+    foreach($c in @($Categories)){
+        $top=($null -ne $c.PSObject.Properties['TopOnly'] -and [bool]$c.TopOnly); $ok=@(); $not=@()
+        foreach($r in @($c.Roots | Where-Object { $_ })){ if($top -or ((Test-YumCleanupFolder -Path ([string]$r) -Elevated $admin) -and ($c.Key -ne 'UserTemp' -or (Test-YumTempFolderName -Path ([string]$r))))){ $ok+=[string]$r }else{ $not+=[string]$r } }
+        $c.Roots=$ok; $c | Add-Member -NotePropertyName LeftAlone -NotePropertyValue $not -Force
+        $c
+    }
+}
 function Get-YumDiskJunkCategories {
     # 5.22.1: more app caches, from BleachBit's open-source cleaner definitions (Windows paths, caches and logs only -
     # never messages, logins, recordings, documents or settings). Wildcard folders are expanded here.
@@ -198,13 +238,13 @@ function Get-YumDiskJunkCategories {
     }
     $firefox=@(); try{ $ff=Join-Path $la 'Mozilla\Firefox\Profiles'; if([IO.Directory]::Exists($ff)){ $firefox=@([IO.Directory]::GetDirectories($ff) | ForEach-Object { Join-Path $_ 'cache2' }) } }catch{}
     # 5.15.8 (user: "more can be done with disk cleaning"; measured on the test PC: ~990 MB more, all re-creatable).
-    $steam=@(); try{ $sp=[string](Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction Stop).SteamPath; if($sp){ $sp=$sp.Replace('/','\'); $steam=@((Join-Path $sp 'logs'),(Join-Path $sp 'dumps')) } }catch{}
+    $steam=@(); try{ $sp=[string](Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction Stop).SteamPath; if($sp -and [IO.File]::Exists((Join-Path $sp 'steam.exe'))){ $sp=$sp.Replace('/','\'); $steam=@((Join-Path $sp 'logs'),(Join-Path $sp 'dumps')) } }catch{}
     $storeTemp=@(); try{ $pk=Join-Path $la 'Packages'; if([IO.Directory]::Exists($pk)){ foreach($p in [IO.Directory]::GetDirectories($pk)){ foreach($s in 'AC\Temp','AC\INetCache'){ $x=Join-Path $p $s; if([IO.Directory]::Exists($x)){ $storeTemp+=$x } } } } }catch{}
     $pf86=${env:ProgramFiles(x86)}; if(-not $pf86){ $pf86=$env:ProgramFiles }
     # 5.27.7: Android Studio keeps caches and logs per version (AndroidStudio2024.2 ...).
     $studio=@(); try{ $g=Join-Path $la 'Google'; if([IO.Directory]::Exists($g)){ foreach($v in [IO.Directory]::GetDirectories($g,'AndroidStudio*')){ foreach($s in 'caches','log'){ $x=Join-Path $v $s; if([IO.Directory]::Exists($x)){ $studio+=$x } } } } }catch{}
     $dl=Join-Path $env:USERPROFILE 'Downloads'; try{ $k=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name '{374DE290-123F-4565-9164-39C4925E467B}' -ErrorAction Stop; $p=[Environment]::ExpandEnvironmentVariables([string]$k.'{374DE290-123F-4565-9164-39C4925E467B}'); if($p -and [IO.Directory]::Exists($p)){ $dl=$p } }catch{}
-    @(
+    Select-YumCleanupFolders -Categories @(
         [pscustomobject]@{Key='UserTemp';Name='Temporary files (your account)';Advice='Clean';Admin=$false;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Temp='*';Roots=@($env:TEMP)
             Why='Leftover files programs and installers put in your Temp folder and forgot to delete.';Effect='Nothing you will notice. Only file types that programs leave behind are deleted: .tmp and .log files, crash reports, installers and program files. Every other type stays, for example documents, pictures, videos, music, web pages and archives. Files changed or added in the last 24 hours stay too, and so do files in use and files unpacked when you opened a zip.'}
         [pscustomobject]@{Key='WindowsTemp';Name='Windows temporary files';Advice='Clean';Admin=$true;Auto=$true;MinAgeHours=24;Patterns=@();SkipExt=$script:YumTempKeepExt;SkipDirs=$script:YumTempKeepDirs;Temp='*';Roots=@((Join-Path $win 'Temp'))
@@ -215,7 +255,7 @@ function Get-YumDiskJunkCategories {
             Why='Small previews of your pictures and videos that File Explorer saved.';Effect='Folders with many pictures show previews a bit slower once while Windows rebuilds them. The ones Explorer is using right now are skipped.'}
         [pscustomobject]@{Key='Shaders';Name='Game shader caches (DirectX, NVIDIA, AMD)';Advice='YourCall';Admin=$false;Auto=$false;MinAgeHours=0;Patterns=@();Roots=@((Join-Path $la 'D3DSCache'),(Join-Path $la 'NVIDIA\DXCache'),(Join-Path $la 'NVIDIA\GLCache'),(Join-Path $la 'AMD\DxCache'),(Join-Path $la 'AMD\DxcCache'),(Join-Path $la 'AMD\GLCache'),(Join-Path $la 'AMD\VkCache'))
             Why='Graphics programs your games compiled and saved so they load faster.';Effect='Your call: games rebuild them, so the first minutes of the next game can stutter a little. Worth it when a driver update or a broken cache causes glitches.'}
-        [pscustomobject]@{Key='Crash';Name='Crash dumps and error reports';Advice='Clean';Admin=$false;Auto=$true;MinAgeHours=0;Patterns=@();Roots=@((Join-Path $la 'CrashDumps'),(Join-Path $la 'Microsoft\Windows\WER\ReportArchive'),(Join-Path $la 'Microsoft\Windows\WER\ReportQueue'),(Join-Path $pd 'Microsoft\Windows\WER\ReportArchive'),(Join-Path $pd 'Microsoft\Windows\WER\ReportQueue'),(Join-Path $win 'Minidump'),(Join-Path $win 'LiveKernelReports'))
+        [pscustomobject]@{Key='Crash';Name='Crash dumps and error reports';Advice='Clean';Admin=$false;Auto=$true;MinAgeHours=0;Patterns=@();DumpsOnly=@('CrashDumps','Minidump','LiveKernelReports');Roots=@((Join-Path $la 'CrashDumps'),(Join-Path $la 'Microsoft\Windows\WER\ReportArchive'),(Join-Path $la 'Microsoft\Windows\WER\ReportQueue'),(Join-Path $pd 'Microsoft\Windows\WER\ReportArchive'),(Join-Path $pd 'Microsoft\Windows\WER\ReportQueue'),(Join-Path $win 'Minidump'),(Join-Path $win 'LiveKernelReports'))
             Why='Memory snapshots and reports saved when a program or Windows crashed.';Effect='Nothing, unless a support person asked you for a crash dump. Some need administrator.'}
         [pscustomobject]@{Key='Update';Name='Windows Update downloads';Advice='Clean';Admin=$true;Auto=$true;MinAgeHours=240;Patterns=@();Roots=@((Join-Path $win 'SoftwareDistribution\Download'))
             Why='Update files Windows already installed. Windows downloads again whatever it still needs.';Effect='Nothing you will notice. Only files older than 10 days, so an update in progress is never touched.'}
@@ -504,7 +544,7 @@ function Measure-YumDiskJunk {
         $windowsSizes=($special -and @($c.Roots).Count -eq 0)   # Windows works the size out itself while cleaning
         [pscustomobject]@{Key=$c.Key;Name=$c.Name;Advice=$c.Advice;Why=$c.Why;Effect=$c.Effect;Auto=[bool]$c.Auto;NeedsAdmin=[bool]$c.Admin;Locked=$locked;Bytes=$bytes;Files=$files;Special=$special;Roots=@($c.Roots | Where-Object { $_ -and [IO.Directory]::Exists([string]$_) })
             SizeText=$(if($windowsSizes){'Windows checks'}else{Format-YumBytes $bytes});Selected=($c.Advice -eq 'Clean' -and -not $locked -and $bytes -gt 0 -and -not $special)
-            SubTitle=$(if($locked){'needs YUMRAM to run as administrator'}elseif($windowsSizes){'Windows'' own tool works out the size while cleaning (a few minutes)'}elseif($files -gt 0){('{0:N0} files' -f $files)}else{'nothing to clean'})}
+            SubTitle=$(if($locked){'needs YUMRAM to run as administrator'}elseif($windowsSizes){'Windows'' own tool works out the size while cleaning (a few minutes)'}elseif($files -gt 0){('{0:N0} files' -f $files)}elseif(@($c.LeftAlone).Count){'left alone: this folder was moved or is set to another place'}else{'nothing to clean'})}
         if($null -ne $Progress){ $Progress['Done']=[int]$Progress['Done']+1; $Progress['Found']=[double]$Progress['Found']+[double]$bytes }
     }
 }
@@ -521,7 +561,9 @@ function Invoke-YumCategoryWalk {
     Initialize-YumDiskWalkType
     $like=$(if($null -ne $Category.PSObject.Properties['Temp']){ [string]$Category.Temp }else{ '' })
     if($like -and $Root.TrimEnd('\') -like $like){ return [YumDiskWalk]::WalkEx($Root,[string[]]$script:YumTempCleanTypes,[double]$Category.MinAgeHours,[bool]$Delete,[string[]]$script:YumTempKeepExt,[string[]]$script:YumTempKeepDirs,$true) }
-    return [YumDiskWalk]::WalkEx($Root,[string[]]@($Category.Patterns),[double]$Category.MinAgeHours,[bool]$Delete,(Get-YumCatList $Category 'SkipExt'),(Get-YumCatList $Category 'SkipDirs'))
+    # 5.29.3: in the folders that hold only crash dumps, only crash dumps go (DumpsOnly).
+    $kinds=@($Category.Patterns); if($null -ne $Category.PSObject.Properties['DumpsOnly'] -and @($Category.DumpsOnly) -contains [IO.Path]::GetFileName($Root.TrimEnd('\'))){ $kinds=@('*.dmp','*.mdmp','*.hdmp') }
+    return [YumDiskWalk]::WalkEx($Root,[string[]]$kinds,[double]$Category.MinAgeHours,[bool]$Delete,(Get-YumCatList $Category 'SkipExt'),(Get-YumCatList $Category 'SkipDirs'))
 }
 function Get-YumDiskCleanupLogPath {
     $dir=if($script:Yum -and $script:Yum.ConfigDirectory){[string]$script:Yum.ConfigDirectory}else{[string]$script:Yum.Root}
