@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: 087eb092079a3ed88b025bd854d51da4de890b7c
+  APP_COMMIT: 2d8edba726112456a11df714f55ae090e35f5a4b
 jobs:
   update:
     name: ${{ matrix.way }} ${{ matrix.os }} ${{ matrix.part }}
