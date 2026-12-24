@@ -77,6 +77,9 @@ function New-Made{
     $plug='C:\Program Files\QaPlugBox'; New-Item -ItemType Directory "$plug\effects" -Force | Out-Null; foreach($f in 'effects\warm.vst3','effects\wide.vst3','presets.json'){ [IO.File]::WriteAllText("$plug\$f",('made up '*4000)) }
     $amd='C:\AMD\mine'; New-Item -ItemType Directory $amd -Force | Out-Null; [IO.File]::WriteAllText("$amd\letter.txt",('a made-up letter '*4000))
     foreach($r in $plug,'C:\AMD'){ foreach($i in @(Get-ChildItem $r -Recurse -Force)+@(Get-Item $r)){ $i.CreationTime=$year; $i.LastWriteTime=$year } }
+    # saves where games really keep them (D-126); "QA Tower" is the name in Windows' list, "QaTower" the folder's name
+    $script:Saves=@((Join-Path $env:APPDATA 'QA Tower\save1.dat'),(Join-Path $env:LOCALAPPDATA 'QaTower\settings.ini'),(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'QA Tower\slot1.sav'))
+    foreach($f in $script:Saves){ New-Item -ItemType Directory (Split-Path $f) -Force | Out-Null; [IO.File]::WriteAllText($f,('a made-up save '*300)) }
 }
 function Test-Left([string]$Ver){
     Invoke-El (Get-El 'DiskCleanup'); Start-Sleep 12; Invoke-El (Get-El 'Orphans'); $w=Wait-Other 'OpenBackups' 30; if(-not $w){ throw 'the window "Leftovers of removed programs" did not open' }
@@ -100,6 +103,17 @@ function Test-Game([string]$Ver){
     Say ('GAME {0}: "{1}"; {2}' -f $Ver,(Get-In $w 'Summary').Current.Name,(@($t.Keys | Sort-Object | ForEach-Object { '{0} ticked: {1}' -f $_,$t[$_] }) -join '; '))
     $k=@($t.Keys | Where-Object { $_ -match 'QaGames|QaTower$' -and $_ -notmatch 'HKCU' }); $tick=@($k | Where-Object { $t[$_] }).Count -gt 0
     if(-not $k.Count -or -not $there){ Note ('GAME {0}: its folder is not in the list (file still there: {1}), so this shows nothing' -f $Ver,$there) }else{ Assert-Fix $Ver 'GAME-57' (-not $tick) ('its folder outside Program Files, with a file left in it, is ticked: {0}' -f $tick) }
+    # D-126, own files in the way: "Remove" is pressed with the ticks as they come. The save in the game's folder and the saves in
+    # the places games really keep them (made by New-Made) must be there afterwards, unchanged. If YUMRAM asks first, the answer is Cancel.
+    $mine=@('C:\QaGames\QaTower\data\progress.dat')+@($script:Saves); $before=@{}; foreach($f in $mine){ if(Test-Path -LiteralPath $f){ $before[$f]=(Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash } }
+    $sv=@($t.Keys | Where-Object { $_ -match '(?i)AppData|Documents' -and $_ -match '(?i)QA ?Tower' }); $svTick=@($sv | Where-Object { $t[$_] })
+    Say ('GAME {0}: rows for the places where saves are: {1}; ticked by itself: {2}' -f $Ver,$(if($sv.Count){ $sv -join '; ' }else{ 'none' }),$(if($svTick.Count){ $svTick -join '; ' }else{ 'none' }))
+    $rm=Get-In $w 'Remove'; $asked=''; $pressed=$false
+    if($rm -and $rm.Current.IsEnabled){ $pressed=$true; Invoke-El $rm; Start-Sleep 2; $q=Find-Box 'YUMRAM - Remove leftovers'; if($q){ $asked=Get-BoxText $q; Push-Box $q '2'; Start-Sleep 2 }
+        for($i=0;$i -lt 40;$i++){ $sc=Get-In $w 'Scan'; if($sc -and $sc.Current.IsEnabled){ break }; Start-Sleep 3 }; Start-Sleep 3; Save-Screen "game-$Ver-removed" }
+    $same=@($mine | Where-Object { $before.ContainsKey($_) -and (Test-Path -LiteralPath $_) -and (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash -eq $before[$_] }).Count
+    Assert-Fix $Ver 'GAME-57-remove' ($before.Count -eq $mine.Count -and $same -eq $mine.Count -and -not $svTick.Count) ('"Remove" with the ticks as they come (pressed: {0}; it asked first: {1}): own files still there and unchanged: {2} of {3}; a place with saves ticked by itself: {4}' -f $pressed,[bool]$asked,$same,$mine.Count,$svTick.Count)
+    if($asked){ Say ('GAME {0}: before removing YUMRAM asked: "{1}"; answered Cancel' -f $Ver,$asked) }
     Invoke-El (Get-In $w 'Close'); Start-Sleep 5
 }
 function Test-Twin([string]$Ver){
