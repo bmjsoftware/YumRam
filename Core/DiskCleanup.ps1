@@ -180,6 +180,7 @@ function Test-YumCleanupFolder {
     param([string]$Path,[bool]$Elevated=$false,
         [string[]]$Bases=@('UserProfile','Windows','CommonApplicationData','ProgramFiles','ProgramFilesX86' | ForEach-Object { [Environment]::GetFolderPath($_) }))   # Windows' own answer, not a variable
     try{
+        if($Path -notmatch '^([A-Za-z]:)?\\'){ return $false }   # "C:" alone is whatever folder a program is in at that moment
         $p=[IO.Path]::GetFullPath($Path).TrimEnd('\')
         if($p -match '^[A-Za-z]:$' -or $p -match '^\\\\[^\\]+\\[^\\]+$'){ return $false }
         if(-not [IO.Directory]::Exists($p)){ return $true }   # nothing there, nothing to lose
