@@ -4,7 +4,7 @@
 #   Setup   84 85  YUMRAM 5.29.0 is installed in another folder and open. The setup WINDOW: does it offer that folder, ask before a second copy, and update the open YUMRAM?
 #           83     the question of the uninstall, with a made-up file in the quarantine folder: does it say that the file goes for good?
 #   Wipe    80     closing YUMRAM while it wipes free space. Only on its own virtual drive Q:, never on C: or D:.
-param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][ValidateSet('Setup','Wipe')][string]$Do,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0')
+param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][ValidateSet('Setup','Uninst','Wipe')][string]$Do,[string]$Setup=$env:SETUP,[string]$Tag='v5.29.0')
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
@@ -78,9 +78,9 @@ function Test-Uninst([string]$Ver,[string]$File){
         $p=Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -ArgumentList '--uninstall' -PassThru; $script:Pids=@($p.Id); $q=Wait-Box 'Uninstall YUMRAM' 60; if(-not $q){ throw 'the uninstall asked nothing' }
         $t=Get-BoxText $q; Save-Screen "uninstall-$Ver-$press"; Push-Box $q $press; Start-Sleep 3
         for($i=0;$i -lt 40 -and -not $p.HasExited;$i++){ $m=Find-Box 'Uninstall YUMRAM'; if($m){ Say ('UNINST {0}: afterwards it says "{1}"' -f $Ver,(Get-BoxText $m)); try{ Push-Box $m '2' }catch{ Push-Box $m '1' } }; Start-Sleep 2 }; Start-Sleep 5
-        $there=Test-Path -LiteralPath (Join-Path $dir 'App\YUMRAM.ps1'); $file=Test-Path -LiteralPath $qf
-        if($press -eq '7'){ Say ('UNINST {0}: it asks "{1}"; after No: YUMRAM there {2}, the quarantined file there {3}' -f $Ver,$t,$there,$file); $no=$there -and $file; $told=($t -match '1 file in YUMRAM''s quarantine is deleted for good' -and $t -match 'choose No and put it back'); if(-not $no){ throw 'No did not leave everything as it was' } }
-        else{ if($there){ throw 'YUMRAM was not removed after Yes' }; Assert-Fix $Ver 'UNINST-83' ($told -and $no) ('the question says that the quarantined file goes for good and how to keep it: {0}; No leaves everything: {1}; after Yes the file is gone: {2}' -f $told,$no,(-not $file)) }
+        $there=Test-Path -LiteralPath (Join-Path $dir 'App\YUMRAM.ps1'); $qThere=Test-Path -LiteralPath $qf; $rest=$(if(Test-Path -LiteralPath $dir){ (@(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object { $_.Name }) -join ', ') }else{ 'the folder is gone' })   # not $file: that is the parameter $File, a text
+        if($press -eq '7'){ Say ('UNINST {0}: it asks "{1}"; after No: YUMRAM there {2}, the quarantined file there {3}' -f $Ver,$t,$there,$qThere); $no=$there -and $qThere; $told=($t -match '1 file in YUMRAM''s quarantine is deleted for good' -and $t -match 'choose No and put it back'); if(-not $no){ throw 'No did not leave everything as it was' } }
+        else{ if($there){ throw 'YUMRAM was not removed after Yes' }; Assert-Fix $Ver 'UNINST-83' ($told -and $no -and -not $qThere) ('the question says that the quarantined file goes for good and how to keep it: {0}; No leaves everything: {1}; after Yes the file is gone: {2}; left in YUMRAM''s folder: {3}' -f $told,$no,(-not $qThere),$rest) }
     }
 }
 
@@ -113,11 +113,19 @@ function Test-Wipe([string]$Ver,[string]$File){
 try{
     if($Do -eq 'Setup'){
         foreach($r in @(@('5.29.0',$old),@('new',$Setup))){ $ver=$r[0];$file=$r[1]; Invoke-Case 'SETUP' $ver { Test-SetupWin $ver $file } }
+    }elseif($Do -eq 'Uninst'){
         foreach($r in @(@('5.29.0',$old),@('new',$Setup))){ $ver=$r[0];$file=$r[1]; Invoke-Case 'UNINST' $ver { Test-Uninst $ver $file } }
     }else{
         $vhd=Join-Path $env:RUNNER_TEMP 'qa-wipe.vhdx'; $dp=Join-Path $Out 'dp.txt'
-        [IO.File]::WriteAllLines($dp,[string[]]@("create vdisk file=`"$vhd`" maximum=12288 type=expandable","select vdisk file=`"$vhd`"",'attach vdisk','convert gpt','create partition primary','format fs=ntfs quick label=QAWIPE','assign letter=Q'))
-        [void](Invoke-Native { diskpart.exe /s $dp }); Start-Sleep 5; $di=New-Object IO.DriveInfo 'Q'; if(-not $di.IsReady -or $di.VolumeLabel -ne 'QAWIPE'){ throw 'the test drive is not there' }
+        # YUMRAM refuses to wipe SSDs, and Windows calls an ordinary virtual drive here an SSD. A drive made of a storage pool has no kind of its own.
+        [IO.File]::WriteAllLines($dp,[string[]]@("create vdisk file=`"$vhd`" maximum=14336 type=expandable","select vdisk file=`"$vhd`"",'attach vdisk'))
+        [void](Invoke-Native { diskpart.exe /s $dp }); Start-Sleep 8
+        $pd=@(Get-PhysicalDisk | Where-Object { $_.CanPool -and $_.Size -gt 12GB -and $_.Size -le 14336MB }); Say ('drives that can go into a pool: {0}' -f (@($pd | ForEach-Object { '{0} {1:N1} GB {2}' -f $_.FriendlyName,($_.Size/1GB),$_.MediaType }) -join '; ')); if($pd.Count -ne 1){ throw 'NO RESULT: the test drive can not be put into a pool' }
+        [void](New-StoragePool -FriendlyName 'QaPool' -StorageSubSystemUniqueId (Get-StorageSubSystem | Select-Object -First 1).UniqueId -PhysicalDisks $pd)
+        $vd=New-VirtualDisk -StoragePoolFriendlyName 'QaPool' -FriendlyName 'QaSpace' -ResiliencySettingName Simple -ProvisioningType Fixed -UseMaximumSize
+        $dk=$vd | Get-Disk; $dk | Initialize-Disk -PartitionStyle GPT -ErrorAction SilentlyContinue; [void]($dk | New-Partition -UseMaximumSize -DriveLetter Q | Format-Volume -FileSystem NTFS -NewFileSystemLabel 'QAWIPE' -Confirm:$false); Start-Sleep 5
+        $di=New-Object IO.DriveInfo 'Q'; if(-not $di.IsReady -or $di.VolumeLabel -ne 'QAWIPE'){ throw 'the test drive is not there' }
+        Say ('the test drive Q: has {0:N1} GB free; kinds Windows knows for it: {1}' -f ($di.AvailableFreeSpace/1GB),(@(Get-PhysicalDisk | Where-Object { [string]$_.DeviceId -eq [string]$dk.Number } | ForEach-Object { [string]$_.MediaType }) -join ', '))
         $own='Q:\my own file.txt'; [IO.File]::WriteAllText($own,('my own words '*2000)); $h=(Get-FileHash -LiteralPath $own).Hash
         foreach($r in @(@('5.29.0',$old),@('new',$Setup))){ $ver=$r[0];$file=$r[1]; Invoke-Case 'WIPE' $ver { Test-Wipe $ver $file } }
         Result 'WIPE-own' ((Test-Path -LiteralPath $own) -and (Get-FileHash -LiteralPath $own).Hash -eq $h) 'the file that was on the drive is unchanged'

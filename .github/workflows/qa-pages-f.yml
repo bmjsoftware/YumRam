@@ -1,6 +1,6 @@
 # YUMRAM QA (23 Dec 2026): four windows of group A lines nobody had seen: setup (84, 85), uninstall (83), closing during a wipe (80).
 # The published 5.29.0 is the control. The wipe runs only on a virtual drive of its own.
-# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 4 machines.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 3 machines (the setup window passed in run 51470997776).
 name: qa-pages-f
 on:
   workflow_dispatch:
@@ -17,8 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: setup 2025, os: windows-2025, run: Setup }
-          - { name: setup 2022, os: windows-2022, run: Setup }
+          - { name: uninstall 2025, os: windows-2025, run: Uninst }
           - { name: wipe 2025, os: windows-2025, run: Wipe }
           - { name: wipe 2022, os: windows-2022, run: Wipe }
     runs-on: ${{ matrix.os }}
