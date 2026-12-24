@@ -226,7 +226,7 @@ foreach($c in @(@((& $gone 'Service' 'Windows Update' $host1),'Corrected'),@((& 
 }
 # Q-161: a part of Windows stays one while it isn't running. Windows Update stops by itself after a while; the page then said that it is
 # used for "keeping a program up to date", and "App" in the column "Kind".
-$used={ param($Record) (Get-YumPurpose -Name $Record.Name -Path $Record.Path -Publisher $Record.Publisher -DisplayName $Record.DisplayName -PartOfWindows:(Test-YumPartOfWindows -Record $Record)).UsedFor }
+$used={ param($Record) (Get-YumPurpose -Name $Record.Name -Path $Record.Path -Publisher $Record.Publisher -DisplayName ([string]$(if($Record.PSObject.Properties['DisplayName']){ $Record.DisplayName })) -PartOfWindows:(Test-YumPartOfWindows -Record $Record)).UsedFor }
 $wu=& $copy $parts['wuauserv']; Assert-That ((& $used $wu) -eq '') 'Windows Update, running: no guess about its use.'
 foreach($again in 1,2){   # stopped, saved and read again, twice
     Set-YumSavedReason -Saved $wu; $wu=& $copy $wu; Set-YumAdviceLabel -Records @($wu)

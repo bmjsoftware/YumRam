@@ -130,7 +130,7 @@ try{
     Assert-That ((& $say $false) -eq '') 'The file is there and nothing is to be opened: nothing to say.'
     Assert-That ((& $say $true) -match "Windows didn't open YUMRAM: \S.*\n\nPlease try to open YUMRAM yourself\.") 'A start that fails is said in the setup, not by Windows'' error window.'   # a made-up file, Windows can't run it
     Remove-Item -LiteralPath "$d\YUMRAM.exe"
-    foreach($s in $true,$false){ $x=& $say $s; Assert-That ($x -match 'YUMRAM\.exe is no longer' -and $x -match 'Protection history' -and $x -match 'run this setup again' -and $x -notmatch '(?i)Windows Security (has )?(removed|deleted|took|blocked)') 'Gone: said, with both ways on, and nobody is named as a fact.' }
+    foreach($opens in $true,$false){ $x=& $say $opens; Assert-That ($x -match 'YUMRAM\.exe is no longer' -and $x -match 'Protection history' -and $x -match 'run this setup again' -and $x -notmatch '(?i)Windows Security (has )?(removed|deleted|took|blocked)') 'Gone: said, with both ways on, and nobody is named as a fact.' }
     Assert-That ([IO.File]::ReadAllText("$repo\Launcher\YumramSetup.cs") -match 'string trouble = AfterFinish\(path\.Text, launch\.Checked\)') '"Finish" uses it.'
     # Line 182, silent (D-068): setup looks once a second for so many seconds, and ends as soon as the file is gone.
     $f="$t\look me.txt"; & $put $f 'x'; $sw=[Diagnostics.Stopwatch]::StartNew()

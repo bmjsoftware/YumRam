@@ -81,7 +81,7 @@ try{
     $t0=Get-Date; $code=Invoke-QuietUninstall $b.Quiet
     $exeGone=Wait-Gone (Join-Path $dir 'YUMRAM.exe') 30; Start-Sleep 3
     $left=Get-Left $dir; $procs=Get-YumProcs $dir
-    $own=@($left | Where-Object { $_ -ne 'my-own-notes.txt' })
+    $own=@($left | Where-Object { $_ -ne 'my-own-notes.txt' -and $_ -ne 'LICENSE' })   # the licence text could be another program's: with somebody else's files there it stays
     $settingsGone=-not (Test-Path (Join-Path $dir 'config.json')) -and -not (Test-Path (Join-Path $dir 'stats.json'))
     $notesKept=Test-Path (Join-Path $dir 'my-own-notes.txt')
     $lnkLeft=@($lnks | Where-Object { Test-Path -LiteralPath $_ }); $appsLeft=Test-Path $appsKey; $decoyLeft=Test-Path -LiteralPath $decoy
@@ -113,7 +113,7 @@ try{ . (Join-Path $Installed 'App\Bootstrap.ps1'); Initialize-YumConfig; $r=Set-
     Say ('U2: task {0}; admin-only copy {1} ({2}); hosts block written; quiet uninstall "{3}"' -f $taskBefore,$protBefore,$prot,$b.Quiet)
     $t0=Get-Date; $code=Invoke-QuietUninstall $b.Quiet
     $exeGone=Wait-Gone (Join-Path $dir 'YUMRAM.exe') 30; Start-Sleep 3
-    $left=@(Get-Left $dir | Where-Object { $_ -ne 'my-own-notes.txt' })
+    $left=@(Get-Left $dir | Where-Object { $_ -ne 'my-own-notes.txt' -and $_ -ne 'LICENSE' })
     $taskLeft=[bool](Get-ScheduledTask -TaskName YUMRAM -TaskPath '\' -ErrorAction SilentlyContinue); $protLeft=Test-Path -LiteralPath $prot
     $after=$e.GetString([IO.File]::ReadAllBytes($hostsPath)); $blockLeft=$after.Contains('YUMRAM ad and tracker blocking')
     $othersSame=($after.TrimEnd("`r","`n") -eq $orig.TrimEnd("`r","`n"))

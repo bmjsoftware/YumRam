@@ -60,7 +60,7 @@ try{
     $script:asked=''
     Assert-That (-not (Confirm-YumExitWithoutExe -Ask { param($q) $script:asked=$q; $false }) -and $script:asked -match 'can''t be opened from its icon after you close it\. Close it anyway\?') 'Missing: closing asks first, and "Keep it open" keeps it open.'
     Assert-That (Confirm-YumExitWithoutExe -Ask { param($q) $true }) '"Close anyway" closes.'
-    $tray=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1')); Assert-That ($tray -match "-OkText 'Close anyway' -CancelText 'Keep it open' -Warning -DefaultCancel") '"Keep it open" is the default button.'
+    $trayText=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1')); Assert-That ($trayText -match "-OkText 'Close anyway' -CancelText 'Keep it open' -Warning -DefaultCancel") '"Keep it open" is the default button.'
     $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\HealthCheck.ps1')),[ref]$null,[ref]$null)
     $cmd=@($ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.CommandElements.Count -eq 3 -and $n.CommandElements[0].Extent.Text -eq '$add' -and $n.CommandElements[1].Extent.Text -eq "'YUMRAM itself'" },$true))
     Assert-That ($cmd.Count -eq 1) 'The Health check has the step.'
@@ -111,8 +111,8 @@ try{
     $mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1'))
     Assert-That ($mw -match 'try\{ Invoke-YumOwnExeWatch \}' -and $mw -match 'try\{ Invoke-YumUnfinishedUpdateWatch \}' -and $mw -match '-and \(Confirm-YumExitWithoutExe\)\)\)\{ \$e\.Cancel=\$true \}' -and $mw -match "'ExeBanner','UnfinishedBanner'" -and $mw -match 'UnfinishedOk\.Add_Click') 'The window looks, shows both boxes, and asks before it closes.'
     # No question when it isn't the person who closes: the setup, the uninstaller, going back and an update end in Exit-YumApp, and Windows' own shutdown message sets the same mark.
-    Assert-That ($mw -match "elseif\(-not \[bool\]\`$script:Yum\['ExitRequested'\] -and -not \(" -and $mw -match "\`$msg -eq 0x11 -or \`$msg -eq 0x16\)\{ \`$script:Yum\['ExitRequested'\]=\`$true" -and $tray -match "(?s)function Exit-YumApp \{.*?\`$script:Yum\['ExitRequested'\]=\`$true") 'Asked by a program or by Windows: no question.'
-    Assert-That ($tray -match "elseif\(\`$what -eq 'overview'\)\{ Open-YumPage -Key 'Overview' \}") 'A click on the message opens the Overview.'
+    Assert-That ($mw -match "elseif\(-not \[bool\]\`$script:Yum\['ExitRequested'\] -and -not \(" -and $mw -match "\`$msg -eq 0x11 -or \`$msg -eq 0x16\)\{ \`$script:Yum\['ExitRequested'\]=\`$true" -and $trayText -match "(?s)function Exit-YumApp \{.*?\`$script:Yum\['ExitRequested'\]=\`$true") 'Asked by a program or by Windows: no question.'
+    Assert-That ($trayText -match "elseif\(\`$what -eq 'overview'\)\{ Open-YumPage -Key 'Overview' \}") 'A click on the message opens the Overview.'
 }finally{
     $script:Yum.ConfigDirectory=$oldDir; $script:Yum.ConfigFile=$oldFile; $script:Yum['Ui']=$oldUi; $script:Yum.Config['Version']=$oldVer; $script:Yum['InstallRoot']=$null; $script:Yum['Window']=$oldWin; $script:Yum['TrayIcon']=$oldIcon; $script:Yum['TrayLastKey']=$oldKey; $script:Yum['OwnExeGone']=0
     try{ $page.Close() }catch{}

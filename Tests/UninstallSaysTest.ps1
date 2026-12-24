@@ -65,7 +65,7 @@ try{
     # 6. The uninstaller uses it: in the question, and for every folder it deletes.
     $u=$src.Substring($src.IndexOf('static int Uninstall(string root, bool silent)')); $u=$u.Substring(0,$u.IndexOf('internal static readonly string[] MenuKeys'))
     Assert-That ($u.Contains('string forGood = UninstallKeepsake.Note(root);') -and $u.Contains('"Remove YUMRAM and its settings from this PC?" + OwnFolder.Question(other, rootFull) + forGood + UninstallKeepsake.DnsNote(root, false)')) 'It is in the question.'
-    Assert-That ($u.Contains('forGood.Length > 0 ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1')) 'When something is deleted for good, No is the marked button.'
+    Assert-That ($u -match 'MessageBoxButtons\.YesNo, MessageBoxIcon\.Question, MessageBoxDefaultButton\.Button2\) != DialogResult\.Yes\) return 2;') 'No is always the marked button (D-099): Enter never removes YUMRAM.'
     Assert-That ($u.Contains('foreach (var d in OwnDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);') -and -not $u.Contains('Directory.Delete(')) 'No folder is deleted past it.'
 }finally{
     $script:Yum.ConfigDirectory=$had

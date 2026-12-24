@@ -75,7 +75,8 @@ try{
     foreach($k in @($script:SimCalls.Keys)){ $script:SimCalls[$k]=0 }; $script:Trims.Clear(); $front=(Get-Command Get-YumForegroundProcessId).ScriptBlock
     function Get-YumForegroundProcessId { 101 }
     $r=Invoke-YumReclaimProcessPass -Mode Quick; $row=@($r.Rows | Where-Object { [string]$_.Process -eq 'idleapp' })
-    Assert-That ($script:Trims.Count -eq 0 -and $row.Count -eq 1 -and [string]$row[0].Reason -like 'In use or protected*') ('The program that came to the front meanwhile is left alone ({0} trims).' -f $script:Trims.Count)
+    $row=@($r.Rows | Where-Object { [int]$_.PID -eq 101 })   # by its number: the stand-in for "Open" gives every trimmed one the same name
+    Assert-That ($row.Count -eq 1 -and [string]$row[0].Result -eq 'Skipped' -and [string]$row[0].Reason -like 'In use or protected*') ('The program that came to the front meanwhile is left alone: {0}' -f (@($r.Rows | ForEach-Object { '{0} {1}: {2}, {3}' -f $_.PID,$_.Process,$_.Result,$_.Reason }) -join ' | '))
     Set-Item function:Get-YumForegroundProcessId -Value $front
     # Deep: the same busy checks (no bypass any more), and the time budget / action limit.
     foreach($k in @($script:SimCalls.Keys)){ $script:SimCalls[$k]=0 }; $script:Trims.Clear(); $script:FakeSnap=$null

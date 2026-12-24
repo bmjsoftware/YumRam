@@ -37,6 +37,8 @@ function Get-YumTestResult($r){
     $stdout=''; for($try=0;$try -lt 10;$try++){ try{ $fs=New-Object IO.FileStream($out,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite); try{ $stdout=(New-Object IO.StreamReader($fs)).ReadToEnd().Trim() }finally{$fs.Dispose()}; break }catch{ Start-Sleep -Milliseconds 300 } }
     Remove-Item -LiteralPath $out,$err -Force -ErrorAction SilentlyContinue
     $passed=($code -eq 0 -and [string]::IsNullOrWhiteSpace($stderr))
+    # Cut off: the last lines show where it was.
+    if($code -eq 'TIMEOUT' -and $stdout){ $stdout=('stopped after: '+((@($stdout -split "`r?`n") | Select-Object -Last 2) -join ' / ')) }
     $detail=if($passed){($stdout -split "`r?`n")[-1]}else{(($stderr,$stdout) -join ' ') -replace '\s+',' '}
     return ([pscustomobject]@{Result=if($passed){'PASS'}else{'FAIL'};Test=$test.BaseName;Seconds=[math]::Round($sw.Elapsed.TotalSeconds,1);Detail=$detail.Substring(0,[math]::Min(160,$detail.Length))})
 }

@@ -822,8 +822,8 @@ static class YumramLauncher
         bool alone = OwnFolder.Only(rootFull, ProgramDirs, OwnDirs, OwnFiles);
         var own = new System.Collections.Generic.List<string>(); var other = new System.Collections.Generic.List<string>();
         OwnFolder.Sort(rootFull, brought, UninstallKeepsake.ClamFiles(rootFull), ProgramDirs, OwnDirs, OwnFiles, alone, false, own, other);
-        string forGood = UninstallKeepsake.Note(root);   // what is deleted for good: then "No" is the marked button
-        if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + OwnFolder.Question(other, rootFull) + forGood + UninstallKeepsake.DnsNote(root, false) + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question, forGood.Length > 0 ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) != DialogResult.Yes) return 2;
+        string forGood = UninstallKeepsake.Note(root);   // what is deleted for good
+        if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + OwnFolder.Question(other, rootFull) + forGood + UninstallKeepsake.DnsNote(root, false) + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 2;
         // 5.29.3 (Q-087): a quiet uninstall can't ask about a program the ransomware guard has paused, so it changes nothing.
         if (silent && PausedPrograms.CantRead(rootFull))
         {
@@ -1505,7 +1505,7 @@ static class YumramLauncher
 internal static class OwnFolder
 {
     static readonly string[] OwnFilePatterns = { "icon-*.ico", "config.damaged-*.json", "cpu-profile-test-*.json", "research-live-results*.tmp" };
-    static readonly string[] Parts = { @"diagnostics\diag-*", @"Runtime\research-queue-*.json", @"Runtime\research-config-*.json", @"Runtime\Research-Diagnostics.log" };
+    static readonly string[] Parts = { @"diagnostics\diag-*", @"Runtime\research-queue-*.json", @"Runtime\research-config-*.json", @"Runtime\Research-Diagnostics.log", @"Runtime\TypeCache\Yum*-????????????????.dll", @"Runtime\TypeCache\Yum*-????????????????.dll.*.tmp" };
     const string UpdateFolders = @"Runtime\Updates";   // YUMRAM-update-<version>... inside
 
     // Names that other programs use as well, and what always stands in YUMRAM's file of that name.
@@ -1527,14 +1527,14 @@ internal static class OwnFolder
             DeleteAll(root, f + "~RF*.TMP");   // Windows' own name for a save that was cut off
         }
         foreach (string p in OwnFilePatterns) DeleteAll(root, p);
-        foreach (string p in Parts) { string d = Path.Combine(root, Path.GetDirectoryName(p)); if (!IsLink(d)) DeleteAll(d, Path.GetFileName(p)); }
+        foreach (string p in Parts) { string d = Path.Combine(root, Path.GetDirectoryName(p)); if (!IsLink(d) && !IsLink(Path.Combine(root, p.Substring(0, p.IndexOf('\\'))))) DeleteAll(d, Path.GetFileName(p)); }
         string updates = Path.Combine(root, UpdateFolders);
         if (!IsLink(Path.GetDirectoryName(updates)) && !IsLink(updates))
         {
             try { foreach (string d in Directory.GetDirectories(updates, "YUMRAM-update-*")) { try { Directory.Delete(d, true); } catch { } } } catch { }
             DeleteAll(updates, "YUMRAM-*");
         }
-        foreach (string d in new[] { updates, Path.Combine(root, "Runtime"), Path.Combine(root, "diagnostics") }) { try { if (!IsLink(d)) Directory.Delete(d, false); } catch { } }   // only an empty one goes
+        foreach (string d in new[] { updates, Path.Combine(root, @"Runtime\TypeCache"), Path.Combine(root, "Runtime"), Path.Combine(root, "diagnostics") }) { try { if (!IsLink(d)) Directory.Delete(d, false); } catch { } }   // only an empty one goes
         // The licence text names no program, so it could be another one's. It goes when nothing but YUMRAM.exe is left beside it.
         try { if (Array.TrueForAll(Directory.GetFileSystemEntries(root), p => Is(p, "LICENSE") || Is(p, "YUMRAM.exe"))) Delete(Path.Combine(root, "LICENSE")); } catch { }
     }
@@ -1587,7 +1587,7 @@ internal static class OwnFolder
     }
     static bool Like(string name, string pattern)
     {
-        return System.Text.RegularExpressions.Regex.IsMatch(name, @"\A" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace(@"\*", ".*") + @"\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
+        return System.Text.RegularExpressions.Regex.IsMatch(name, @"\A" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace(@"\*", ".*").Replace(@"\?", ".") + @"\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
     }
     static bool Has(string[] names, string name) { return Array.Exists(names, n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)); }
 

@@ -23,7 +23,7 @@ Assert-That (@($list | Sort-Object -Unique).Count -eq $list.Count) 'Every name o
 Assert-That (-not @($list | Where-Object { $_ -notmatch '^(App|Config|Core|UI|Launcher|Tools)/' }).Count) 'Only files in the program folders.'
 $pack=[IO.File]::ReadAllText((Join-Path $repo 'Tools\Build-Release.ps1'))
 Assert-That ($pack.Contains("'Launcher\program-files.txt'")) 'The list ships with the program.'
-$shipsTools=@([regex]::Matches($pack,"Join-Path \$root '((?:Launcher|Tools)\\[^']+)'\) -Destination \(Join-Path \$stage") | ForEach-Object { $_.Groups[1].Value.Replace('\','/') })
+$shipsTools=@([regex]::Matches($pack,'Join-Path \$root ''((?:Launcher|Tools)\\[^'']+)''\) -Destination \(Join-Path \$stage') | ForEach-Object { $_.Groups[1].Value.Replace('\','/') })
 Assert-That ($shipsTools.Count -ge 4 -and -not @($shipsTools | Where-Object { $list -notcontains $_ }).Count) ('Everything packed from Launcher and Tools is on it: {0}' -f ($shipsTools -join ', '))
 
 try{
@@ -39,10 +39,10 @@ try{
     # 2. A folder that YUMRAM shares: every file it ships, what it writes, and somebody's own files right beside them.
     foreach($rel in $list){ & $put $rel.Replace('/','\') }
     Copy-Item -LiteralPath $listFile -Destination (Join-Path $root 'Launcher\program-files.txt') -Force
-    $written='config.json','config.json.tmp','config.json~RF1a2b3c.TMP','YUMRAM.log','icon-blue.ico','config.damaged-1.json','research-live-results-7.tmp','diagnostics\diag-state.json','diagnostics\diag-samples-20261224.csv','Runtime\Research-Diagnostics.log','Runtime\research-queue-1.json','Runtime\Updates\YUMRAM-update-5.29.4\VERSION'
+    $written='config.json','config.json.tmp','config.json~RF1a2b3c.TMP','YUMRAM.log','icon-blue.ico','config.damaged-1.json','research-live-results-7.tmp','diagnostics\diag-state.json','diagnostics\diag-samples-20261224.csv','Runtime\Research-Diagnostics.log','Runtime\TypeCache\YumScan.Engine-0123456789abcdef.dll','Runtime\TypeCache\YumMem-0123456789abcdef.dll.77.tmp','Runtime\research-queue-1.json','Runtime\Updates\YUMRAM-update-5.29.4\VERSION'
     foreach($rel in $written){ & $put $rel }; & $put 'config.json' '{"UIRefreshIntervalSeconds":1}'
     & $put 'README.md' '# YUMRAM'; & $put 'CHANGELOG.md' '# My own changes'; & $put 'LICENSE' 'GNU'; & $put 'VERSION' '5.29.3'; & $put 'YUMRAM.exe'
-    $mine='Tools\mine.ps1','Tools\sub\mine.txt','Config\settings.ini','Core\notes.txt','UI\Xaml\mine.xaml','App\my app.txt','Launcher\games.lnk','dist\build.zip','Runtime\jre\java.dll','diagnostics\report.docx','work.tmp','photo.jpg','stats.json','history.json','state.json','clamav\mine.txt'
+    $mine='Tools\mine.ps1','Tools\sub\mine.txt','Config\settings.ini','Core\notes.txt','UI\Xaml\mine.xaml','App\my app.txt','Launcher\games.lnk','dist\build.zip','Runtime\jre\java.dll','Runtime\TypeCache\other.dll','diagnostics\report.docx','work.tmp','photo.jpg','stats.json','history.json','state.json','clamav\mine.txt'
     foreach($rel in $mine){ & $put $rel 'mine' }
     $call={ param([string]$Name,[object[]]$With) $own.GetMethod($Name,$any).Invoke($null,$With) }
     $ours=New-Object Collections.Generic.List[string]; $others=New-Object Collections.Generic.List[string]

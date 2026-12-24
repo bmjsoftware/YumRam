@@ -28,21 +28,23 @@ static class W { [STAThread] static void Main(string[] a) {
 '@)
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 foreach($n in 'yumbusy1','yumbusy2','yumfront'){ & $csc /nologo /target:winexe "/out:$tmp\$n.exe" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "$tmp\w.cs" | Out-Null; Assert-That (Test-Path -LiteralPath "$tmp\$n.exe") "$n was built." }
-$cores=[Environment]::ProcessorCount; $procs=@()
+$cores=[Environment]::ProcessorCount; $procs=@(); $clock=[Diagnostics.Stopwatch]::StartNew()
+# Every step says when it was reached, and the test ends by itself before it is cut off: it then says which step took so long.
+$at={ param([string]$Step) Write-Host ('{0:N0} s: {1}' -f $clock.Elapsed.TotalSeconds,$Step); if($clock.Elapsed.TotalSeconds -gt 240){ throw ('NO RESULT: this machine was too slow, 240 s are over at "{0}".' -f $Step) } }
 $prio={ param($P) $P.Refresh(); [string]$P.PriorityClass }
 $held={ param($P) (Get-YumCpuBalanceState).Restrained.ContainsKey($P.Id) -and (& $prio $P) -in 'BelowNormal','Idle' }
 try{
     $a=Start-Process "$tmp\yumbusy1.exe" -ArgumentList $cores,'40' -PassThru; $b=Start-Process "$tmp\yumbusy2.exe" -ArgumentList $cores,'340' -PassThru
     $front=Start-Process "$tmp\yumfront.exe" -ArgumentList '0','640' -PassThru; $procs=@($a,$b,$front)
     foreach($p in $procs){ [void]$p.WaitForInputIdle(20000); $p.PriorityClass='Normal' }   # some machines start programs lower
-    $all=[int64]$a.ProcessorAffinity
+    $all=[int64]$a.ProcessorAffinity; & $at 'the busy programs run'
     $c=$script:Yum.Config; $c['CpuBalanceEnabled']=$true; $c['CpuCareLevel']='Balanced'; $c['CpuCareStrongOnBattery']=$false; $c['CpuBalanceProcessPercent']=20   # only the two busy ones reach this
     try{ [System.Threading.Thread]::CurrentThread.Priority='AboveNormal' }catch{}
 
     # ---- 1. the decision, with a made-up program in front
     $realFront=${function:Get-YumForegroundProcessId}; $script:fg=$front.Id; function Get-YumForegroundProcessId { return [int]$script:fg }
     $null=Get-YumCpuProfile; $null=[YumProcTree]::Snapshot()
-    $hold={ param([string]$When) for($i=0;$i -lt 30 -and -not ((& $held $a) -and (& $held $b));$i++){ Invoke-YumCpuBalanceTick; Start-Sleep -Milliseconds 1000 }
+    $hold={ param([string]$When) for($i=0;$i -lt 30 -and -not ((& $held $a) -and (& $held $b));$i++){ & $at ('{0}, look {1}' -f $When,($i+1)); Invoke-YumCpuBalanceTick; Start-Sleep -Milliseconds 1000 }
         Assert-That ((& $held $a) -and (& $held $b)) ('{0}: both busy programs are held back ({1}, {2}; the PC at {3:N0} %).' -f $When,(& $prio $a),(& $prio $b),(Get-YumCpuBalanceState).SystemPercent) }
     & $hold 'At the start'
     Invoke-YumCpuBalanceTick; (Get-YumCpuBalanceState).LastTick=[datetime]::UtcNow; $script:fg=$a.Id; Invoke-YumCpuBalanceTick   # as when Windows reports the switch
@@ -60,11 +62,13 @@ try{
     $isFront={ param($P) (Get-YumForegroundProcessId) -eq $P.Id }
     $switch={ param($P) for($i=0;$i -lt 20 -and -not (& $isFront $P);$i++){ & $toFront $P; [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }; if(-not (& $isFront $P)){ throw 'NO RESULT: this machine doesn''t let the test put a window in front.' } }
     Assert-That ([YumForegroundHook]::Start()) 'Windows reports switches to YUMRAM.'
-    Start-YumCpuBalanceWorker; $took=@()
+    & $at 'the worker starts'; Start-YumCpuBalanceWorker; $took=@()
     foreach($round in 1..3){
+        & $at "round $round"
         & $switch $front
-        for($i=0;$i -lt 400 -and -not ((& $held $a) -and (& $held $b));$i++){ [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+        for($i=0;$i -lt 400 -and $clock.Elapsed.TotalSeconds -lt 240 -and -not ((& $held $a) -and (& $held $b));$i++){ [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
         Assert-That ((& $held $a) -and (& $held $b)) "Round ${round}: the worker holds both busy programs back."
+        & $at "round ${round}: both held back"
         $sw=[Diagnostics.Stopwatch]::StartNew(); & $toFront $a
         while((& $prio $a) -ne 'Normal' -and $sw.ElapsedMilliseconds -lt 15000){ [System.Windows.Forms.Application]::DoEvents(); if($sw.ElapsedMilliseconds -gt 300 -and -not (& $isFront $a)){ & $toFront $a }; Start-Sleep -Milliseconds 5 }
         $ms=$sw.ElapsedMilliseconds; if(-not (& $isFront $a)){ throw 'NO RESULT: this machine doesn''t let the test put a window in front.' }
