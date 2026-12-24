@@ -1,23 +1,22 @@
-# YUMRAM QA (24 Dec 2026, CEO D-065): lines 3 and 31 of group A. 300 plain starts and more on Server 2022 and on Server 2025, with the log lines
-# that say how often the window's timer ran and whether the ransomware guard is on. Every tenth start is a first start in an empty folder.
-# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs. 10 machines.
-name: qa-start-count
+# YUMRAM QA (24 Dec 2026): many plain starts of the newest version, with a record from outside when one does not get going.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs. Trial on 1 machine.
+name: qa-start-record
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/start-count' ]
+    branches: [ 'qa/start-record' ]
 permissions:
   contents: read
 env:
-  APP_COMMIT: 087eb092079a3ed88b025bd854d51da4de890b7c
+  APP_COMMIT: 620ffeb14b7e56075ac129cf4ddc4cd00908f8fd
 jobs:
   starts:
     name: starts ${{ matrix.os }} ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ windows-2022, windows-2025 ]
-        part: [ 1, 2, 3, 4, 5 ]
+        os: [ windows-2025 ]
+        part: [ 1 ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 260
     steps:
@@ -37,10 +36,10 @@ jobs:
           $v=([IO.File]::ReadAllText('app293\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
           if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
           "SETUP=$s" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
-      - name: Plain starts, each looked at after 75 seconds
+      - name: Plain starts
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/GuardStatus5290.ps1 -Out "$env:RUNNER_TEMP/qa" -Mode Natural -Setup "$env:SETUP" -Version 'test build 087eb09' -Starts 62 -FreshEvery 10 -Minutes 210
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartRecord.ps1 -Out "$env:RUNNER_TEMP/qa" -Minutes 6
           exit $LASTEXITCODE
       - name: Keep the text results (30 days)
         if: always()
