@@ -85,7 +85,7 @@ jobs:
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app290" -QaVer '5.29.0'; $a=$LASTEXITCODE
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer '087eb09' -Judge; $b=$LASTEXITCODE
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/IdentifyServicesData.ps1 -Out "$env:RUNNER_TEMP/qa" -Root "$env:GITHUB_WORKSPACE\app293" -QaVer 'new' -Judge; $b=$LASTEXITCODE
           if($a -or $b){ exit 1 }
       - name: Automatic care leaves the same programs alone, both versions
         if: success() || failure()

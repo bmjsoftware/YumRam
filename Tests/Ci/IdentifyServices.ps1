@@ -170,8 +170,17 @@ try{
     $logf=Join-Path $dir 'YUMRAM.log'; Install-Qa $old
     $f=Join-Path $Out 'fine-5.29.0.lst'; $svc=@(); if(Test-Path -LiteralPath $f){ $svc=@([IO.File]::ReadAllLines($f) | Where-Object { $_ }) }
     foreach($s in 'mpssvc','WinDefend','wuauserv','Dnscache','Spooler','BFE','Dhcp','DPS'){ $x=Get-Service $s -ErrorAction SilentlyContinue; if($x -and $x.Status -eq 'Running'){ $svc+=[string]$x.DisplayName } else{ Say ('{0} is not running here' -f $s) } }
+    # Q-161, the bad case: a part of Windows that ran when 5.29.0 looked and has stopped since (the print service; nothing here prints)
+    $winStop=$null; foreach($s in 'Spooler','DPS'){ $x=Get-Service $s -ErrorAction SilentlyContinue; if($x -and $x.Status -eq 'Running' -and $x.CanStop){ $winStop=$x; break } }
+    $stopName=$(if($winStop){ [string]$winStop.DisplayName }else{ '' }); Say ('the part of Windows that is stopped before the update: {0}' -f $(if($stopName){ $stopName }else{ 'none found' }))
     $svc=@($svc | Select-Object -Unique); $start='QA Sean','QA Folder','QA Security','QA Plain','QA Runner','QA Windows','QA Git','QA Signed','QA Own Service','QA HP WMI Service','QA HP WMI Service Two','QA Folder Service','qamaker','qasaved'; $rest='QA Stopped Service','QA HP WMI Stopped','qamakerstop','qasavedstop'; $entry='Microsoft QA Runtime All','Microsoft QA Runtime Mine'; $rest+=$entry; Say ('to look at: {0}; start-up entries: {1}' -f ($svc -join '; '),($start -join '; ')); if(-not $svc.Count){ throw 'no service to look at' }; if(-not $Setup){ throw 'no new setup' }
     Set-Config; Start-Yum; Open-List; Invoke-Identify '5.29.0'; $a=Read-Labels '5.29.0' ($svc+$start+$rest); $sa=$(try{ Read-Startup '5.29.0' }catch{ Say ('READER ERROR, "Startup apps": '+$_.Exception.Message); @{} }); Stop-Yum
+    if($stopName){ try{ Stop-Service $winStop.Name -Force -ErrorAction Stop }catch{ Say ('could not stop {0}: {1}' -f $winStop.Name,$_.Exception.Message) }; Start-Sleep 3
+        $now=[string](Get-Service $winStop.Name).Status; Say ('{0} ({1}) is now {2}' -f $stopName,$winStop.Name,$now)
+        if($now -eq 'Stopped'){ Start-Yum; Open-List; Start-Sleep 20; $after=Read-Labels '5.29.0-after-stop' @($stopName); Stop-Yum; $x=$after[$stopName]
+            Say ('MEASURED a stopped part of Windows in 5.29.0, "{0}": {1}' -f $stopName,$(if($x){ 'label "'+$x.Pill+'", what for "'+$x.For+'", the row: '+((@($x.Row) -join ' / ') -replace '\s+',' ') }else{ 'not in the list' }))
+        }else{ $stopName='' } }
+    if(-not $stopName){ Note 'NOT TESTED: a part of Windows that has stopped; no service could be stopped here' }
     $k=@($a.Keys | Where-Object { $a[$_].Details -match '(?m)^Risk: ' }); Say ('YARDSTICK "Details" in 5.29.0: {0} of {1} boxes show a line "Risk: ..."' -f $k.Count,$a.Count); if(-not $k.Count){ Note 'NOT TESTED: the box "Details"; the reader did not see the line "Risk" in 5.29.0' }
     # What 5.29.0 leaves behind for a signed program that was in front once: "Protected", with the reason it writes when the program
     # isn't running. Written into its list by the test, because nothing on this machine is in front by itself.
@@ -196,6 +205,9 @@ try{
     foreach($e in @(@('PAGE-SAVED',$b),@('PAGE-IDENTIFY',$c),@('PAGE-AGAIN',$z))){ $h=$e[1]; $on=@($svc | Where-Object { $h[$_] })
         $u=@($on | Where-Object { $h[$_].For -match 'Used for:' }); Result ($e[0]+'-PURPOSE-WINDOWS') ($on.Count -and -not $u.Count) ('{0} services of Windows looked at; still with a "Used for": {1}' -f $on.Count,(@($u | ForEach-Object { $_+' = '+$h[$_].For }) -join ' | '))
         $w=@($h.Keys | Where-Object { $h[$_].For -match '\(optional\)|keep it\)|Part of: made by' }); Result ($e[0]+'-PURPOSE-ENDINGS') ($h.Count -and -not $w.Count) ('{0} rows looked at; advice or "Part of: made by" inside "What is it for?": {1}' -f $h.Count,(@($w | ForEach-Object { $_+' = '+$h[$_].For }) -join ' | '))
+        if($stopName){ $x=$h[$stopName]
+            if($x){ Result ($e[0]+'-WINDOWS-STOPPED') ($x.Pill -eq 'Keep' -and $x.For -notmatch 'Used for:' -and @($x.Row) -ccontains 'Part of Windows') ('a part of Windows that has stopped, "{0}": label "{1}", what for "{2}", the row: {3}' -f $stopName,$x.Pill,$x.For,((@($x.Row) -join ' / ') -replace '\s+',' ')) }
+            else{ Say ('SHOWS NOTHING {0}-WINDOWS-STOPPED: "{1}" is not in the list' -f $e[0],$stopName) } }
         $x=$h[$entry[0]]; Result ($e[0]+'-KIND') ($x -and @($x.Row) -ccontains 'Installed program' -and @($x.Row) -cnotcontains 'Part of Windows') ('an installed program nobody checked, the row: {0}' -f $(if($x){@($x.Row) -join ' / '}))
         Say ('KIND {0}: rows that say "Part of Windows": {1}; "Security": {2}; "Hardware": {3}' -f $e[0],(@($h.Keys | Where-Object { @($h[$_].Row) -ccontains 'Part of Windows' }) -join ', '),(@($h.Keys | Where-Object { @($h[$_].Row) -ccontains 'Security' }) -join ', '),(@($h.Keys | Where-Object { @($h[$_].Row) -ccontains 'Hardware' }) -join ', ')) }
     # Q-165 (WORDS-GUIDE-OPTIONAL-QA-v1, parts 2 and 3): no "Risk" line and no "optional" in the box "Details"
