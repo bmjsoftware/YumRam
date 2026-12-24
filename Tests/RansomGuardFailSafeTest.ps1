@@ -103,13 +103,13 @@ try{
     $old=@([YumScan.RansomGuard]::PendingIncidents() | Where-Object { $_.Pid -eq $k5.Id })
     Assert-That ($old.Count -eq 1 -and $old[0].Restored -and $old[0].Name -eq 'powershell.exe' -and [string]$old[0].File -eq '') ('A 5.28.7 pause is found again ({0}).' -f $old.Count)
     $t5=Get-YumRansomIncidentText -Incident $old[0]
-    Assert-That ($t5 -match 'still paused and waiting for your answer' -and $t5 -match 'powershell\.exe' -and $t5 -notmatch 'It \.' -and $t5 -notmatch '``n' -and $t5 -notmatch ' in \.') ('A pause with no file name or reason gets a clean question: '+$t5)
+    Assert-That ($t5 -match 'This program is still paused: powershell\.exe' -and $t5 -match 'It stays paused until you choose\.' -and $t5 -notmatch 'Something' -and $t5 -notmatch 'It \.' -and $t5 -notmatch '``n' -and $t5 -notmatch ' in \.') ('A pause with no file name or reason gets a clean question: '+$t5)
     $script:answer='Keep'; $script:askedNames=@()
     Assert-That ((Confirm-YumExitWithPausedPrograms -Ask { param($i) $script:askedNames+=$i.Name; 'Keep' }) -and $script:askedNames -contains 'powershell.exe') 'The exit question handles it too.'
     $r5=Invoke-YumRansomIncidentAction -Incident $old[0] -Action Resume
     Assert-That ($r5.Success -and -not (Test-Suspended $k5.Id) -and -not [YumScan.RansomGuard]::HasLease($k5.Id,$s5)) 'Answering it resumes it and forgets the record.'
     $t1=Get-YumRansomIncidentText -Incident $pend[0]
-    Assert-That ($t1 -match 'still paused and waiting for your answer' -and $t1.Contains("`n`nIt renamed 14") -and $t1 -match 'stays paused until you choose' -and $t1 -notmatch 'by itself') 'The question says it stays paused until you choose.'
+    Assert-That ($t1 -match 'This program is still paused: locker\.exe' -and $t1.Contains("`n`nSomething renamed 14") -and $t1 -match 'stays paused until you choose' -and $t1 -notmatch 'by itself') 'The question says it stays paused until you choose.'
     # CEO (5.28.8): exiting YUMRAM with a program still paused asks first: End / carry on / keep it paused and close / don't close.
     $asked=@(); $ask={ param($i) $script:askedNames+=$i.Name; $script:answer }
     $script:askedNames=@(); $script:answer='Cancel'
@@ -121,7 +121,7 @@ try{
     Initialize-YumTheme
     $seen=@{Head='';Buttons=''}
     $tm=New-Object System.Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromMilliseconds(300); $tm.Tag=$seen
-    $tm.Add_Tick({param($s,$e) foreach($win in @([System.Windows.Application]::Current.Windows)){ if($win.Title -eq 'YUMRAM ransomware guard'){ $s.Stop(); $s.Tag.Head=[string]$win.FindName('Head').Text; $s.Tag.Buttons=(@('End','Resume','Keep','Cancel' | ForEach-Object { [string]$win.FindName($_).Content }) -join '|'); $win.FindName('Keep').RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) } } })
+    $tm.Add_Tick({param($s,$e) foreach($win in @([System.Windows.Application]::Current.Windows)){ if($win.Title -eq 'YUMRAM ransomware guard'){ $s.Stop(); $s.Tag.Head=[string][System.Windows.Automation.AutomationProperties]::GetName($win.FindName('Body')); $s.Tag.Buttons=(@('End','Resume','Keep','Cancel' | ForEach-Object { [string]$win.FindName($_).Content }) -join '|'); $win.FindName('Keep').RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) } } })
     $tm.Start()
     $choice=Show-YumRansomExitChoice -Incident $still[0]; $tm.Stop()
     Assert-That ($choice -eq 'Keep' -and $seen.Head -eq 'A suspicious program is still paused: locker.exe' -and $seen.Buttons -eq "End it|Let it carry on|Keep it paused and close|Don't close") ('The exit question shows the program and its four answers ({0} / {1} / {2}).' -f $choice,$seen.Head,$seen.Buttons)
@@ -167,7 +167,7 @@ try{
     $cs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\RansomGuard.cs'))
     Assert-That ($cs -notmatch 'ExpireLeases|ResumeAllLeases|SettleLeaseFile|LeaseSeconds|WatchdogScript') 'Nothing in the guard resumes a paused program by itself.'
     $sh=[regex]::Match($ps,'(?s)function Show-YumRansomIncident \{.*?\n\}').Value
-    Assert-That ($sh.Contains('$text=$null; try{ $text=Get-YumRansomIncidentText -Incident $Incident }catch{') -and $sh.Contains('if(-not $text){ $text=("YUMRAM paused this program because it acted like ransomware.') -and $sh.IndexOf('if(-not $text)') -lt $sh.IndexOf('MessageBox]::Show')) 'QA: if the full text cannot be made, the question is still asked with a plain text.'
+    Assert-That ($sh.Contains('$q=$null; try{ $q=Get-YumRansomQuestion -Incident $Incident }catch{') -and $sh.Contains('if(-not $q){ $q=Get-YumRansomQuestion -Incident ([pscustomobject]@{Pid=[int]$Incident.Pid;') -and $sh.IndexOf('if(-not $q)') -lt $sh.IndexOf('New-YumRansomWindow')) 'QA: if the full text cannot be made, the question is still asked with a plain text.'
     $l=[IO.File]::ReadAllText((Join-Path $repoRoot 'Launcher\YumramLauncher.cs')); Assert-That ($l.Contains('"ransom-paused.txt"')) 'The uninstaller removes the lease file.'
     Write-Host 'RansomGuardFailSafeTest passed (degraded folders, lost-rename alarm, no busiest-writer pause, pauses kept until you decide, asked again after a restart, recycled IDs, identity-bound End + quarantine).'
 }finally{

@@ -32,6 +32,7 @@ namespace YumScan
         public string ExePath = ""; public bool Paused; public string How = "";
         public long StartTime;                     // 5.28.4 (#18): process creation time (FILETIME) - identity with Pid
         public bool Restored;                      // 5.28.8: still paused from earlier (YUMRAM closed or the guard was off) - asked again
+        public string[] Others = new string[0];    // 5.29.3: other programs that had one of the files open and weren't paused
         public string SuspectName = "", SuspectPath = "";   // busiest writer when nobody held the file: named, NOT paused
         public string ExeSha256 = "", ExeFileId = "";   // 5.28.4 (#18): the program file as it was at the alarm - End quarantines only that file
     }
@@ -61,7 +62,7 @@ namespace YumScan
         readonly object gate = new object();
         readonly Dictionary<string, Queue<KeyValuePair<DateTime, string>>> renames = new Dictionary<string, Queue<KeyValuePair<DateTime, string>>>(StringComparer.OrdinalIgnoreCase);
         DateTime lastIncident = DateTime.MinValue;
-        int busy;
+        int busy; bool dropNoted;
         Semaphore mutex; bool ownsMutex;   // a semaphore, not a mutex: a mutex lets the same thread in twice
         readonly int self = Process.GetCurrentProcess().Id;
 
@@ -339,14 +340,25 @@ namespace YumScan
             try
             {
                 // One alarm per attack, not one per file; meanwhile the decoys are put back as soon as they are free.
-                if ((DateTime.UtcNow - lastIncident).TotalSeconds < 20) { foreach (string d in Decoys) PlaceDecoy(d); return; }
+                if ((DateTime.UtcNow - lastIncident).TotalSeconds < 20)
+                {
+                    if (!dropNoted) { dropNoted = true; Notes.Enqueue("Ransomware guard: files changed again within 20 seconds of the last alarm (something " + reason + ")."); }
+                    foreach (string d in Decoys) PlaceDecoy(d); return;
+                }
+                dropNoted = false;
                 var inc = new RansomIncident(); inc.Time = DateTime.Now; inc.Reason = reason; inc.File = file;
                 // Only a program Windows says holds one of these files is paused (Restart Manager gives its ID and start time).
+                // 5.29.3: one that is paused already keeps its file open and isn't the one changing it now - it is passed over. The
+                // others that had the file open are named: the one that was paused may only have been reading it.
+                var others = new List<string>();
                 foreach (var h in Holders(evidence))
                 {
-                    if (!Eligible(h.Key)) continue;
-                    inc.Pid = h.Key; inc.StartTime = h.Value; inc.How = "had the file open"; break;
+                    if (!Eligible(h.Key) || HasLease(h.Key, h.Value)) continue;
+                    if (inc.Pid == 0) { inc.Pid = h.Key; inc.StartTime = h.Value; inc.How = "had the file open"; continue; }
+                    string on = Path.GetFileName(ImagePath(h.Key)); if (string.IsNullOrEmpty(on)) on = "PID " + h.Key;
+                    if (!others.Contains(on)) others.Add(on);
                 }
+                inc.Others = others.ToArray();
                 if (inc.Pid != 0)
                 {
                     inc.ExePath = ImagePath(inc.Pid); inc.Name = Path.GetFileName(inc.ExePath);
@@ -355,11 +367,10 @@ namespace YumScan
                     ExeIdentity(inc.ExePath, out inc.ExeSha256, out inc.ExeFileId);   // after the pause: stop it first, then record which file it is
                     if (inc.Paused) RememberLease(inc);   // so a later start can still ask, with the same file identity
                 }
-                else
+                // The busiest writer is only a suspect (it may be a backup or a game update). With a paused program: who goes on writing.
                 {
-                    // Nobody held the files: the busiest writer is only a suspect (it may be a backup or a game update).
                     int b = BusiestWriter();
-                    if (b != 0) { inc.SuspectPath = ImagePath(b); inc.SuspectName = Path.GetFileName(inc.SuspectPath); if (string.IsNullOrEmpty(inc.SuspectName)) inc.SuspectName = "PID " + b; }
+                    if (b != 0 && b != inc.Pid) { inc.SuspectPath = ImagePath(b); inc.SuspectName = Path.GetFileName(inc.SuspectPath); if (string.IsNullOrEmpty(inc.SuspectName)) inc.SuspectName = "PID " + b; }
                 }
                 lastIncident = DateTime.UtcNow; Interlocked.Increment(ref IncidentCount);
                 Incidents.Enqueue(inc);

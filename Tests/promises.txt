@@ -80,7 +80,8 @@ no promise | Core/RansomGuard.cs | changed a protected decoy file
 no promise | Core/RansomGuard.cs | locked a protected decoy file
 no promise | Core/RansomGuard.cs | made a locked copy of a protected decoy file
 no promise | Core/RansomGuard.cs | renamed a protected decoy file to
-QuarantineSafetyTest | Core/RansomGuard.ps1 | end it and move it to quarantine (you can put it back later).
+QuarantineSafetyTest | Core/RansomGuard.ps1 | You can put the file back later.
+no promise | Core/RansomGuard.ps1 | Anything not saved in the program is lost.
 no promise | Core/Research.ps1 | Research completed without enough evidence to safely identify the item.
 no promise | Core/ScanEngine.cs | Windows did not allow it (the file is in a protected folder).
 no promise | Core/ScanEngine.cs | program code is encrypted or compressed

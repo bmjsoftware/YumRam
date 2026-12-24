@@ -146,6 +146,7 @@ function Show-YumMainWindow {
         if($w.WindowState -eq [System.Windows.WindowState]::Minimized){$w.WindowState=[System.Windows.WindowState]::Normal}
         [void]$w.Activate()
     }catch{}
+    try{ if($null -ne $script:Yum['RansomWindow']){ Set-YumRansomFront } }catch{}   # 5.29.3: a question of the ransomware guard is waiting
 }
 
 function Invoke-YumSelfTrim {
@@ -242,6 +243,10 @@ public static class YumFlashNative {
     [StructLayout(LayoutKind.Sequential)]
     struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; }
     [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FLASHWINFO info);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+    // Takes the X (and the system menu) off a window whose question has to be answered.
+    public static void HideClose(IntPtr hwnd) { if (hwnd != IntPtr.Zero) SetWindowLong(hwnd, -16, GetWindowLong(hwnd, -16) & ~0x80000); }
     // Flashes the taskbar button until the window is brought to the front (FLASHW_TRAY | FLASHW_TIMERNOFG). It never
     // takes the focus, so a game in front keeps it.
     public static bool FlashUntilFront(IntPtr hwnd) {
