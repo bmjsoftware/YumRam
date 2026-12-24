@@ -30,7 +30,7 @@ function Invoke-Kept([string]$File,[string]$With,[string]$Dir,[int]$TakeAwayAfte
         if($null -ne $copied -and $null -eq $gone -and -not (Test-Path -LiteralPath $exe)){ $gone=[Diagnostics.Stopwatch]::StartNew(); Say ('YUMRAM.exe is gone {0:N0} s after it was copied, and the test didn''t do it.' -f $copied.Elapsed.TotalSeconds) }
         if($TakeAwayAfter -gt 0 -and $null -eq $gone -and $null -ne $copied -and $copied.Elapsed.TotalSeconds -ge $TakeAwayAfter){ Remove-Item -LiteralPath $exe -Force; $gone=[Diagnostics.Stopwatch]::StartNew(); $own=$true }
     }
-    if(-not $p.HasExited){ $p.Kill(); $c='timeout' }else{ $c=[string]$p.ExitCode }
+    if(-not $p.HasExited){ Say ('Not finished after 7 minutes. Windows open now: {0}' -f ((@(Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { '{0}: "{1}"' -f $_.ProcessName,$_.MainWindowTitle })) -join '; ')); $p.Kill(); $c='timeout' }else{ $c=[string]$p.ExitCode }
     return [pscustomobject]@{Code=$c;Text=(($o.Result+"`n"+$e.Result) -replace "`r",'');AfterCopy=$(if($copied){[Math]::Round($copied.Elapsed.TotalSeconds)}else{-1});AfterGone=$(if($gone){[Math]::Round($gone.Elapsed.TotalSeconds)}else{-1});TakenByTest=$own;Gone=($null -ne $gone)}
 }
 $server=$null
@@ -76,6 +76,10 @@ Installers:
 ManifestType: installer
 ManifestVersion: 1.10.0
 "@,$u)
+        # An entry on this machine isn't from winget's own list, so winget marks the file as one from the internet and Windows asks
+        # "Do you want to run this file?" in a window nobody sees here. With winget's own list that question doesn't come. This
+        # setting for this test alone leaves the question out; Windows Security looks at the file as always.
+        $env:SEE_MASK_NOZONECHECKS='1'
         $check=(& winget.exe validate --manifest $m) -join ' / '; Say "winget about the entry: $check"
         foreach($case in 'L3 winget, left alone','L4 winget, taken away'){
             $d=Join-Path $Out $case.Substring(0,2); $take=$(if($case -match '^L4'){30}else{0})
@@ -88,4 +92,4 @@ ManifestVersion: 1.10.0
     }
 }finally{ if($server){ try{ [void]$server.BeginStop($null,$null) }catch{} } }
 Say ('{0} failed, {1} without a result.' -f $script:Bad,$script:None)
-exit $(if($script:Bad -or $script:None){1}else{0})
+[Environment]::Exit($(if($script:Bad -or $script:None){1}else{0}))   # not "exit": it would wait for the little web server, which waits for the next request
