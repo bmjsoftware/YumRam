@@ -68,7 +68,7 @@ function Start-YumElevated {
         Write-YumLogException -Context 'Elevation launch failed; continuing without administrator' -Exception $_.Exception
         $declined=$false; try{ $declined=([int]$_.Exception.NativeErrorCode -eq 1223) }catch{}
         if(-not $declined){ try{ $declined=($_.Exception.InnerException -and [int]$_.Exception.InnerException.NativeErrorCode -eq 1223) }catch{} }
-        $script:Yum['ElevationNotice']=$(if($declined){'YUMRAM is running without administrator rights, so a few deep-cleaning steps are skipped. Settings > General can stop Windows asking.'}else{'Windows did not start YUMRAM as administrator, so it runs without it and a few deep-cleaning steps are skipped.'})
+        $script:Yum['ElevationNotice']=$(if($declined){'YUMRAM is running without administrator rights, so a few deep-cleaning steps are skipped.'}else{'Windows did not start YUMRAM as administrator, so it runs without it and a few deep-cleaning steps are skipped.'})
         return $true
     }
 }
