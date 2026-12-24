@@ -4,7 +4,7 @@
 
 <b>Y</b>ume's <b>U</b>ltimate <b>M</b>achine <b>R</b>escue <b>A</b>nd <b>M</b>aintenance — named for Yume 💜
 
-**Free all-in-one PC care for Windows: RAM kept free, the CPU kept fair, junk cleaned, security checked and a free VPN — automatically.**
+**Free PC care for Windows.**
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE) [![Version](https://img.shields.io/badge/version-5.29.2-a855f7)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)](#requirements)
@@ -30,12 +30,6 @@ If YUMRAM helped you, a ⭐ [star on GitHub](https://github.com/bmjsoftware/YumR
 
 > [!WARNING]
 > **Watch out for fake "fixes".** We never ask anyone, in a comment, a reply or a message, to paste a command. The only download we ever point to is YUMRAM itself. Any command you might need is written on our own pages: this repository's files or our website, bmjsoftware.github.io/yumram. A fix for YUMRAM only comes as a new YUMRAM version: through YUMRAM's own update (About > Check for updates), from this repository's Releases page, or through Scoop if you installed it that way. If a comment tells you to paste a command or download anything else, don't follow it: it is not from us and may be harmful. Report the comment to GitHub with the "..." menu on it.
-
-<div align="center">
-
-<img src="Docs/Screenshots/Overview.png" alt="YUMRAM Overview: RAM and CPU rings, usage graph, one-click reclaim" width="880">
-
-</div>
 
 ## Why YUMRAM
 
@@ -83,18 +77,6 @@ Most "RAM cleaners" flush everything and show a big number. YUMRAM is different:
 ## Support YUMRAM
 
 YUMRAM is free, with no ads, no account and no tracking. If it helps you, a tip keeps it free and growing: **[donatr.ee/bmjsoftware](https://donatr.ee/bmjsoftware)** 💜 (also the **Support YUMRAM** button on the About page).
-
-## Screenshots
-
-| CPU care settings | Settings |
-|---|---|
-| <img src="Docs/Screenshots/Settings-CPU.png" width="430" alt="CPU care levels, this PC's layout and game measurement"> | <img src="Docs/Screenshots/Settings.png" width="430" alt="Settings"> |
-| **Updates** | **Uninstall programs** |
-| <img src="Docs/Screenshots/Updates.png" width="430" alt="Updates: programs, drivers, firmware and BIOS in one list"> | <img src="Docs/Screenshots/Uninstaller.png" width="430" alt="Uninstall programs: sizes, dates, advice and leftover clean-up"> |
-| **Security** | |
-| <img src="Docs/Screenshots/Security.png" width="430" alt="Security: YUMRAM virus scan, any antivirus and VPN, own threat check"> | |
-
-These screenshots are from YUMRAM 5.28.4 and may look different from the current version. They were taken with `Tools\Capture-Screenshots.ps1` (user and computer name hidden).
 
 ## Install
 
