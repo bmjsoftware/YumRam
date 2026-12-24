@@ -7,8 +7,8 @@ It replaces the old plan in `ROADMAP-SECURITY-SUITE.md`, which was written while
 ## In one paragraph
 
 YUMRAM has its own virus scanner, a real-time file check, a program watcher, a ransomware guard, quarantine and a
-free VPN. The file check reads new programs, scripts, installers and archives the moment they land in the places
-malware arrives, and moves known malware to quarantine before you open it. Still, YUMRAM is **not a
+free VPN. The file check reads new programs, scripts, installers and archives shortly after they land in the
+places malware arrives, and moves known malware to quarantine. While a game is open, new files wait. Still, YUMRAM is **not a
 real-time antivirus**: nothing on Windows lets an ordinary program block a file *at the moment* it runs or opens without a
 kernel driver or Microsoft's antivirus programme (see "Real-time blocking" below), so a file that is run straight away,
 or arrives somewhere YUMRAM does not watch, is not stopped by YUMRAM. So keep **Microsoft Defender** (or
