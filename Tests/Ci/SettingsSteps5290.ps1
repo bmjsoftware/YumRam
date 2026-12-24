@@ -93,10 +93,10 @@ try{
         Result 'Button-told' ($said -match 'needs administrator' -and $b -and [string]$b.Current.Name -ceq $restart) 'the page says that this needs administrator and shows "Restart as administrator"'
         if(-not $b){ throw 'no button to press' }
         $old=@(Get-YumProcs $dir | ForEach-Object { [int]$_.ProcessId }); Invoke-El $b
-        for($i=0;$i -lt 90 -and (Test-Task);$i++){ Start-Sleep 1 }; $win=Wait-Window 90; $still=@(Get-YumProcs $dir | Where-Object { $old -contains [int]$_.ProcessId }).Count; Save-Screen "$Do-5-after-restart"
-        [void](Show-NewLog $from 'after the button'); Say ('after the button: window {0}, old YUMRAM still running {1}, runs from: {2}, task there: {3}, saved: {4}' -f $win,$still,(Get-Place),(Test-Task),(Get-Saved 'ElevationMode'))
-        Result 'Button-done' ($win -and -not (Test-Task) -and (Get-Saved 'ElevationMode') -eq 'Ask') 'after the restart the choice is saved and YUMRAM is open'
-        if($win){ Open-General; Say ('the page then shows "{0}" and says "{1}"' -f (Get-Choice),(Get-Text 'ElevationHint')) }
+        for($i=0;$i -lt 90 -and (Test-Task);$i++){ Start-Sleep 1 }; $opened=Wait-Window 90; $still=@(Get-YumProcs $dir | Where-Object { $old -contains [int]$_.ProcessId }).Count; Save-Screen "$Do-5-after-restart"
+        [void](Show-NewLog $from 'after the button'); Say ('after the button: window {0}, old YUMRAM still running {1}, runs from: {2}, task there: {3}, saved: {4}' -f $opened,$still,(Get-Place),(Test-Task),(Get-Saved 'ElevationMode'))
+        Result 'Button-done' ($opened -and -not (Test-Task) -and (Get-Saved 'ElevationMode') -eq 'Ask') 'after the restart the choice is saved and YUMRAM is open'
+        if($opened){ Open-General; Say ('the page then shows "{0}" and says "{1}"' -f (Get-Choice),(Get-Text 'ElevationHint')) }
     }
     Test-NextStart
 }catch{ Result 'WHOLE' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen "$Do-error" }
