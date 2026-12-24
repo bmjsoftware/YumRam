@@ -27,6 +27,7 @@ Add-Type -AssemblyName System.Drawing,System.Windows.Forms,UIAutomationClient,UI
 $pics=$(if($Do -eq 'Vpn'){ Join-Path $env:RUNNER_TEMP 'not-kept' }else{ Join-Path $Out 'pictures' }); New-Item -ItemType Directory -Path $pics -Force | Out-Null
 $AE=[Windows.Automation.AutomationElement]; $TS=[Windows.Automation.TreeScope]; $CT=[Windows.Automation.ControlType]
 $os=Get-CimInstance Win32_OperatingSystem; Say ('Machine: {0} build {1}, {2}; app {3}; part {4}' -f $os.Caption,$os.BuildNumber,$env:PROCESSOR_ARCHITECTURE,$env:APP_COMMIT,$Part)
+$anyRow=New-Object Windows.Automation.OrCondition((New-Cond $AE::ControlTypeProperty $CT::DataItem),(New-Cond $AE::ControlTypeProperty $CT::ListItem))   # a list shown as a table has data items
 $old=''
 if($Which -ne 'new'){
     $v=$Tag.TrimStart('v'); $n="YUMRAM-Setup-$v.exe"; $o=Invoke-Native { gh api "repos/bmjsoftware/YumRam/releases/tags/$Tag" }; if($LASTEXITCODE){ throw ($o -join ' ') }
@@ -51,7 +52,7 @@ function Find-AppRow([string]$Name){
     $l=Get-Vis 'Apps'; if(-not $l){ throw 'no list of apps on the page' }; $sp=Get-Scroll $l
     foreach($p in $(if($sp){ 0,10,20,30,40,50,60,70,80,90,100 }else{ ,0 })){
         if($sp){ $sp.SetScrollPercent(-1,$p); Start-Sleep -Milliseconds 500 }
-        foreach($r in @($l.FindAll($TS::Descendants,(New-Cond $AE::ControlTypeProperty $CT::ListItem)))){ if(@(Get-RowTexts $r) -contains $Name){ return $r } }
+        foreach($r in @($l.FindAll($TS::Descendants,$anyRow))){ if(@(Get-RowTexts $r) -contains $Name){ return $r } }
     }
     return $null
 }
@@ -110,8 +111,8 @@ Remove-YumVpnStaging -Job $j1.Job; Remove-YumVpnStaging -Job $j2.Job
         for($try=1;$try -le 3;$try++){
             Invoke-El (Wait-Enabled 'HeroCheck' 60)
             for($i=0;$i -lt 45;$i++){ Start-Sleep 2; $txt=Get-VisText 'Details'; if($txt -and $txt -notmatch '^(Checking|Updated)' -and $txt -match '(?i)VPN|website|answer|connection'){ break } }
-            $st=''; $l=Get-Vis 'Items'; if($l){ foreach($r in @($l.FindAll($TS::Descendants,(New-Cond $AE::ControlTypeProperty $CT::ListItem)))){ $x=@(Get-RowTexts $r); if($x -contains 'What websites see'){ $st=[string]@($x | Where-Object { $known -contains $_ })[0] } } }
-            if($st -and $st -notin 'No answer','Not checked'){ break }; Say ('VPN {0}: try {1} gave "{2}"' -f $Ver,$try,$st); Start-Sleep 20
+            $st=''; $l=Get-Vis 'Items'; if($l){ foreach($r in @($l.FindAll($TS::Descendants,$anyRow))){ $x=@(Get-RowTexts $r); if($x -contains 'What websites see'){ $st=[string]@($x | Where-Object { $known -contains $_ })[0] } } }
+            if($st -and $st -notin 'No answer','Not checked'){ break }; Say ('VPN {0}: try {1} gave "{2}"; rows in the list: {3}; the text says "VPN working": {4}' -f $Ver,$try,$st,$(if($l){ @($l.FindAll($TS::Descendants,$anyRow)).Count }else{ 'no list' }),($txt -match 'VPN working')); Start-Sleep 20
         }
         if(-not $st -or $st -in 'No answer','Not checked'){ throw 'NO RESULT: the check got no answer from outside' }
         if(-not (Test-Both $cli $srv)){ throw 'NO RESULT: the VPN was not connected any more' }

@@ -1,6 +1,6 @@
 # YUMRAM QA (23 Dec 2026): group A lines whose fix nobody had seen on a screen yet: 46, 58, 86.
 # The published 5.29.0 is the control. Every file is made up; the VPN is two tunnels on one machine.
-# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 5 machines.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 3 machines (the two for line 86 passed in run 51467227965).
 name: qa-pages-d
 on:
   workflow_dispatch:
@@ -20,8 +20,6 @@ jobs:
           - { name: bloat arm, os: windows-11-arm, run: Bloat, which: both }
           - { name: bloat 2025, os: windows-2025, run: Bloat, which: both }
           - { name: vpn, os: windows-2025, run: Vpn, which: both }
-          - { name: update old, os: windows-2025, run: Update, which: old }
-          - { name: update new, os: windows-2025, run: Update, which: new }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
