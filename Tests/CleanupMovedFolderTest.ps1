@@ -40,7 +40,24 @@ try{
     [IO.Directory]::Delete((Join-Path $la 'Temp'),$true); & $link (Join-Path $la 'Temp') $far
     foreach($k in 'Crash','UserTemp'){ & $clean $k; Assert-That (& $farThere) ('Behind the link everything is still there: {0}' -f $k); Assert-That (@((& $cat $k).LeftAlone).Count -eq 1) ('Known as left alone: {0}' -f $k) }
     Assert-That ([YumDiskWalk]::Walk((Join-Path $la 'CrashDumps'),[string[]]@(),0,$true).Deleted -eq 0 -and (& $farThere)) 'The walker itself refuses too.'
-    $m=@(Measure-YumDiskJunk | Where-Object { $_.Key -eq 'UserTemp' })[0]; Assert-That ($m.Bytes -eq 0 -and -not $m.Selected -and $m.SubTitle -match '^left alone') ('The page: {0}' -f $m.SubTitle)
+    $m=@(Measure-YumDiskJunk | Where-Object { $_.Key -eq 'UserTemp' })[0]; Assert-That ($m.Bytes -eq 0 -and -not $m.Selected -and $m.AllLeftAlone -and $m.SubTitle -eq 'left alone: unusual place') ('The page: {0}' -f $m.SubTitle)
+    # The crash dump folder is a link, the error reports beside it are where they always are: the same is said everywhere.
+    & $put (Join-Path $la 'Microsoft\Windows\WER\ReportArchive\b\Report.wer'); $dumps=Join-Path $la 'CrashDumps'
+    $m=@(Measure-YumDiskJunk | Where-Object { $_.Key -eq 'Crash' })[0]; Assert-That ($m.SubTitle -eq '1 files, part left alone' -and -not $m.AllLeftAlone) ('A part of it: {0}' -f $m.SubTitle)
+    $say=Get-YumLeftAloneText -Items $m.LeftAlone
+    Assert-That ($say -eq ("YUMRAM leaves this folder alone: $dumps`nIt, or a folder above it, is a link to another place. Files of your own may be there. It leads to $far.`n`nIf you want to clean it, open the folder and delete what you don't need yourself.")) ('On the right: {0}' -f $say)
+    $script:Yum.Config.Logging=$true; try{ $r=@((Invoke-YumDiskCleanup -Keys 'Crash').Rows)[0] }finally{ $script:Yum.Config.Logging=$false }
+    Assert-That ($r.Left -eq "left alone: $dumps" -and $r.Deleted -eq 1 -and (& $farThere)) ('After cleaning: {0}' -f $r.Left)
+    Assert-That (@([IO.File]::ReadAllLines((Get-YumDiskCleanupLogPath)) | Where-Object { $_.EndsWith("left alone: $dumps") }).Count -eq 1) 'In the list of deleted files.'
+    Assert-That ([IO.File]::ReadAllText((Join-Path $script:Yum.ConfigDirectory 'YUMRAM.log')).Contains("left alone: $dumps.")) 'In the log.'
+    Assert-That ((Get-YumLeftAloneText -Items @()) -eq '' -and (Get-YumLeftAloneNote -Items @()) -eq '') 'Nothing left alone: nothing is said.'
+    Assert-That ((Get-YumLeftAloneText -Items @([pscustomobject]@{Folder='D:\';Why='Drive';Target=''})) -match "a whole drive" -and (Get-YumLeftAloneText -Items @([pscustomobject]@{Folder='D:\X';Why='Name';Target=''})) -match "its name doesn't show that") 'The other two reasons.'
+    # The page: no tick where everything is left alone, a line in the question, and "Look in the folder first" opens that folder.
+    $page=[IO.File]::ReadAllText((Join-Path $repo 'UI\DiskCleanupPage.ps1')); $ast=[Management.Automation.Language.Parser]::ParseInput($page,[ref]$null,[ref]$null)
+    foreach($fn in 'Get-YumDiskPickable'){ . ([scriptblock]::Create($ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn },$true).Extent.Text)) }
+    $pick=@(Get-YumDiskPickable -State @{Rows=@([pscustomobject]@{Key='a';Locked=$false;AllLeftAlone=$true},[pscustomobject]@{Key='b';Locked=$false;AllLeftAlone=$false},[pscustomobject]@{Key='c';Locked=$true;AllLeftAlone=$false})}); Assert-That ($pick.Count -eq 1 -and $pick[0].Key -eq 'b') 'Ticks.'
+    Assert-That ([IO.File]::ReadAllText((Join-Path $repo 'UI\Xaml\DiskCleanup.xaml')).Contains('Binding="{Binding AllLeftAlone}" Value="True"><Setter TargetName="Pick" Property="IsEnabled" Value="False"/>')) 'The tick is off.'
+    Assert-That ($page.Contains('Part of `"{0}`" is left alone: {1}') -and $page.Contains('$roots=@($it.LeftAlone |') -and $page.Contains('+$_.Left+'')''')) 'The question, the folder button and "Last clean".'
 
     # 3. Windows' TEMP setting points at something else.
     foreach($t in ([Environment]::GetFolderPath('Windows')),([IO.Path]::GetPathRoot($tmp))){   # only listed here, never cleaned
@@ -54,6 +71,8 @@ try{
     Assert-That ((Test-YumCleanupFolder -Path $q -Elevated $false) -and -not (Test-YumCleanupFolder -Path $q -Elevated $true)) 'A link on the way.'
     $u2=Join-Path $tmp 'linked users'; & $link $u2 (Join-Path $tmp 'Users'); [void][IO.Directory]::CreateDirectory((Join-Path $la 'D3DSCache'))
     Assert-That (Test-YumCleanupFolder -Path (Join-Path $u2 'me\AppData\Local\D3DSCache') -Elevated $true -Bases @((Join-Path $u2 'me'))) 'Moved user folders are still cleaned.'
+    $p=Get-YumCleanupFolderProblem -Path $q -Elevated $true; Assert-That ($p.Why -eq 'Link' -and $p.Target -eq (Join-Path $real 'WER\ReportQueue')) ('Where a link further up leads: {0}' -f $p.Target)
+    Assert-That ((Get-YumCleanupFolderProblem -Path 'C:\').Why -eq 'Drive' -and (Get-YumCleanupFolderProblem -Path 'x').Why -eq 'Other') 'The other reasons.'
     foreach($no in 'C:\','C:','\\server\share'){ Assert-That (-not (Test-YumCleanupFolder -Path $no)) ('Never a whole drive: {0}' -f $no) }
     Assert-That (Test-YumCleanupFolder -Path (Join-Path $tmp 'not there')) 'A folder that isn''t there is no reason to say anything.'
 

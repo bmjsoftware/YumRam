@@ -354,7 +354,6 @@ Get-YumDonateGoalText
 Remove-YumOwnedResearchLiveCheckpoint
 Update-YumIntelligenceActivityLook
 # UI\DiskCleanupPage.ps1
-Get-YumDiskPickable
 Get-YumDuplicateWhereChoices
 Set-YumCleanProgress
 Set-YumDiskPickAll

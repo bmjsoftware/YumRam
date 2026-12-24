@@ -173,27 +173,33 @@ $script:YumTempKeepDirs=@('Temp1_','Temp2_','Temp3_','Rar$','7z','.git')
 # stays as a second check.
 $script:YumTempCleanTypes=@('*.tmp','*.temp','*.log','*.etl','*.dmp','*.mdmp','*.hdmp','*.cache','*.pma','*.cvr','*.ses','*.cab','*.msi','*.msp','*.mst','*.msix','*.msixbundle','*.appx','*.appxbundle','*.exe','*.dll','*.ocx','*.sys','*.mui','*.cat','*.node','*.pyd','*.pyc')
 
-function Test-YumCleanupFolder {
-    # 5.29.3: may cleaning start in this folder? Somebody who moved, for example, the crash dump folder to another drive with a
-    # link would lose what else is behind it. So never in a folder that is a link, and never on a whole drive. As administrator
-    # no folder on the way may be a link either, up to the ones only an administrator can replace.
+function Get-YumCleanupFolderProblem {
+    # 5.29.3: may cleaning start in this folder? $null = yes. Otherwise why not (Link, Drive or Other) and where a
+    # link leads. Somebody who moved, for example, the crash dump folder to another drive with a link would lose what else is
+    # behind it. So never in a folder that is a link, and never on a whole drive. As administrator no folder on the way may be a
+    # link either, up to the ones only an administrator can replace.
     param([string]$Path,[bool]$Elevated=$false,
         [string[]]$Bases=@('UserProfile','Windows','CommonApplicationData','ProgramFiles','ProgramFilesX86' | ForEach-Object { [Environment]::GetFolderPath($_) }))   # Windows' own answer, not a variable
+    $no={ param([string]$Why,[string]$Target='') [pscustomobject]@{Why=$Why;Target=$Target} }
+    $leads={ param([string]$Link,[string]$Rest)   # empty when Windows doesn't say
+        try{ $t=[string]@((Get-Item -LiteralPath $Link -Force -ErrorAction Stop).Target)[0]; if($t -match '^[A-Za-z]:\\|^\\\\[^\\]+\\'){ return ($t.TrimEnd('\')+$Rest) } }catch{}; return '' }
     try{
-        if($Path -notmatch '^([A-Za-z]:)?\\'){ return $false }   # "C:" alone is whatever folder a program is in at that moment
+        if($Path -match '^[A-Za-z]:$'){ return (& $no 'Drive') }   # "C:" alone is whatever folder a program is in at that moment
+        if($Path -notmatch '^([A-Za-z]:)?\\'){ return (& $no 'Other') }
         $p=[IO.Path]::GetFullPath($Path).TrimEnd('\')
-        if($p -match '^[A-Za-z]:$' -or $p -match '^\\\\[^\\]+\\[^\\]+$'){ return $false }
-        if(-not [IO.Directory]::Exists($p)){ return $true }   # nothing there, nothing to lose
-        if([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint){ return $false }
+        if($p -match '^[A-Za-z]:$' -or $p -match '^\\\\[^\\]+\\[^\\]+$'){ return (& $no 'Drive') }
+        if(-not [IO.Directory]::Exists($p)){ return $null }   # nothing there, nothing to lose
+        if([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint){ return (& $no 'Link' (& $leads $p '')) }
         if($Elevated){
             $stop=@($Bases | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\') })
             for($d=[IO.Path]::GetDirectoryName($p);$d -and $stop -notcontains $d -and [IO.Path]::GetDirectoryName($d);$d=[IO.Path]::GetDirectoryName($d)){
-                if([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint){ return $false }
+                if([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint){ return (& $no 'Link' (& $leads $d $p.Substring($d.Length))) }
             }
         }
-        return $true
-    }catch{ return $false }
+        return $null
+    }catch{ return (& $no 'Other') }
 }
+function Test-YumCleanupFolder { return ($null -eq (Get-YumCleanupFolderProblem @args)) }
 function Test-YumTempFolderName {
     # 5.29.3: Windows' TEMP setting can point anywhere, also at a drive or a folder with other things. It counts as a Temp folder
     # only when a folder on its path is called that (Temp, tmp, WinTemp, Temporary files...).
@@ -208,10 +214,35 @@ function Select-YumCleanupFolders {
     $admin=$false; try{ $admin=Test-YumIsElevated }catch{}
     foreach($c in @($Categories)){
         $top=($null -ne $c.PSObject.Properties['TopOnly'] -and [bool]$c.TopOnly); $ok=@(); $not=@()
-        foreach($r in @($c.Roots | Where-Object { $_ })){ if($top -or ((Test-YumCleanupFolder -Path ([string]$r) -Elevated $admin) -and ($c.Key -ne 'UserTemp' -or (Test-YumTempFolderName -Path ([string]$r))))){ $ok+=[string]$r }else{ $not+=[string]$r } }
+        foreach($r in @($c.Roots | Where-Object { $_ })){
+            $why=$(if($top){ $null }else{ Get-YumCleanupFolderProblem -Path ([string]$r) -Elevated $admin })
+            if($null -eq $why -and $c.Key -eq 'UserTemp' -and -not (Test-YumTempFolderName -Path ([string]$r))){ $why=[pscustomobject]@{Why='Name';Target=''} }
+            if($null -eq $why){ $ok+=[string]$r }elseif([IO.Directory]::Exists([string]$r)){ $not+=[pscustomobject]@{Folder=[string]$r;Why=[string]$why.Why;Target=[string]$why.Target} }
+        }
         $c.Roots=$ok; $c | Add-Member -NotePropertyName LeftAlone -NotePropertyValue $not -Force
         $c
     }
+}
+function Get-YumLeftAloneText {
+    # For the right side of the page, under "What is it?" (words: QA).
+    param($Items)
+    $say=@(foreach($x in @($Items | Where-Object { $null -ne $_ })){
+        $t='YUMRAM leaves this folder alone: '+[string]$x.Folder
+        $t+=$(switch([string]$x.Why){
+            'Link'  { "`nIt, or a folder above it, is a link to another place. Files of your own may be there."; if([string]$x.Target){ ' It leads to {0}.' -f $x.Target } }
+            'Drive' { "`nIt's a whole drive." }
+            'Name'  { "`nWindows uses it for temporary files, but its name doesn't show that. Files of your own may be there." }
+        }) -join ''
+        $t
+    })
+    if(-not $say.Count){ return '' }
+    return (($say -join "`n`n")+"`n`nIf you want to clean it, open the folder and delete what you don't need yourself.")
+}
+function Get-YumLeftAloneNote {
+    # For "Last clean", the log and the list of deleted files. Empty when nothing was left alone.
+    param($Items)
+    $f=@(@($Items) | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_.Folder })
+    if($f.Count){ return ('left alone: {0}' -f ($f -join '; ')) }; return ''
 }
 function Get-YumDiskJunkCategories {
     # 5.22.1: more app caches, from BleachBit's open-source cleaner definitions (Windows paths, caches and logs only -
@@ -542,10 +573,11 @@ function Measure-YumDiskJunk {
         else{ foreach($r in @($c.Roots)){ if(-not $r){continue}; $w=Invoke-YumCategoryWalk -Category $c -Root ([string]$r); $bytes+=$w.Bytes; $files+=$w.Files } }
         $locked=([bool]$c.Admin -and -not $admin)
         $special=if($c.PSObject.Properties['Special']){[string]$c.Special}else{''}
-        $windowsSizes=($special -and @($c.Roots).Count -eq 0)   # Windows works the size out itself while cleaning
-        [pscustomobject]@{Key=$c.Key;Name=$c.Name;Advice=$c.Advice;Why=$c.Why;Effect=$c.Effect;Auto=[bool]$c.Auto;NeedsAdmin=[bool]$c.Admin;Locked=$locked;Bytes=$bytes;Files=$files;Special=$special;Roots=@($c.Roots | Where-Object { $_ -and [IO.Directory]::Exists([string]$_) })
+        $left=@($c.LeftAlone | Where-Object { $null -ne $_ }); $allLeft=($left.Count -gt 0 -and $files -eq 0)
+        $windowsSizes=($special -and @($c.Roots).Count -eq 0 -and -not $allLeft)   # Windows works the size out itself while cleaning
+        [pscustomobject]@{Key=$c.Key;Name=$c.Name;Advice=$c.Advice;Why=$c.Why;Effect=$c.Effect;Auto=[bool]$c.Auto;NeedsAdmin=[bool]$c.Admin;Locked=$locked;Bytes=$bytes;Files=$files;Special=$special;Roots=@($c.Roots | Where-Object { $_ -and [IO.Directory]::Exists([string]$_) });LeftAlone=$left;AllLeftAlone=$allLeft
             SizeText=$(if($windowsSizes){'Windows checks'}else{Format-YumBytes $bytes});Selected=($c.Advice -eq 'Clean' -and -not $locked -and $bytes -gt 0 -and -not $special)
-            SubTitle=$(if($locked){'needs YUMRAM to run as administrator'}elseif($windowsSizes){'Windows'' own tool works out the size while cleaning (a few minutes)'}elseif($files -gt 0){('{0:N0} files' -f $files)}elseif(@($c.LeftAlone).Count){'left alone: this folder was moved or is set to another place'}else{'nothing to clean'})}
+            SubTitle=$(if($locked){'needs YUMRAM to run as administrator'}elseif($windowsSizes){'Windows'' own tool works out the size while cleaning (a few minutes)'}elseif($files -gt 0){('{0:N0} files{1}' -f $files,$(if($left.Count){', part left alone'}else{''}))}elseif($allLeft){'left alone: unusual place'}else{'nothing to clean'})}
         if($null -ne $Progress){ $Progress['Done']=[int]$Progress['Done']+1; $Progress['Found']=[double]$Progress['Found']+[double]$bytes }
     }
 }
@@ -629,16 +661,16 @@ function Invoke-YumDiskCleanup {
             else { foreach($r in @($c.Roots)){ if(-not $r){continue}; $w=Invoke-YumCategoryWalk -Category $c -Root ([string]$r) -Delete; $freed+=$w.Freed; $del+=$w.Deleted; $skip+=$w.Skipped; foreach($dp in $w.DeletedPaths){ [void]$deletedList.Add(('{0}	{1}' -f $c.Name,$dp)) } } }
         }catch{ $note=$_.Exception.Message }
         if($null -ne $Progress){ $Progress.Done=[int]$Progress.Done+1; $Progress.Freed=[long]$Progress.Freed+$freed }
-        [pscustomobject]@{Key=$c.Key;Name=$c.Name;Freed=$freed;Deleted=$del;Skipped=$skip;Note=$note}
+        [pscustomobject]@{Key=$c.Key;Name=$c.Name;Freed=$freed;Deleted=$del;Skipped=$skip;Note=$note;Left=(Get-YumLeftAloneNote -Items $c.LeftAlone)}
     }
-    $out=@($out)
+    $out=@($out); $leftRows=@($out | Where-Object { $null -ne $_.PSObject.Properties['Left'] -and $_.Left })
     $total=[long](Get-YumSum $out 'Freed')
     # 5.15.3: an exact list of what was deleted (category, file, size) - Disk cleanup > "See what was deleted".
     try{
         $tab=[string][char]9
         $head=@(('YUMRAM disk cleanup {0}  -  freed {1}{2}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm'),(Format-YumBytes $total),$(if($Automatic){' (automatic weekly clean)'}else{''})),('Category'+$tab+'File'+$tab+'Bytes'),'')
         $tools=@($out | Where-Object { $_.Freed -gt 0 -and $_.Deleted -eq 0 } | ForEach-Object { [string]$_.Name+$tab+'done by Windows'' own tool'+$tab+[string]$_.Freed })
-        [IO.File]::WriteAllLines((Get-YumDiskCleanupLogPath),[string[]]($head+$tools+@($deletedList)),(New-Object Text.UTF8Encoding($true)))
+        [IO.File]::WriteAllLines((Get-YumDiskCleanupLogPath),[string[]]($head+$tools+@($deletedList)+@($leftRows | ForEach-Object { [string]$_.Name+$tab+[string]$_.Left })),(New-Object Text.UTF8Encoding($true)))
     }catch{}
     $free1=0L; try{ $free1=[long](New-Object IO.DriveInfo ($env:SystemDrive)).AvailableFreeSpace }catch{}
     $all1=0L; try{ $all1=Get-YumLocalDrivesFree }catch{}
@@ -647,7 +679,7 @@ function Invoke-YumDiskCleanup {
         $script:Yum.Config['DiskCleanupLast']=(Get-Date).ToString('o')
         $script:Yum.Config['DiskCleanupFreedTotal']=[double]$script:Yum.Config['DiskCleanupFreedTotal']+$total
         [void](Save-YumConfig)
-        Write-YumLog (('Disk cleanup{0}: freed {1} ({2}); Windows drive free {3} -> {4}.' -f $(if($Automatic){' (automatic)'}else{''}),(Format-YumBytes $total),(($out | Where-Object { $_.Freed -gt 0 } | ForEach-Object { '{0} {1}' -f $_.Name,(Format-YumBytes $_.Freed) }) -join ', '),(Format-YumBytes $free0),(Format-YumBytes $free1)) + $(if($nDrives -gt 1){ ' All {0} drives together: {1} -> {2} free.' -f $nDrives,(Format-YumBytes $all0),(Format-YumBytes $all1) }else{ '' }))
+        Write-YumLog (('Disk cleanup{0}: freed {1} ({2}); Windows drive free {3} -> {4}.' -f $(if($Automatic){' (automatic)'}else{''}),(Format-YumBytes $total),(($out | Where-Object { $_.Freed -gt 0 } | ForEach-Object { '{0} {1}' -f $_.Name,(Format-YumBytes $_.Freed) }) -join ', '),(Format-YumBytes $free0),(Format-YumBytes $free1)) + $(if($nDrives -gt 1){ ' All {0} drives together: {1} -> {2} free.' -f $nDrives,(Format-YumBytes $all0),(Format-YumBytes $all1) }else{ '' }) + $(if($leftRows.Count){ ' '+(($leftRows | ForEach-Object { '{0}: {1}.' -f $_.Name,$_.Left }) -join ' ') }else{ '' }))
     }catch{}
     return [pscustomobject]@{Rows=$out;Freed=$total;DriveFreeBefore=$free0;DriveFreeAfter=$free1;AllFreeBefore=$all0;AllFreeAfter=$all1;Drives=$nDrives}
 }

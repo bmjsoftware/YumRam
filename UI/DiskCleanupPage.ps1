@@ -87,7 +87,7 @@ function Start-YumDiskClean {
         $st2.Busy=$false
         $x=@($res)[0]
         if($null -ne $st2['Progress']){ $st2.Progress.Finished=$true; $st2.Progress.Done=$st2.Progress.Total; $st2.Progress.Freed=[long]$x.Freed; $st2.Progress.Refreshing=$true; Set-YumCleanProgress -State $st2 }
-        $lines=@($x.Rows | ForEach-Object { '{0}: {1}{2}' -f $_.Name,(Format-YumBytes $_.Freed),$(if($_.Skipped -gt 0){(' ({0:N0} in use, skipped)' -f $_.Skipped)}elseif($_.Note){' ('+$_.Note+')'}else{''}) })
+        $lines=@($x.Rows | ForEach-Object { '{0}: {1}{2}' -f $_.Name,(Format-YumBytes $_.Freed),$(if($_.Skipped -gt 0){(' ({0:N0} in use, skipped)' -f $_.Skipped)}elseif($_.Note){' ('+$_.Note+')'}else{''})+$(if($null -ne $_.PSObject.Properties['Left'] -and $_.Left){' ('+$_.Left+')'}else{''}) })
         $msg=('Freed {0}. Windows drive free: {1} -> {2}.' -f (Format-YumBytes $x.Freed),(Format-YumBytes $x.DriveFreeBefore),(Format-YumBytes $x.DriveFreeAfter))
         # 5.28.8: the Recycle Bins of other drives are emptied too - say what all drives gained together.
         if($x.PSObject.Properties['Drives'] -and [int]$x.Drives -gt 1){ $msg+=(' All {0} drives together gained {1}.' -f [int]$x.Drives,(Format-YumBytes ([math]::Max(0L,[long]$x.AllFreeAfter-[long]$x.AllFreeBefore)))) }
@@ -132,7 +132,8 @@ function Get-YumDiskPickable {
     # Rows a tick can apply to: every category that is not locked (locked = needs administrator).
     # 5.16.3 (user: "Select all doesn't tick everything"): empty categories are ticked too - cleaning them does nothing.
     param([hashtable]$State)
-    return @(@($State.Rows) | Where-Object { -not [bool]$_.Locked })
+    # 5.29.3: nor one where everything is left alone (a folder in an unusual place).
+    return @(@($State.Rows) | Where-Object { -not [bool]$_.Locked -and -not ($null -ne $_.PSObject.Properties['AllLeftAlone'] -and [bool]$_.AllLeftAlone) })
 }
 function Set-YumDiskPickAll {
     param([hashtable]$State,[bool]$On)
@@ -181,7 +182,8 @@ function Update-YumDiskExplanation {
     $ui.ExplainBody.Visibility='Visible'
     $ui.ExplainTitle.Text=[string]$it.Name
     $ui.ExplainSub.Text=('{0}  •  {1}  •  advice: {2}' -f $it.SizeText,$it.SubTitle,$(if($it.Advice -eq 'Clean'){'Clean (recommended)'}else{'Your call'}))
-    $ui.ExplainWhy.Text=[string]$it.Why
+    $left=$(if($null -ne $it.PSObject.Properties['LeftAlone']){ Get-YumLeftAloneText -Items $it.LeftAlone }else{ '' })
+    $ui.ExplainWhy.Text=[string]$it.Why+$(if($left){ "`n`n"+$left }else{ '' })
     $ui.ExplainEffect.Text=[string]$it.Effect
     $ui.ExplainUndo.Text=Get-YumCleanupUndoText -Key ([string]$it.Key)
 }
@@ -238,6 +240,7 @@ function Show-YumDiskCleanup {
             if($rows.Count -eq 0){ $st.Ui.Details.Text='Tick at least one category that has something to clean.'; return }
             $total=Format-YumBytes (Get-YumSum $rows 'Bytes')
             $names=($rows | ForEach-Object { '  •  {0}  ({1})' -f $_.Name,$_.SizeText }) -join [Environment]::NewLine
+            foreach($x in $rows){ foreach($f in @($x.LeftAlone | Where-Object { $null -ne $_ })){ $names+="`nPart of `"{0}`" is left alone: {1}" -f $x.Name,$f.Folder } }   # 5.29.3
             $note=Get-YumCleanupQuestionNote -Keys ([string[]]@($rows | ForEach-Object { [string]$_.Key })); $warn=''
             # 5.15.3: say which open programs hold caches - their files in use are skipped, so close them for the full result.
             try{ $open=@(Get-YumOpenCacheApps -Keys @($rows | ForEach-Object { $_.Key })); if($open.Count){ $warn+=("`n`nOpen now: {0}. Their files in use are skipped - close them first for the biggest result, or clean anyway." -f ($open -join ', ')) } }catch{}
@@ -266,7 +269,7 @@ function Show-YumDiskCleanup {
         $ui.OpenFolder.Add_Click({param($s,$e)
             try{ $it=$s.Tag.Ui.Junk.SelectedItem; if($null -eq $it){return}
                  if($it.Key -eq 'Recycle'){ Start-Process explorer.exe -ArgumentList 'shell:RecycleBinFolder'; return }
-                 $roots=@($it.Roots); if($roots.Count -eq 0){ $s.Tag.Ui.Details.Text='Nothing to show: this category has nothing on this PC right now.'; return }
+                 $roots=@($it.LeftAlone | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_.Folder })+@($it.Roots); if($roots.Count -eq 0){ $s.Tag.Ui.Details.Text='Nothing to show: this category has nothing on this PC right now.'; return }
                  foreach($r in @($roots | Select-Object -First 3)){ Start-Process explorer.exe -ArgumentList ('"{0}"' -f $r) }
                  if($roots.Count -gt 3){ $s.Tag.Ui.Details.Text=('Opened 3 of {0} folders: {1}' -f $roots.Count,($roots -join '; ')) } }catch{} })
         $ui.SeeDeleted.Add_Click({param($s,$e)
