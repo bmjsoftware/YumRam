@@ -1,15 +1,14 @@
-# YUMRAM QA (23 Dec 2026): four windows of group A lines nobody had seen: setup (84, 85), uninstall (83), closing during a wipe (80).
-# The published 5.29.0 is the control. The wipe runs only on a virtual drive of its own.
-# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 1 machine (setup window: run 51470997776, wipe: run 51473420263).
-name: qa-pages-f
+# YUMRAM QA (24 Dec 2026, lines 63 and 107): what YUMRAM shows for a drive of unknown health and on an open Wi-Fi; Windows' answer is pretended outside YUMRAM.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 4 machines.
+name: qa-pretend
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/pages-f' ]
+    branches: [ 'qa/pretend' ]
 permissions:
   contents: read
 env:
-  APP_COMMIT: 087eb092079a3ed88b025bd854d51da4de890b7c
+  APP_COMMIT: 2d8edba726112456a11df714f55ae090e35f5a4b
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -17,9 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: uninstall 2025, os: windows-2025, run: Uninst }
+          - { name: new 2025, os: windows-2025, which: New }
+          - { name: new 2022, os: windows-2022, which: New }
+          - { name: old 2025, os: windows-2025, which: Old }
+          - { name: old 2022, os: windows-2022, which: Old }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,29 +30,29 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ env.APP_COMMIT }}
-          path: app293
+          path: app
       - name: Build the setup from that commit
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File app293\Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
+          powershell -NoProfile -ExecutionPolicy Bypass -File app\Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
           if($LASTEXITCODE){ throw 'the build failed' }
-          $v=([IO.File]::ReadAllText('app293\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
+          $v=([IO.File]::ReadAllText('app\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
           if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
           "SETUP=$s" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
-      - name: On the pages, published 5.29.0, then the new version over it
+      - name: Pretend drives and a pretend open Wi-Fi
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/PagesF.ps1 -Out "$env:RUNNER_TEMP/qa" -Do ${{ matrix.run }}
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/Pretend.ps1 -Out "$env:RUNNER_TEMP/qa" -Which ${{ matrix.which }}
           exit $LASTEXITCODE
       - name: Keep the pictures and text results (30 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pages-f-${{ matrix.run }}-${{ matrix.os }}
+          name: pretend-${{ matrix.name }}
           retention-days: 30
           if-no-files-found: ignore
           path: |
             ${{ runner.temp }}/qa/pictures/*.png
-            ${{ runner.temp }}/qa/*.txt
+            ${{ runner.temp }}/qa/result.txt
