@@ -30,12 +30,12 @@ $mark='QA-KEPT-'+'STAND-IN-'+'5d2e9a71'
 [IO.File]::WriteAllText((Join-Path $db 'yumram_qakept.yar'),('rule QaKept { strings: $a = "'+$mark+'" condition: $a }'))
 Say ('Stand-in rule written to the threat list folder (inside the test''s own settings folder: {0})' -f $db.StartsWith($box,[StringComparison]::OrdinalIgnoreCase))
 
-$F=Join-Path $Out 'files'; $G=Join-Path $Out 'clean'; $H=Join-Path $Out 'more'
-foreach($d in $F,$G,$H){ New-Item -ItemType Directory -Path $d -Force | Out-Null }
-$a=Join-Path $F 'a.bat'; $b=Join-Path $F 'b.bat'; $d3=Join-Path $H 'd.bat'
-foreach($f in $a,$b,$d3){ [IO.File]::WriteAllText($f,("@echo off`r`nrem "+$mark+"`r`n")) }
-[IO.File]::WriteAllText((Join-Path $F 'c.bat'),"@echo off`r`nrem nothing here`r`n")
-[IO.File]::WriteAllText((Join-Path $G 'e.bat'),"@echo off`r`nrem nothing here either`r`n")
+$dirA=Join-Path $Out 'files'; $dirClean=Join-Path $Out 'clean'; $dirMore=Join-Path $Out 'more'
+foreach($d in $dirA,$dirClean,$dirMore){ New-Item -ItemType Directory -Path $d -Force | Out-Null }
+$a=Join-Path $dirA 'a.bat'; $b=Join-Path $dirA 'b.bat'; $d3=Join-Path $dirMore 'd.bat'
+foreach($file in $a,$b,$d3){ [IO.File]::WriteAllText($file,("@echo off`r`nrem "+$mark+"`r`n")) }
+[IO.File]::WriteAllText((Join-Path $dirA 'c.bat'),"@echo off`r`nrem nothing here`r`n")
+[IO.File]::WriteAllText((Join-Path $dirClean 'e.bat'),"@echo off`r`nrem nothing here either`r`n")
 
 function Scan-AsPage([string[]]$Targets,[string]$Kind,[switch]$StopAtOnce){
     # UI\SecurityPage.ps1: the scan's own line and the line that saves, copied. New version: lines 2076 and 2102; 5.29.0: 1717 and 1743.
@@ -53,30 +53,30 @@ try{
     $c=$ast.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.CommandElements.Count -ge 3 -and $n.CommandElements[1].Extent.Text -eq "'Virus scan'" },$true) | Select-Object -First 1
     if($c){ $step=[scriptblock]::Create($c.CommandElements[2].ScriptBlock.EndBlock.Extent.Text) }
 }catch{ Say ('NOTE the Health check''s step could not be taken out: {0}' -f $_.Exception.Message) }
-function Look([string]$When){
+function Look([string]$Label){
     $s=Get-YumOwnScanState; $list=@(Get-YumLastScanFinds).Count; $green=$false; $names=@()
     if($step){ try{ foreach($r in @(& $step)){ if($null -eq $r){ continue }; $names+=('{0} | {1} | {2}' -f $r.State,$r.Name,$r.Text); if([string]$r.State -eq 'Good'){ $green=$true } } }catch{ $names+=('step error: '+$_.Exception.Message) } }
-    Say ('   {0}: saved number of finds {1}; listed after a new start {2}; last scan {3}' -f $When,$s.Found,$list,$(if($s.LastScan){([datetime]$s.LastScan).ToString('HH:mm:ss.fff')}else{'none'}))
+    Say ('   {0}: saved number of finds {1}; listed after a new start {2}; last scan {3}' -f $Label,$s.Found,$list,$(if($s.LastScan){([datetime]$s.LastScan).ToString('HH:mm:ss.fff')}else{'none'}))
     foreach($n in $names){ Say ('   Health check: '+$n) }
     return [pscustomobject]@{Found=[int]$s.Found;List=$list;Last=$s.LastScan;Green=$green;HasStep=[bool]$step}
 }
 
 # ---- K0 control: a whole scan finds the two files
-[void](Scan-AsPage -Targets @($F) -Kind Full); $k0=Look 'after the whole scan'
+[void](Scan-AsPage -Targets @($dirA) -Kind Full); $k0=Look 'after the whole scan'
 if($k0.Found -ne 2 -or $k0.List -ne 2){ Say ('NO RESULT: the stand-in rule made {0} finds ({1} listed), not 2, so nothing below would prove anything' -f $k0.Found,$k0.List); Say 'SUMMARY: no result'; exit 5 }
 Row $true 'K0-control' 'a whole scan found the 2 files, and they are listed'
 $when=$k0.Last; Start-Sleep -Seconds 2
 
 # ---- K1 a scan of one clean folder
-[void](Scan-AsPage -Targets @($G) -Kind Folder); $k=Look 'after a scan of one clean folder'
+[void](Scan-AsPage -Targets @($dirClean) -Kind Folder); $k=Look 'after a scan of one clean folder'
 Row ($k.Found -eq 2 -and $k.List -eq 2 -and $k.Last -eq $when -and -not $k.Green) 'K1-one-folder' ('finds kept {0} of 2, listed {1}; the last whole scan''s time {2}; Health check green: {3}' -f $k.Found,$k.List,$(if($k.Last -eq $when){'unchanged'}else{'replaced'}),$(if($k.HasStep){$k.Green}else{'not read'}))
 
 # ---- K2 a Quick scan stopped at once (no memory scan here)
-[void](Scan-AsPage -Targets @($F) -Kind Quick -StopAtOnce); $k=Look 'after a stopped scan'
+[void](Scan-AsPage -Targets @($dirA) -Kind Quick -StopAtOnce); $k=Look 'after a stopped scan'
 Row ($k.Found -eq 2 -and $k.List -eq 2 -and $k.Last -eq $when -and -not $k.Green) 'K2-stopped' ('finds kept {0} of 2, listed {1}; the last whole scan''s time {2}; Health check green: {3}' -f $k.Found,$k.List,$(if($k.Last -eq $when){'unchanged'}else{'replaced'}),$(if($k.HasStep){$k.Green}else{'not read'}))
 
 # ---- K3 a scan of another folder that finds a third
-[void](Scan-AsPage -Targets @($H) -Kind Folder); $k=Look 'after a folder scan with one find'
+[void](Scan-AsPage -Targets @($dirMore) -Kind Folder); $k=Look 'after a folder scan with one find'
 Row ($k.Found -eq 3 -and $k.List -eq 3) 'K3-added' ('finds now {0}, listed {1}; 3 are on this machine' -f $k.Found,$k.List)
 
 # ---- K4 (line 205) one of the found files is deleted
@@ -85,7 +85,7 @@ Row ($k.Found -eq $k.List -and $k.List -eq 2) 'K4-dealt-with' ('saved number {0}
 
 # ---- K5 all gone, then a whole scan: now "nothing found" is true
 Remove-Item -LiteralPath $b,$d3 -Force; Start-Sleep -Seconds 2
-[void](Scan-AsPage -Targets @($F,$H) -Kind Full); $k=Look 'after a whole scan with nothing left'
+[void](Scan-AsPage -Targets @($dirA,$dirMore) -Kind Full); $k=Look 'after a whole scan with nothing left'
 Row ($k.Found -eq 0 -and $k.List -eq 0 -and $k.Last -ne $when) 'K5-clean-again' ('finds {0}, listed {1}; the last whole scan''s time {2}' -f $k.Found,$k.List,$(if($k.Last -ne $when){'new'}else{'old'}))
 
 Say ('SUMMARY: part ScanKept, {0} rows, {1} failed. Not shown here: the page, its buttons, the short message after "Stop", a scan of a USB drive or a download by the page''s own code, the memory scan.' -f $script:Rows,$script:Fail)
