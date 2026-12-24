@@ -122,6 +122,14 @@ try{
     Remove-Item -LiteralPath "$d\YUMRAM.exe"
     foreach($s in $true,$false){ $x=& $say $s; Assert-That ($x -match 'YUMRAM\.exe is no longer' -and $x -match 'Protection history' -and $x -match 'run this setup again' -and $x -notmatch '(?i)Windows Security (has )?(removed|deleted|took|blocked)') 'Gone: said, with both ways on, and nobody is named as a fact.' }
     Assert-That ([IO.File]::ReadAllText("$repo\Launcher\YumramSetup.cs") -match 'string trouble = AfterFinish\(path\.Text, launch\.Checked\)') '"Finish" uses it.'
+    # Line 182, silent (D-068): setup looks once a second for so many seconds, and ends as soon as the file is gone.
+    $f="$t\look me.txt"; & $put $f 'x'; $sw=[Diagnostics.Stopwatch]::StartNew()
+    Assert-That ((& $su 'StaysThere' @([string]$f,[int]2)) -and $sw.Elapsed.TotalSeconds -ge 1.5) 'The file stays: looked for the whole time.'
+    $job=[powershell]::Create().AddScript('param($f) Start-Sleep -Milliseconds 1500; Remove-Item -LiteralPath $f').AddArgument($f); $h=$job.BeginInvoke(); $sw.Restart()
+    Assert-That (-not (& $su 'StaysThere' @([string]$f,[int]60)) -and $sw.Elapsed.TotalSeconds -lt 30) 'The file goes: said at once, not after the minute.'
+    [void]$job.EndInvoke($h); $job.Dispose()
+    Assert-That (-not (& $su 'StaysThere' @([string]$f,[int]0))) 'A file that isn''t there is seen without waiting.'
+    $x=[IO.File]::ReadAllText("$repo\Launcher\YumramSetup.cs"); Assert-That ($x -match 'launch = true; int look = 60;' -and $x -match 'if \(!launch && !StaysThere\(' -and $x -match 'FileGone = 20;') 'A minute, only with /NoLaunch, and with its own exit code.'
 
     # Setup over such a folder: the new version goes in, and the kept version stays the whole old one, never the mix.
     if($env:GITHUB_ACTIONS){   # Install looks for an open YUMRAM first

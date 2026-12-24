@@ -31,7 +31,7 @@ try{
     Assert-That ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $exe)) ('Setup compiles ' + (($out | Out-String).Trim()))
 
     function Invoke-TestSetup { param([string]$Dir,[string[]]$Switches)
-        $a=@('/S','/NoLaunch','/NoRegister','/NoShortcuts',('"/D={0}"' -f $Dir))+$Switches
+        $a=@('/S','/NoLaunch','/Look=0','/NoRegister','/NoShortcuts',('"/D={0}"' -f $Dir))+$Switches
         $p=Start-Process -FilePath $exe -ArgumentList $a -Wait -PassThru -WindowStyle Hidden; return $p.ExitCode }
 
     $d1=Join-Path $work 'inst1'

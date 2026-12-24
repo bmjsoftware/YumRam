@@ -6,6 +6,8 @@
 // "YUMRAM.exe --uninstall". Reinstalling/upgrading keeps the user's settings and data (root *.json / *.log).
 //   /S            silent      /D=<folder>   install folder      /NoShortcuts  /NoRegister  /NoLaunch
 //   /NoUpdateCheck  /NoOnlineResearch  /NoSharedResults   switch off a feature that contacts a service on its own
+//   /Look=<seconds>   with /S /NoLaunch: how long setup looks whether YUMRAM.exe is still there before it ends (60; 5.29.3)
+//   Exit codes: 0 installed, 1 not installed (the reason is in the error output), 20 installed, but YUMRAM.exe is gone again (5.29.3)
 //   (5.28.9: /NoSharedResults has no checkbox any more - the weekly game tips file follows the update check - and
 //   still keeps that file off.)
 //   (5.27.7, issue #9: the privacy policy and these choices are shown before installing; see PrivacyUrl).
@@ -33,7 +35,7 @@ static class YumramSetup
     [STAThread]
     static int Main(string[] args)
     {
-        bool silent = false, shortcuts = true, register = true, launch = true;
+        bool silent = false, shortcuts = true, register = true, launch = true; int look = 60;
         var off = new System.Collections.Generic.List<string>();
         string dir = InstalledFolder() ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\YUMRAM");
         foreach (var a in args)
@@ -43,6 +45,7 @@ static class YumramSetup
             else if (a.Equals("/NoShortcuts", StringComparison.OrdinalIgnoreCase)) shortcuts = false;
             else if (a.Equals("/NoRegister", StringComparison.OrdinalIgnoreCase)) register = false;
             else if (a.Equals("/NoLaunch", StringComparison.OrdinalIgnoreCase)) launch = false;
+            else if (a.StartsWith("/Look=", StringComparison.OrdinalIgnoreCase)) { int n; if (int.TryParse(a.Substring(6), out n) && n >= 0 && n <= 600) look = n; }
             else if (a.Equals("/NoUpdateCheck", StringComparison.OrdinalIgnoreCase)) off.Add("UpdateCheckEnabled");
             else if (a.Equals("/NoOnlineResearch", StringComparison.OrdinalIgnoreCase)) off.Add("EnableOnlineResearch");
             else if (a.Equals("/NoSharedResults", StringComparison.OrdinalIgnoreCase)) off.Add("CommunityUseShared");
@@ -52,7 +55,10 @@ static class YumramSetup
         {
             // A silent upgrade without switches keeps the choices already made; each switch turns its feature off.
             // /NoLaunch: a YUMRAM that was open and had to close for the upgrade is opened again all the same (5.29.3).
-            try { Install(dir, shortcuts, false, register); if (off.Count > 0) WriteChoices(dir, off.Contains(ChoiceKeys[0]) ? false : (bool?)null, off.Contains(ChoiceKeys[1]) ? false : (bool?)null, off.Contains(ChoiceKeys[2]) ? false : (bool?)null); if (launch || ClosedRunning) Start(dir); return 0; }
+            try { Install(dir, shortcuts, false, register); if (off.Count > 0) WriteChoices(dir, off.Contains(ChoiceKeys[0]) ? false : (bool?)null, off.Contains(ChoiceKeys[1]) ? false : (bool?)null, off.Contains(ChoiceKeys[2]) ? false : (bool?)null); if (launch || (ClosedRunning && File.Exists(Path.Combine(dir, "YUMRAM.exe")))) Start(dir);
+                // Nobody opens YUMRAM now (winget), so nothing would tell that its program file went a moment later (line 182, D-068).
+                if (!launch && !StaysThere(Path.Combine(dir, "YUMRAM.exe"), look)) { Console.Error.WriteLine(AfterFinish(dir, false)); return FileGone; }
+                return 0; }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
         }
         Application.EnableVisualStyles();
@@ -291,6 +297,13 @@ static class YumramSetup
         sc.Save();
     }
 
+    // 5.29.3 (line 182, D-068): looks once a second, for so many seconds; ends at once when the file is gone. It only looks: nothing
+    // is done to keep the file or to put it back (D-025).
+    internal const int FileGone = 20;   // winget's entry gives this code the address of our help (ExpectedReturnCodes)
+    internal static bool StaysThere(string file, int seconds)
+    {
+        for (int i = 0; ; i++) { if (!File.Exists(file)) return false; if (i >= seconds) return true; System.Threading.Thread.Sleep(1000); }
+    }
     // 5.29.3 (line 182): what to tell the person after "Finish", or null. YUMRAM.exe can be gone again by then, and a start that
     // fails was left to Windows' own error window. Its only purpose is telling (D-025). Words: WORDS-UNTOLD-CASES-QA, part E.
     internal static string AfterFinish(string dir, bool start)
