@@ -244,8 +244,7 @@ static class YumramLauncher
         if (YumZip.SafeZip.HasReparsePoint(target, Path.GetPathRoot(target))) throw new InvalidOperationException("The YUMRAM folder is a link; nothing was changed.");
         // 5.29.3 (D-048, D-065): ended from here on, the old YUMRAM says at its next start that the update didn't finish.
         // Not earlier: a YUMRAM that is still open deletes this file (App\YUMRAM.ps1).
-        string had = ReadVersion(target);
-        YumZip.ProgramCopy.LeaveNote(target, had);
+        YumZip.ProgramCopy.LeaveNote(target);
         foreach (string need in new[] { "VERSION", "YUMRAM.exe", @"App\YUMRAM.ps1" }) if (!File.Exists(Path.Combine(staging, need))) throw new InvalidOperationException("The update package is incomplete (" + need + " missing); nothing was changed.");
         foreach (string d in Directory.GetDirectories(staging, "*", SearchOption.AllDirectories)) if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException("The update package contains a link (" + d + "); nothing was changed.");
         // 5.28.4 (GitHub #9): every staged file must still be the one the updater checked against the signed download -
@@ -285,7 +284,7 @@ static class YumramLauncher
             Log(target, "Updater: copy failed, restoring the previous version: " + ex.Message);
             try { CopyProgramFiles(previous, target, false, true); } catch { mark.Dispose(); throw; }   // the mark stays: the next start tries again
             YumZip.ProgramCopy.End(mark);
-            YumZip.ProgramCopy.LeaveNote(target, had);   // the version from before is back, and it says so when it opens
+            YumZip.ProgramCopy.LeaveNote(target);   // the version from before is back, and it says so when it opens
             throw;
         }
         YumZip.ProgramCopy.End(mark);

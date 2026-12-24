@@ -306,8 +306,8 @@ function Get-YumHealthReport {
         }
     }
     & $add 'YUMRAM itself' {
-        # 5.29.3 (D-065). Stand-in words until QA's are here.
-        if(Test-YumOwnExeMissing){ New-YumHealthItem 'YUMRAM' 'YUMRAM.exe is missing' 'Bad' 'YUMRAM works until you close it. After that you can''t open it from its icon.' 'Run the setup again to repair it. If Windows Security shows a message about YUMRAM, read that first.' }
+        # 5.29.3 (D-065): WORDS-UNTOLD-CASES-QA, part A. What to do stands in the box on the Overview.
+        if(Test-YumOwnExeMissing){ New-YumHealthItem 'YUMRAM' 'YUMRAM''s own program file' 'Bad' 'YUMRAM can''t be opened again after you close it.' '' '' 'Missing' }
     }
     & $add 'Installed programs' {
         $br=@(Get-YumInstalledPrograms | Where-Object { [bool]$_.Broken })

@@ -85,7 +85,7 @@ if(-not $got){ $script:NoResult++; Say 'NO RESULT N1 to N4: the updater could no
 else{
     Result 'N1 no note while the old YUMRAM is open' (-not $r.Early) ('note there {0}' -f $r.Early)
     $x=Get-Text; $same=(Get-FileHash -LiteralPath (Join-Path $dir 'YUMRAM.exe') -Algorithm SHA256).Hash -eq $sum
-    Result 'N2 ended before copying: the note is there, 5.29.0 is whole' ($x -match "^The last update didn't finish\." -and $x -match '5\.29\.0' -and $same) ('note "{0}"; YUMRAM.exe unchanged {1}' -f $x,$same)
+    Result 'N2 ended before copying: the note is there, 5.29.0 is whole' ($x -match "^The last update didn't finish\." -and $same) ('note "{0}"; YUMRAM.exe unchanged {1}' -f $x,$same)
     $a=Open-AndRead "The last update didn't finish" 150 '1-note-in-5.29.0'
     Result 'N3 5.29.0 shows it in its window' ([bool]$a.Seen) ('window open {0}; read there: "{1}"' -f $a.Opened,$a.Seen)
     $gone=Wait-Until { -not (Test-Path -LiteralPath $note) } 20; Stop-Yum

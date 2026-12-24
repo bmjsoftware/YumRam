@@ -291,6 +291,16 @@ static class YumramSetup
         sc.Save();
     }
 
+    // 5.29.3 (line 182): what to tell the person after "Finish", or null. YUMRAM.exe can be gone again by then, and a start that
+    // fails was left to Windows' own error window. Its only purpose is telling (D-025). Words: WORDS-UNTOLD-CASES-QA, part E.
+    internal static string AfterFinish(string dir, bool start)
+    {
+        string exe = Path.Combine(dir, "YUMRAM.exe"), why = null;
+        if (start && File.Exists(exe)) { try { Start(dir); } catch (Exception ex) { why = ex.Message; } }
+        if (!File.Exists(exe)) return "Setup finished, but YUMRAM.exe is no longer in YUMRAM's folder, so YUMRAM can't be opened. Look in Windows Security, under \"Protection history\". If an entry names YUMRAM, leave Windows Security on, don't press Allow, and tell us the name it shows. If there is none, run this setup again.";
+        // Stand-in words until QA's are here: the file is there, but Windows didn't start it.
+        return why == null ? null : "Setup finished, but Windows didn't open YUMRAM: " + why;
+    }
     public static void Start(string dir) { Process.Start(new ProcessStartInfo(Path.Combine(dir, "YUMRAM.exe")) { WorkingDirectory = dir, UseShellExecute = true }); }
 
     class SetupForm : Form
@@ -333,7 +343,12 @@ static class YumramSetup
             cancel.Click += (s, e) => Close();
             go.Click += (s, e) =>
             {
-                if (go.Text == "Finish") { Result = 0; if (launch.Checked) Start(path.Text); Close(); return; }
+                if (go.Text == "Finish")
+                {
+                    string trouble = AfterFinish(path.Text, launch.Checked); Result = trouble == null ? 0 : 1;
+                    if (trouble != null) MessageBox.Show(this, trouble, "YUMRAM Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Close(); return;
+                }
                 string have = InstalledFolder();
                 if (have != null && !SameFolder(have, path.Text) && MessageBox.Show(this, "YUMRAM is already installed in\n" + have + "\n\nThis sets up a second copy in\n" + path.Text + "\n\nThe second copy has its own settings, not the ones you have now. The Start menu and Settings > Apps will open that one; the first copy stays in its folder.\n\nSet up a second copy?", "YUMRAM Setup", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 go.Enabled = false; cancel.Enabled = false; path.Enabled = false; browse.Enabled = false;

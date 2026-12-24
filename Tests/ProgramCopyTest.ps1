@@ -30,13 +30,13 @@ try{
 
     # D-065: the updater's note for a YUMRAM that is opened after the updater was ended. The installed version shows 400 characters at most.
     $n=Join-Path $a ([YumZip.ProgramCopy]::NoteName); Assert-That ([YumZip.ProgramCopy]::NoteName -eq 'config-reset-notice.txt') 'It is the file that 5.28.6 and newer show.'
-    [YumZip.ProgramCopy]::LeaveNote($a,'5.29.0'); $x=[IO.File]::ReadAllText($n)
-    Assert-That ($x -match "^The last update didn't finish\." -and $x -match '5\.29\.0' -and $x.Length -le 400) 'The note says it, with the version that is still there.'
+    [YumZip.ProgramCopy]::LeaveNote($a); $x=[IO.File]::ReadAllText($n)
+    Assert-That ($x -match "^The last update didn't finish\. You still have the version you had before" -and $x -match "don't press Allow\.$" -and $x.Length -le 400) ('The whole note fits: {0} characters.' -f $x.Length)
     Assert-That ($x -notmatch '(?i)(Windows Security|Defender|antivirus) (has )?(removed|deleted|took|blocked|quarantined)') 'It names no culprit as a fact.'
     $m=[YumZip.ProgramCopy]::Begin($a); Assert-That (-not [IO.File]::Exists($n)) 'Copying begins: the note goes, the mark tells from here.'; [YumZip.ProgramCopy]::End($m)
-    [IO.File]::WriteAllText($n,'Your settings file was damaged.'); [YumZip.ProgramCopy]::LeaveNote($a,'5.29.0'); $m=[YumZip.ProgramCopy]::Begin($a); [YumZip.ProgramCopy]::End($m)
+    [IO.File]::WriteAllText($n,'Your settings file was damaged.'); [YumZip.ProgramCopy]::LeaveNote($a); $m=[YumZip.ProgramCopy]::Begin($a); [YumZip.ProgramCopy]::End($m)
     Assert-That ([IO.File]::ReadAllText($n) -eq 'Your settings file was damaged.') 'Another note is never overwritten and never deleted.'
-    [IO.File]::Delete($n); [YumZip.ProgramCopy]::LeaveNote("$a\not there",'1'); [YumZip.ProgramCopy]::TakeNote("$a\not there")   # no error
+    [IO.File]::Delete($n); [YumZip.ProgramCopy]::LeaveNote("$a\not there"); [YumZip.ProgramCopy]::TakeNote("$a\not there")   # no error
 
     # Copying one file; YUMRAM.exe is replaced by renaming, whole or not at all.
     [IO.File]::WriteAllText("$a\YUMRAM.exe",'new'); [IO.File]::WriteAllText("$b\YUMRAM.exe",'old'); [IO.File]::WriteAllText("$a\VERSION",'2')

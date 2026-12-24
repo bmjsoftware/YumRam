@@ -220,6 +220,26 @@
         <Grid x:Name="OverviewBody" Height="{Binding ViewportHeight, ElementName=OverviewScroll}" MinHeight="520">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <StackPanel x:Name="OverviewBanners" Grid.Row="0">
+        <!-- 5.29.3 (D-065): YUMRAM.exe is gone from YUMRAM's folder (Invoke-YumOwnExeWatch). Stays until the file is back. -->
+        <Border x:Name="ExeBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Warning}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
+          <StackPanel>
+            <TextBlock Text="YUMRAM.exe is missing from YUMRAM's folder." FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock Text="YUMRAM keeps running until you close it. After that it can't be opened again." Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+            <TextBlock Text="Look in Windows Security, under &quot;Protection history&quot;, whether an entry names YUMRAM." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"><Run FontWeight="SemiBold" Text="If there is one:"/><Run Text=" leave Windows Security on, don't press Allow, and don't restore anything. Tell us the name it shows, with &quot;Report a problem&quot; on the About page."/></TextBlock>
+            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"><Run FontWeight="SemiBold" Text="If there is none:"/><Run Text=" run YUMRAM's setup again. It puts the file back and keeps your settings."/></TextBlock>
+          </StackPanel>
+        </Border>
+        <!-- 5.29.3 (D-065): the last update never landed (Invoke-YumUnfinishedUpdateWatch). Said once. -->
+        <Border x:Name="UnfinishedBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Warning}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
+          <DockPanel>
+            <Button x:Name="UnfinishedOk" DockPanel.Dock="Right" Content="OK" Style="{StaticResource GhostButton}" MinWidth="70" Margin="12,0,0,0" VerticalAlignment="Center"/>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock x:Name="UnfinishedTitle" Text="" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock x:Name="UnfinishedText" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
         <!-- 5.10: update banner (hidden until a verified update is available) -->
         <Border x:Name="UpdateBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,12" VerticalAlignment="Top">
           <DockPanel>

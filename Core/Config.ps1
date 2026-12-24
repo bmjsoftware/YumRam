@@ -668,7 +668,10 @@ function Initialize-YumConfig {
     }
     # 5.28.6 (GitHub #39): a notice an earlier start of YUMRAM kept for this one.
     if (-not [string]$script:Yum['ConfigResetNotice']) {
-        try { $nf = Get-YumConfigResetNoticePath; if ([IO.File]::Exists($nf)) { $t = ([IO.File]::ReadAllText($nf)).Trim(); if ($t) { $script:Yum['StartNote'] = $t; $script:Yum['ConfigResetNotice'] = $(if ($t.Length -gt 400) { $t.Substring(0, 400) } else { $t }) } } } catch { }
+        try { $nf = Get-YumConfigResetNoticePath; if ([IO.File]::Exists($nf)) { $t = ([IO.File]::ReadAllText($nf)).Trim(); if ($t) { $script:Yum['StartNote'] = $t
+                # 5.29.3 (D-065): the updater's "didn't finish" is for versions before 5.29.3. This one says it itself, with both versions (Invoke-YumUnfinishedUpdateWatch).
+                $own = $t.StartsWith("The last update didn't finish.") -and [IO.File]::Exists((Join-Path ([string]$script:Yum.ConfigDirectory) 'update-attempts.json'))
+                if (-not $own) { $script:Yum['ConfigResetNotice'] = $(if ($t.Length -gt 400) { $t.Substring(0, 400) } else { $t }) } } } } catch { }
     }
     $script:Yum.Config = $defaults
     # 5.16.1 repair: name lists must hold names. A list once saved as {} was shown in Settings as

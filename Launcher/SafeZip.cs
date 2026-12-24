@@ -154,13 +154,13 @@ namespace YumZip
         // again, and nobody said why. The updater leaves this note first; the installed YUMRAM (5.28.6 or newer) shows it once at its
         // next start and deletes it. Its only purpose is telling the person. A note that is already there is never touched.
         public const string NoteName = "config-reset-notice.txt";
-        const string NoteStart = "The last update didn't finish.";   // UI\Tray.ps1 knows "The last update" at the start of a note
-        public static void LeaveNote(string dir, string version)
+        const string NoteStart = "The last update didn't finish.";   // Core\Config.ps1 knows this sentence too
+        public static void LeaveNote(string dir)
         {
             try
             {
-                // Stand-in words until QA's are here (D-065). 400 characters at most: that is what 5.29.0 shows.
-                byte[] text = System.Text.Encoding.UTF8.GetBytes(NoteStart + " You still have version " + version + ", and your settings are unchanged. You can install the update again. If Windows Security shows a message about YUMRAM, read that first.");
+                // WORDS-UNTOLD-CASES-QA, part C. 400 characters at most: that is what 5.29.0 shows.
+                byte[] text = System.Text.Encoding.UTF8.GetBytes(NoteStart + " You still have the version you had before, and your settings are unchanged. You can try the update again. If it breaks off again, look in Windows Security, under \"Protection history\", and tell us the name it shows. Please leave Windows Security on and don't press Allow.");
                 using (var f = new FileStream(Path.Combine(dir, NoteName), FileMode.CreateNew, FileAccess.Write, FileShare.None)) { f.Write(text, 0, text.Length); f.Flush(true); }
             }
             catch { }   // there is a note already, or the folder can't be written: the update goes on

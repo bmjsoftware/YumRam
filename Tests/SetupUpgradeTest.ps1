@@ -112,8 +112,16 @@ try{
     $d="$t\noted"; & $put "$d\App\YUMRAM.ps1" '# old'; & $put "$d\VERSION" '5.0.0'; & $put "$d\YUMRAM.exe" 'exe old'; $pk="$t\half package"; & $put "$pk\App\YUMRAM.ps1" '# new'; & $put "$pk\VERSION" '5.1.0'
     $go={ $e=''; try{ [void](& $lc 'ApplyUpdate' @([string[]]@('--apply-update',$pk,'--target',$d,'--wait-pid','0','--no-restart'),[string]$pk)) }catch{ $e=[string]$_.Exception }; $e }
     Assert-That ((& $go) -match 'YUMRAM\.exe missing') 'A package without YUMRAM.exe is not installed.'
-    Assert-That ((& $get "$d\config-reset-notice.txt") -match "didn't finish.*5\.0\.0" -and (& $get "$d\VERSION") -eq '5.0.0' -and -not (Test-Path -LiteralPath "$d\$mark")) 'The old version will say that the update didn''t finish.'
+    Assert-That ((& $get "$d\config-reset-notice.txt") -match "didn't finish" -and (& $get "$d\VERSION") -eq '5.0.0' -and -not (Test-Path -LiteralPath "$d\$mark")) 'The old version will say that the update didn''t finish.'
     & $put "$d\config-reset-notice.txt" 'Another note.'; [void](& $go); Assert-That ((& $get "$d\config-reset-notice.txt") -eq 'Another note.') 'A note that is there is never overwritten.'
+
+    # Line 182: "Finish" in the setup's window when YUMRAM.exe is gone, or can't be started.
+    $say={ param([bool]$Start) [string](& $su 'AfterFinish' @([string]$d,$Start)) }
+    Assert-That ((& $say $false) -eq '') 'The file is there and nothing is to be opened: nothing to say.'
+    Assert-That ((& $say $true) -match "Windows didn't open YUMRAM") 'A start that fails is said in the setup, not by Windows'' error window.'   # a made-up file, Windows can't run it
+    Remove-Item -LiteralPath "$d\YUMRAM.exe"
+    foreach($s in $true,$false){ $x=& $say $s; Assert-That ($x -match 'YUMRAM\.exe is no longer' -and $x -match 'Protection history' -and $x -match 'run this setup again' -and $x -notmatch '(?i)Windows Security (has )?(removed|deleted|took|blocked)') 'Gone: said, with both ways on, and nobody is named as a fact.' }
+    Assert-That ([IO.File]::ReadAllText("$repo\Launcher\YumramSetup.cs") -match 'string trouble = AfterFinish\(path\.Text, launch\.Checked\)') '"Finish" uses it.'
 
     # Setup over such a folder: the new version goes in, and the kept version stays the whole old one, never the mix.
     if($env:GITHUB_ACTIONS){   # Install looks for an open YUMRAM first
