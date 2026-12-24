@@ -248,6 +248,8 @@
 
 # YUMRAM 5.29.2 — Automatic care that knows when to stop
 
+Correction, 23 December 2026: automatic care can still empty a program you are using, for example one that is open but quiet at that moment. It takes less only from a program that is working when YUMRAM looks, and not when memory runs very low. And waiting doesn't change your goal; a goal that YUMRAM set by itself still follows the mode you choose.
+
 - **Automatic care leaves alone a program that takes its memory straight back.** About half a minute after each
   trim, YUMRAM looks at the program again. If half or more of what was freed is back, automatic care leaves that
   program alone for 15 minutes, then 60, then 4 hours if it keeps happening. Trimming it again would only slow it

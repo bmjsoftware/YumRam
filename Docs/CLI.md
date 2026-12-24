@@ -22,7 +22,7 @@ never waits for input and never asks for administrator rights.
 | `updates check` | Is a newer YUMRAM available? `--apps`: programs with updates (WinGet) with exact package ID, source, and whether you put it on hold (`held`: `Version` or `Always`) | No |
 | `diagnostics list` | Incidents recorded by the Diagnostics page | No |
 | `diagnostics export --out <file>` | The Diagnostics report (the one the page shows), user name, profile folder and PC name replaced. `--dry-run` shows it and writes nothing; `--overwrite` replaces an existing file; `--no-hardware` skips the hardware list | Writes only the file you name |
-| `reclaim quick` / `reclaim deep` | Frees RAM from idle programs - the same engine and rules as the Free RAM buttons (foreground program, game, protected and busy programs are left alone). `--dry-run` lists what would be trimmed and changes nothing. `--timeout <s>` (5-600, default 60) | Yes, unless `--dry-run` |
+| `reclaim quick` / `reclaim deep` | Frees RAM from idle programs, with the same engine as the Free RAM buttons. Normally, the program in front and programs that are busy at that moment aren't trimmed. `reclaim deep` is different: as administrator it also empties every program's memory once, so programs can feel slower for a few seconds. If YUMRAM isn't open, neither command notices a running game, so don't use them while you play. `--dry-run` lists what would be trimmed and changes nothing. `--timeout <s>` (5-600, default 60) | Yes, unless `--dry-run` |
 
 When YUMRAM is running, `reclaim` is handed to it (one RAM engine at a time): the command writes
 `cli-request.json` in YUMRAM's data folder and waits for `cli-result.json`. YUMRAM accepts only these two actions from
