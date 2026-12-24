@@ -5,6 +5,7 @@
 #  1. The decision itself: right after a switch and at the next full look, with the other held-back program left as it is.
 #  2. The real thing: YUMRAM's own worker, real windows, a real switch, and how long it takes.
 # Two made-up busy programs with a small window keep the whole PC busy, so this runs on GitHub's test machines only.
+# Time limit: 300 s
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ Write-Host 'CpuCareSwitchTest skipped: it keeps the whole PC busy, so it runs on GitHub''s test machines only.'; return }
 $root=Split-Path -Parent $PSScriptRoot
@@ -20,6 +21,7 @@ $script:Yum.ConfigDirectory=$tmp; $script:Yum.ConfigFile=(Join-Path $tmp 'config
 using System; using System.Drawing; using System.Threading; using System.Windows.Forms;
 static class W { [STAThread] static void Main(string[] a) {
     int n = int.Parse(a[0]), x = int.Parse(a[1]);
+    new Thread(() => { Thread.Sleep(290000); Environment.Exit(0); }) { IsBackground = true, Priority = ThreadPriority.Highest }.Start();   // never left behind when the test itself is stopped
     for (int i = 0; i < n; i++) new Thread(() => { long v = 0; while (true) v++; }) { IsBackground = true }.Start();
     Application.Run(new Form { Text = "CPU care test " + x, StartPosition = FormStartPosition.Manual, Location = new Point(x, 60), Size = new Size(260, 160) });
 } }

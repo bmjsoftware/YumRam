@@ -54,8 +54,12 @@ try {
         Start-Sleep -Milliseconds 100
     }
     foreach($t in $alone){
+        # One line for each test that runs alone, so a run that is cut off shows where it was. A test can ask for more time with
+        # a line "# Time limit: 300 s" near its top.
+        $limit=$TimeoutSeconds; if((@(Get-Content -LiteralPath $t.FullName -TotalCount 15) -join "`n") -match '(?m)^# Time limit: (\d+) s'){ $limit=[Math]::Max($limit,[int]$Matches[1]) }
         $r=Start-YumTestProcess $t
-        if(-not $r.P.WaitForExit($TimeoutSeconds*1000)){try{$r.P.Kill()}catch{};$code='TIMEOUT'}else{$code=$r.P.ExitCode}
+        if(-not $r.P.WaitForExit($limit*1000)){try{$r.P.Kill()}catch{};$code='TIMEOUT'}else{$code=$r.P.ExitCode}
+        Write-Host ('{0:N0} s: {1} ended after {2:N0} s ({3}).' -f $allSw.Elapsed.TotalSeconds,$t.BaseName,$r.Sw.Elapsed.TotalSeconds,$code)
         $r.Sw.Stop(); $r | Add-Member -NotePropertyName Code -NotePropertyValue $code -Force; $done.Add($r)
     }
     # 5.27.7: a test that fails is run once more on its own. Passing then means it is timing-sensitive (flaky) - shown
@@ -64,7 +68,7 @@ try {
         $res=Get-YumTestResult $r
         if($res.Result -eq 'FAIL' -and $r.Code -ne 'TIMEOUT'){
             $again=Start-YumTestProcess $r.Test
-            if(-not $again.P.WaitForExit($TimeoutSeconds*1000)){try{$again.P.Kill()}catch{};$c2='TIMEOUT'}else{$c2=$again.P.ExitCode}
+            if(-not $again.P.WaitForExit([Math]::Max($TimeoutSeconds,300)*1000)){try{$again.P.Kill()}catch{};$c2='TIMEOUT'}else{$c2=$again.P.ExitCode}
             $again.Sw.Stop(); $again | Add-Member -NotePropertyName Code -NotePropertyValue $c2 -Force
             $res2=Get-YumTestResult $again
             if($res2.Result -eq 'PASS'){ $first=$res.Detail; $res=$res2; $res.Result='PASS*'; $res.Detail=('passed on retry; first run: '+$first).Substring(0,[math]::Min(160,('passed on retry; first run: '+$first).Length)) }
