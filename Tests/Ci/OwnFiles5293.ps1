@@ -4,6 +4,7 @@
 #   UNINSTALL-before / -added   own files were in the folder before setup, or came later: all whole after the uninstall?
 #   CLEAN-link-hand / -weekly   a cleaned folder leads to another place: is everything there still whole?
 #   CLEAN-other                 other kinds of files in the crash dump folder: still whole?
+#   CLEAN-recent                crash dumps from today and 6 days ago: still there after both cleans? (new in 5.29.3)
 #   CLEAN-control               an old dump in the ordinary folder does go (else the CLEAN rows say nothing)
 # PASS always means: nothing of the person's was lost. NOT tested: the questions on the screen, a real button press, other drives.
 # Needs GuardStatus5290.ps1 and SecurityPage5293.ps1 next to it.
@@ -86,6 +87,10 @@ try{
     Invoke-Act 'hand' 'Crash'
     $went=@(Get-Lost $dump).Count -eq 1; if($went){ Result 'CLEAN-control' $true 'the old dump is gone, so the clean really ran' }else{ Note 'CLEAN-control: the old dump stayed, so the CLEAN rows prove nothing' }
     Result 'CLEAN-other' (-not @(Get-Lost $own).Count) ('other files in the crash dump folder: '+(Show-Lost $own $dumps))
+    $days=[ordered]@{}; foreach($d in 0,6,8){ $x=New-Own $dumps @("d$d.exe.77.dmp"); $k=@($x.Keys)[0]; [IO.File]::SetCreationTime($k,(Get-Date).AddDays(-$d)); [IO.File]::SetLastWriteTime($k,(Get-Date).AddDays(-$d)); $days[$k]=$x[$k] }
+    foreach($way in 'weekly','hand'){ Invoke-Act $way 'Crash' }
+    $l=@(Get-Lost $days | ForEach-Object { Split-Path $_ -Leaf }); if($l -notcontains 'd8.exe.77.dmp'){ Note 'CLEAN-recent: the dump of 8 days stayed too, so this row proves nothing' }
+    Result 'CLEAN-recent' (-not @($l | Where-Object { $_ -match '^d[06]\.' }).Count) ('dumps from today, 6 and 8 days ago; gone: '+$(if($l.Count){ $l -join ', ' }else{ 'none' }))
     Rename-Item -LiteralPath $dumps -NewName 'CrashDumps-qa-plain'
     foreach($way in 'hand','weekly'){
         $own=New-Own "$other-$way" $kinds; [void](New-Item -ItemType Junction -Path $dumps -Value "$other-$way")
