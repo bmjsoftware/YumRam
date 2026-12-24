@@ -70,7 +70,7 @@ shown to you once before they are added, and you can turn sharing off any time.
 | App | The YUMRAM version that sent it | `5.28.8` |
 | Day | The date the server received it (UTC). The date only, never the time | `2026-12-17` |
 | Machine.Cpu | Your processor's model name, without "(R)", "(TM)", the clock speed or "with ... Graphics" | `Example CPU 8-Core Processor` |
-| Machine.CpuKey | The same name in lower case, used to group PCs with the same processor | `example cpu 8-core processor` |
+| Machine.CpuKey | The processor's name as Windows gives it, in lower case and without "(R)", "(TM)" and "(C)", used to group PCs with the same processor. It can include the clock speed or "with ... Graphics" | `example cpu 8-core processor` |
 | Machine.Cores, Threads | How many cores and threads the processor has | `8`, `16` |
 | Machine.Hybrid | Whether the processor mixes fast and efficient cores | `false` |
 | Machine.Laptop | Whether the PC is a laptop | `false` |
@@ -134,7 +134,8 @@ not from games you own.
 | Field | What it means | Example |
 |---|---|---|
 | Schema, Kind, App, Day | As above | |
-| Machine.Cpu, CpuKey, Cores, Threads, Hybrid, Laptop, Windows | As above | |
+| Machine.Cpu | The processor's full name as Windows gives it. It can include "(R)", "(TM)", the clock speed or "with ... Graphics" | |
+| Machine.CpuKey, Cores, Threads, Hybrid, Laptop, Windows | As above | |
 | Machine.CacheGroups | How many groups of cores share their own cache (most processors: 1) | `1` |
 | Results[].GameClass | How heavy the test game was: Light, Medium or Heavy | `Heavy` |
 | Results[].Game | Which of YUMRAM's four test games ran: Light, Medium, Heavy or AllCores (anything else is refused) | `Heavy` |
@@ -145,17 +146,13 @@ not from games you own.
 
 ## 3. What is never stored
 
-A correction (December 15, 2026, UTC): our hosting provider (Cloudflare) had request logging switched on for the game
-results server, and those logs can include the IP address of a PC that sends results (or anything else that contacts
-that server). We switched them off on December 15, 2026 at 00:33 UTC. Entries already kept are deleted automatically
-within 7 days. The YUMRAM program has no access to these logs, and the game results we keep never contain your address.
-<!-- CEO, 2026-12-15: remove this correction on or after 2026-12-23 (Docs/TODO.md). -->
-
 - **Your IP address.** It is used only to allow at most 30 results per address per day. For that, the server mixes the
   address with the date and that day's random "salt" and keeps only the scrambled result (a SHA-256 hash) next to a
   counter. The salt is made fresh each day and deleted at the end of the next UTC day (24 to 48 hours later). After that,
   nobody, including us, can tell which address a counter belonged to. The counters are deleted at the same time.
-- **The time of day.** Only the date is kept, and every deletion is set to the end of a day, so even the expiry times
+  Until the salt is deleted, someone who can read the server's private store could find out an address by trying all
+  possible ones.
+- **The time of day.** Each result is stored with the date only, and every deletion is set to the end of a day, so even the expiry times
   show no time of day.
 - **Your user name, PC name, e-mail or any account.** None of these is sent. A game whose name holds your user or PC
   name is left out, and the server refuses names that look like a PC name or a user folder.
@@ -167,17 +164,21 @@ kept off.
 
 ## 4. How long results are kept, and who can read them
 
-- Each result is deleted automatically at the end of the day, **2 years** after it arrived.
+- Each result is deleted automatically at the end of the day, **2 years** after it arrived. The monthly record described
+  below is kept a little longer.
 - The server also keeps one key, **"pulse"**: a random code that changes whenever a new result arrives, so BMJ
   Software sees new results sooner. It holds no time, no address and nothing about you or your results (not even which
   result came in), and it is deleted at the end of the next UTC day.
 - Results are **private**. The server has no page and no download that gives out one person's results. Only the YUMRAM
   maintainer can look into the store, through Cloudflare's own tools, with a read-only key that is never in the app or
-  in this repository.
-- Once a day the server combines the results itself and keeps the combined numbers in its private store; it shows
-  nothing to anyone. What YUMRAM publishes (one file on GitHub) is only **combined numbers from 3 or more PCs** (for example, the best CPU care level for a kind of processor, or how much memory a game leaves free on
-  16 GB PCs), never one person's result. The server keeps these combined numbers per month; they are deleted 2 years
-  after the month's newest result (the combined file published on GitHub keeps its history; it holds only groups of 3
+  in this repository. The maintainer keeps a private copy of the game results on their own PC, to look at them.
+- Once a day, the server adds the results of the day before to a record for that month, in its private store. It shows
+  that record to nobody. For each game, the record has one entry for each kind of PC (processor name, memory group,
+  laptop or desktop), with the game's name, the minutes, how often YUMRAM freed memory, the lowest free memory and the
+  hottest reading. If only one PC of that kind played the game, that entry holds the numbers of that one PC. Results of
+  "Measure games" are copied into the record as they are. What YUMRAM publishes (one file on GitHub) is only **combined numbers from 3 or more PCs** (for example, the best CPU care level for a kind of processor, or how much memory a game leaves free on
+  16 GB PCs), never one person's result. A month's record is deleted 2 years
+  after its newest result (the combined file published on GitHub keeps its history; it holds only groups of 3
   or more PCs). Facts about the processor that are published with it
   (laptop or desktop, how many cores and cache groups) are what most of those PCs said, never one PC's answer.
 
@@ -186,5 +187,6 @@ kept off.
 Turn sharing off any time in Settings > Privacy and data. To have a result you already sent removed, e-mail
 bmjsoftware@gmail.com with the day you sent it (UTC) and your processor name, plus your graphics card and one game you
 played if you shared game results. The server keeps no name, address or account, so these are what we can match on, and
-we will delete the matching results. A very similar result from someone else on the same day could be removed with it. Please use e-mail rather than a GitHub issue, so your PC details do not
+we will delete the matching results. At the moment, we can't take them out of the monthly record described in section 4.
+What was already added there stays until that record is deleted. A very similar result from someone else on the same day could be removed with it. Please use e-mail rather than a GitHub issue, so your PC details do not
 have to be posted in public.
