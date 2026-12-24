@@ -112,14 +112,28 @@ function Test-Twin([string]$Ver){
     Invoke-El (Get-In $w 'Close'); Start-Sleep 5
 }
 function Test-Clean([string]$Ver){
-    Invoke-El (Get-El 'DiskCleanup'); Start-Sleep 5; $box=$null
-    for($i=0;$i -lt 40 -and -not $box;$i++){ Start-Sleep 3; $l=Get-El 'Junk'; if(-not $l){ continue }; $sp=Get-Scroll $l; if($sp){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[double](10*($i%11))); Start-Sleep 1 }catch{} }
-        foreach($b in @($l.FindAll($TS::Descendants,(New-Cond $AE::ControlTypeProperty $CT::CheckBox)))){ if([string]$b.Current.Name -eq 'Graphics driver installer leftovers' -and $b.Current.IsEnabled){ $box=$b } } }
-    if(-not $box){ throw 'the entry "Graphics driver installer leftovers" was not found or can''t be ticked' }
-    Set-TickByKey $box $true; Say ('CLEAN {0}: the entry is ticked: {1}' -f $Ver,(Get-Tick $box)); Invoke-El (Get-El 'CleanSelected'); $q=Wait-Box 'YUMRAM - Disk cleanup' 30; if(-not $q){ throw ('the question before the cleanup did not open; the page says "{0}"' -f (Get-Text 'Details')) }
-    $ask=Get-BoxText $q; $no=$q.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty '7')); $def=$no -and $no.Current.HasKeyboardFocus; Save-Screen "clean-$Ver"; Push-Box $q '7'; Start-Sleep 3
-    Say ('CLEAN {0}: YUMRAM asks: "{1}"; "No" is chosen beforehand: {2}; answered with No, the letter is still there: {3}' -f $Ver,$ask,$def,(Test-Path 'C:\AMD\mine\letter.txt'))
-    if($ask -notmatch 'Graphics driver installer leftovers'){ Note ('CLEAN {0}: the entry isn''t in the question, so this shows nothing' -f $Ver) }else{ Assert-Fix $Ver 'CLEAN-54' ($ask -match 'C:\\AMD' -and $ask -notmatch '(?i)never touched') ('names C:\AMD: {0}; still promises "never touched": {1}' -f ($ask -match 'C:\\AMD'),($ask -match '(?i)never touched')) }
+    # Q-054 and D-126: besides C:\AMD also the two cases never tried on the page before: Windows.old with old Documents in it, and
+    # pieces rescued by a disk check. All made up. Every answer is No; what must be right: the question names each, "No" is the
+    # marked answer, and after No every one of these files is still there.
+    $own=@('C:\AMD\mine\letter.txt','C:\Windows.old\Users\QaOld\Documents\old-letter.txt','C:\FOUND.000\FILE0000.CHK')
+    foreach($f in $own[1],$own[2]){ if(-not (Test-Path -LiteralPath $f)){ New-Item -ItemType Directory (Split-Path $f) -Force | Out-Null; [IO.File]::WriteAllText($f,('a made-up letter '*4000)) } }
+    $nAmd='Graphics driver installer leftovers'; $nOld='Previous Windows installation (Windows.old)'; $nChk='Disk check fragments (FOUND.000) on every drive'
+    $ticked=@{}; $ticked[$nAmd]=$false; $ticked[$nOld]=$false; $ticked[$nChk]=$false
+    Invoke-El (Get-El 'DiskCleanup'); Start-Sleep 5
+    for($i=0;$i -lt 40;$i++){ Start-Sleep 3; $l=Get-El 'Junk'; if(-not $l){ continue }; $sp=Get-Scroll $l; if($sp){ try{ $sp.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,[double](10*($i%11))); Start-Sleep 1 }catch{} }
+        foreach($b in @($l.FindAll($TS::Descendants,(New-Cond $AE::ControlTypeProperty $CT::CheckBox)))){ $n=[string]$b.Current.Name
+            if($ticked.ContainsKey($n) -and -not $ticked[$n] -and $b.Current.IsEnabled){ try{ Set-TickByKey $b $true; $ticked[$n]=[bool](Get-Tick $b) }catch{ Say ('CLEAN {0}: "{1}" could not be ticked: {2}' -f $Ver,$n,$_.Exception.Message) } } }
+        if($ticked[$nAmd] -and $ticked[$nOld] -and $ticked[$nChk]){ break }
+        if($i -ge 22 -and $ticked[$nAmd]){ break } }
+    if(-not $ticked[$nAmd]){ throw 'the entry "Graphics driver installer leftovers" was not found or can''t be ticked' }
+    Say ('CLEAN {0}: ticked: driver leftovers {1}, Windows.old {2}, disk check pieces {3}' -f $Ver,$ticked[$nAmd],$ticked[$nOld],$ticked[$nChk]); Invoke-El (Get-El 'CleanSelected'); $q=Wait-Box 'YUMRAM - Disk cleanup' 30; if(-not $q){ throw ('the question before the cleanup did not open; the page says "{0}"' -f (Get-Text 'Details')) }
+    $ask=Get-BoxText $q; $no=$q.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty '7')); $def=[bool]($no -and $no.Current.HasKeyboardFocus); Save-Screen "clean-$Ver"; Push-Box $q '7'; Start-Sleep 3
+    $kept=@($own | Where-Object { Test-Path -LiteralPath $_ }).Count
+    Say ('CLEAN {0}: YUMRAM asks: "{1}"; "No" is chosen beforehand: {2}; answered with No, own files still there: {3} of {4}' -f $Ver,$ask,$def,$kept,$own.Count)
+    if($ask -notmatch 'Graphics driver installer leftovers'){ Note ('CLEAN {0}: the entry isn''t in the question, so this shows nothing' -f $Ver) }else{
+        Assert-Fix $Ver 'CLEAN-54' ($ask -match 'C:\\AMD' -and $ask -notmatch '(?i)never touched' -and $def -and $kept -eq $own.Count) ('names C:\AMD: {0}; still promises "never touched": {1}; "No" is the marked answer: {2}; after No, own files still there: {3} of {4}' -f ($ask -match 'C:\\AMD'),($ask -match '(?i)never touched'),$def,$kept,$own.Count)
+        if($ticked[$nOld]){ Assert-Fix $Ver 'CLEAN-54-old-windows' ($ask -match 'Windows\.old: it can hold your old Documents') ('Windows.old is ticked; the question says that it can hold old Documents: {0}' -f ($ask -match 'Windows\.old: it can hold your old Documents')) }else{ Note ('CLEAN {0}: Windows.old could not be ticked here, so that case shows nothing' -f $Ver) }
+        if($ticked[$nChk]){ Assert-Fix $Ver 'CLEAN-54-disk-check' ($ask -match 'Disk check fragments: rescued pieces of your own files') ('the disk check pieces are ticked; the question says that they are pieces of own files: {0}' -f ($ask -match 'Disk check fragments: rescued pieces of your own files')) }else{ Note ('CLEAN {0}: the disk check pieces could not be ticked here, so that case shows nothing' -f $Ver) } }
 }
 function Test-Health([string]$Ver){
     Invoke-El (Get-El 'Health'); Start-Sleep 5; $b=Get-El 'Score'; if((Get-Text 'Score') -notmatch '^\d+$'){ $r=$null; foreach($e in @($script:Win.FindAll($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'Reload')))){ if(-not $e.Current.BoundingRectangle.IsEmpty){ $r=$e } }; if($r -and $r.Current.IsEnabled){ Invoke-El $r } }   # the page starts its check by itself; then the button is off
