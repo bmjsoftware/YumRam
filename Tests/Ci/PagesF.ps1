@@ -78,7 +78,7 @@ function Test-Uninst([string]$Ver,[string]$File){
     Stop-Yum; Install-Qa $File; $qd=Join-Path $dir 'clamav\quarantine'; New-Item -ItemType Directory -Path $qd -Force | Out-Null; $qf=Join-Path $qd 'qa-made-up.quarantine'; [IO.File]::WriteAllText($qf,'made up by QA')
     foreach($press in '7','6'){
         $p=Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -ArgumentList '--uninstall' -PassThru; $script:Pids=@($p.Id); $q=Wait-Box 'Uninstall YUMRAM' 60; if(-not $q){ throw 'the uninstall asked nothing' }
-        $t=Get-BoxText $q; Save-Screen "uninstall-$Ver-$press"; Push-Late $q $press; Start-Sleep 3
+        $t=''; for($k=0;$k -lt 10 -and -not $t;$k++){ $t=Get-BoxText $q; if(-not $t){ Start-Sleep 1 } }; if(-not $t){ throw 'NO RESULT: the question could not be read' }; Save-Screen "uninstall-$Ver-$press"; Push-Late $q $press; Start-Sleep 3
         for($i=0;$i -lt 40 -and -not $p.HasExited;$i++){ $m=Find-Box 'Uninstall YUMRAM'; if($m){ Say ('UNINST {0}: afterwards it says "{1}"' -f $Ver,(Get-BoxText $m)); try{ Push-Box $m '2' }catch{ Push-Box $m '1' } }; Start-Sleep 2 }; Start-Sleep 5
         $there=Test-Path -LiteralPath (Join-Path $dir 'App\YUMRAM.ps1'); $qThere=Test-Path -LiteralPath $qf; $rest=$(if(Test-Path -LiteralPath $dir){ (@(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object { $_.Name }) -join ', ') }else{ 'the folder is gone' })   # not $file: that is the parameter $File, a text
         if($press -eq '7'){ Say ('UNINST {0}: it asks "{1}"; after No: YUMRAM there {2}, the quarantined file there {3}' -f $Ver,$t,$there,$qThere); $no=$there -and $qThere; $told=($t -match '1 file in YUMRAM''s quarantine is deleted for good' -and $t -match 'choose No and put it back'); if(-not $no){ throw 'No did not leave everything as it was' } }
@@ -117,6 +117,7 @@ try{
     if($Do -eq 'Setup'){
         foreach($r in @(@('5.29.0',$old),@('new',$Setup))){ $ver=$r[0];$file=$r[1]; Invoke-Case 'SETUP' $ver { Test-SetupWin $ver $file } }
     }elseif($Do -eq 'Uninst'){
+        Install-Qa $old; Set-Config; Start-Yum   # YUMRAM's own window first: without it the reader saw no text in the questions (runs 51472258157 to 51474412858)
         foreach($r in @(@('5.29.0',$old),@('new',$Setup))){ $ver=$r[0];$file=$r[1]; Invoke-Case 'UNINST' $ver { Test-Uninst $ver $file } }
     }else{
         $vhd=Join-Path $env:RUNNER_TEMP 'qa-wipe.vhdx'; $dp=Join-Path $Out 'dp.txt'
