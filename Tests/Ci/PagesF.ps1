@@ -32,6 +32,8 @@ $d=Join-Path $Out 'pub'; $o=Invoke-Native { gh release download $Tag --repo bmjs
 $old=Join-Path $d $n; if((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $sha){ throw 'not the published file' }
 $new=([IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE 'app293\VERSION'))).Trim()
 $dir='C:\QaTools\YUMRAM'; $second=Join-Path $env:LOCALAPPDATA 'Programs\YUMRAM'
+# A question that has just opened may not take a press yet: try again for a few seconds.
+function Push-Late($Box,[string]$Id){ for($k=1;;$k++){ try{ Push-Box $Box $Id; return }catch{ if($k -ge 8){ throw }; Start-Sleep 1 } } }
 function Get-Ver([string]$In){ $f=Join-Path $In 'VERSION'; if(Test-Path -LiteralPath $f){ return ([IO.File]::ReadAllText($f)).Trim() }; return 'none' }
 
 # ---------------------------------------------------------------- the setup window (WinForms), driven as in Engineering's SetupWindowFirstStart.ps1
@@ -58,7 +60,7 @@ function Test-SetupWin([string]$Ver,[string]$File){
         if($Ver -ne '5.29.0'){
             Result 'SETUP-84-folder' ($offered -eq $dir -and $texts -match 'YUMRAM is already here and will be updated') ('the window offers the folder where YUMRAM is: {0}, and says that it will be updated: {1}' -f ($offered -eq $dir),($texts -match 'already here and will be updated'))
             Set-PathText $w $second; Push-Win $w 'Install'; $q=$null; for($i=0;$i -lt 60 -and -not $q;$i++){ Start-Sleep -Milliseconds 500; $q=Find-Box 'YUMRAM Setup' }
-            if(-not $q){ Save-Screen "setup-$Ver-noquestion"; throw 'no question before a second copy' }; $t=Get-BoxText $q; Save-Screen "setup-$Ver-2"; Push-Box $q '7'; Start-Sleep 4
+            if(-not $q){ Save-Screen "setup-$Ver-noquestion"; throw 'no question before a second copy' }; $t=Get-BoxText $q; Save-Screen "setup-$Ver-2"; Push-Late $q '7'; Start-Sleep 4
             Result 'SETUP-84-second' ($t -match 'already installed in' -and $t -match 'second copy' -and -not (Test-Path -LiteralPath $second)) ('another folder: it asks "{0}"; after No there is a second copy: {1}' -f $t,(Test-Path -LiteralPath $second))
             Set-PathText $w $dir
         }
@@ -76,7 +78,7 @@ function Test-Uninst([string]$Ver,[string]$File){
     Stop-Yum; Install-Qa $File; $qd=Join-Path $dir 'clamav\quarantine'; New-Item -ItemType Directory -Path $qd -Force | Out-Null; $qf=Join-Path $qd 'qa-made-up.quarantine'; [IO.File]::WriteAllText($qf,'made up by QA')
     foreach($press in '7','6'){
         $p=Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -ArgumentList '--uninstall' -PassThru; $script:Pids=@($p.Id); $q=Wait-Box 'Uninstall YUMRAM' 60; if(-not $q){ throw 'the uninstall asked nothing' }
-        $t=Get-BoxText $q; Save-Screen "uninstall-$Ver-$press"; Push-Box $q $press; Start-Sleep 3
+        $t=Get-BoxText $q; Save-Screen "uninstall-$Ver-$press"; Push-Late $q $press; Start-Sleep 3
         for($i=0;$i -lt 40 -and -not $p.HasExited;$i++){ $m=Find-Box 'Uninstall YUMRAM'; if($m){ Say ('UNINST {0}: afterwards it says "{1}"' -f $Ver,(Get-BoxText $m)); try{ Push-Box $m '2' }catch{ Push-Box $m '1' } }; Start-Sleep 2 }; Start-Sleep 5
         $there=Test-Path -LiteralPath (Join-Path $dir 'App\YUMRAM.ps1'); $qThere=Test-Path -LiteralPath $qf; $rest=$(if(Test-Path -LiteralPath $dir){ (@(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object { $_.Name }) -join ', ') }else{ 'the folder is gone' })   # not $file: that is the parameter $File, a text
         if($press -eq '7'){ Say ('UNINST {0}: it asks "{1}"; after No: YUMRAM there {2}, the quarantined file there {3}' -f $Ver,$t,$there,$qThere); $no=$there -and $qThere; $told=($t -match '1 file in YUMRAM''s quarantine is deleted for good' -and $t -match 'choose No and put it back'); if(-not $no){ throw 'No did not leave everything as it was' } }
@@ -87,7 +89,8 @@ function Test-Uninst([string]$Ver,[string]$File){
 # ---------------------------------------------------------------- closing during a wipe
 $fill='Q:\EFSTMPWP'
 function Get-Free{ [int]((New-Object IO.DriveInfo 'Q').AvailableFreeSpace/1MB) }
-function Get-Wipers{ return @(Get-CimInstance Win32_Process -Filter "Name='cipher.exe'") }
+function Get-Wipers{   # one process alone has no Count in Windows PowerShell: always count @(Get-Wipers)
+    return @(Get-CimInstance Win32_Process -Filter "Name='cipher.exe'") }
 function Close-Main{ [void][Qa.Msg]::Post([IntPtr]$script:Win.Current.NativeWindowHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero) }   # what the X does
 function Test-Wipe([string]$Ver,[string]$File){
     Stop-Yum; Get-Wipers | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 5; if(Test-Path -LiteralPath $fill){ Remove-Item -LiteralPath $fill -Recurse -Force }
@@ -96,15 +99,15 @@ function Test-Wipe([string]$Ver,[string]$File){
     if(-not $q){   # several drives: a menu, only the entry of Q: is pressed
         $mi=$null; foreach($r in @($AE::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition))){ if($script:Pids -notcontains $r.Current.ProcessId){ continue }; foreach($m in @($r.FindAll($TS::Descendants,(New-Cond $AE::ControlTypeProperty $CT::MenuItem)))){ $nm=[string]$m.Current.Name; Say ('WIPE {0}: in the menu "{1}"' -f $Ver,$nm); if($nm -cmatch '^Q:' ){ $mi=$m } } }
         if(-not $mi){ throw 'the drive Q: is not in the menu' }; Invoke-El $mi; $q=Wait-Box $title 20 }
-    if(-not $q){ throw 'no question before the wipe' }; $t=Get-BoxText $q; if($t -cnotmatch 'free space on Q:'){ try{ Push-Box $q '2' }catch{}; throw "not the test drive: $t" }
-    Push-Box $q '1'; $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt 120 -and $free0-(Get-Free) -lt 1500){ Start-Sleep -Milliseconds 200 }
-    if(-not (Get-Wipers).Count){ throw 'the wipe is not running' }; Say ('WIPE {0}: runs since {1:N0} s; free {2} MB of {3}' -f $Ver,$sw.Elapsed.TotalSeconds,(Get-Free),$free0)
+    if(-not $q){ throw 'no question before the wipe' }; $t=Get-BoxText $q; if($t -cnotmatch 'free space on Q:'){ try{ Push-Late $q '2' }catch{}; throw "not the test drive: $t" }
+    Push-Late $q '1'; $sw=[Diagnostics.Stopwatch]::StartNew(); while($sw.Elapsed.TotalSeconds -lt 120 -and $free0-(Get-Free) -lt 1500){ Start-Sleep -Milliseconds 200 }
+    if(-not @(Get-Wipers).Count){ throw 'the wipe is not running' }; Say ('WIPE {0}: runs since {1:N0} s; free {2} MB of {3}' -f $Ver,$sw.Elapsed.TotalSeconds,(Get-Free),$free0)
     Close-Main; $q=Wait-Box $title 12
     if($q){
-        $t=Get-BoxText $q; Save-Screen "wipe-$Ver-question"; Push-Box $q '7'; Start-Sleep 4; $open=@(Get-YumProcs $dir).Count -gt 0; $goes=(Get-Wipers).Count -gt 0; Say ('WIPE {0}: closing asks "{1}"; after No: YUMRAM open {2}, wipe goes on {3}' -f $Ver,$t,$open,$goes)
+        $t=Get-BoxText $q; Save-Screen "wipe-$Ver-question"; Push-Late $q '7'; Start-Sleep 4; $open=@(Get-YumProcs $dir).Count -gt 0; $goes=@(Get-Wipers).Count -gt 0; Say ('WIPE {0}: closing asks "{1}"; after No: YUMRAM open {2}, wipe goes on {3}' -f $Ver,$t,$open,$goes)
         if(-not $goes){ throw 'the wipe had ended by itself before the second try' }
-        Close-Main; $q=Wait-Box $title 12; if(-not $q){ throw 'the second try asked nothing' }; Push-Box $q '6' }
-    for($i=0;$i -lt 40 -and @(Get-YumProcs $dir).Count;$i++){ Start-Sleep 1 }; Start-Sleep 5; $shut=@(Get-YumProcs $dir).Count -eq 0; $left=(Get-Wipers).Count; $free1=Get-Free; $there=Test-Path -LiteralPath $fill; Save-Screen "wipe-$Ver-end"
+        Close-Main; $q=Wait-Box $title 12; if(-not $q){ throw 'the second try asked nothing' }; Push-Late $q '6' }
+    for($i=0;$i -lt 40 -and @(Get-YumProcs $dir).Count;$i++){ Start-Sleep 1 }; Start-Sleep 5; $shut=@(Get-YumProcs $dir).Count -eq 0; $left=@(Get-Wipers).Count; $free1=Get-Free; $there=Test-Path -LiteralPath $fill; Save-Screen "wipe-$Ver-end"
     if(-not $shut){ throw 'YUMRAM did not close' }
     $txt=('YUMRAM is closed; the wipe''s program still runs: {0}; its folder is there: {1}; free {2} MB, before {3} MB' -f ($left -gt 0),$there,$free1,$free0)
     Assert-Fix $Ver 'WIPE-80-ask' ([bool]$t -and $t -match 'still wiping the free space on Q:' -and $open -and $goes) ('it asks before closing: {0}; No keeps both going: {1}' -f ($t -match 'still wiping'),($open -and $goes))
