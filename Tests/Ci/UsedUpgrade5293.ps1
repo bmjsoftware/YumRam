@@ -75,7 +75,13 @@ if($Step -eq 'damaged'){
     $f=[IO.File]::ReadAllText($facts) | ConvertFrom-Json; $q=[string]$f.QFolder
     function Set-Old([switch]$BothCut){ foreach($x in [IO.Directory]::GetFiles($q)){ [IO.File]::Delete($x) }; foreach($x in [IO.Directory]::GetFiles($qCopy)){ [IO.File]::Copy($x,(Join-Path $q ([IO.Path]::GetFileName($x)))) }; Set-Half (Join-Path $q 'index.json'); if($BothCut){ Set-Half (Join-Path $q 'index.json.bak') } }
     Add 'one' { if([IO.File]::Exists($note)){ [IO.File]::Delete($note) }; Set-Old; $l=@(Get-YumQuarantine); $m='not listed'; $h=''; if($l.Count -eq 1 -and [string]$l[0].Original -eq $note){ $m=[string](Restore-YumFromQuarantine -Id $l[0].Id).Message; if([IO.File]::Exists($note)){ $h=(Get-FileHash -LiteralPath $note -Algorithm SHA256).Hash } }; ($h -eq $f.NoteHash); ('list damaged, its copy whole: listed {0}, put back whole {1} ({2})' -f $l.Count,($h -eq $f.NoteHash),$m) }
-    Add 'two' { Set-Old -BothCut; $l=@(Get-YumQuarantine); $h=''; $can=''; if($l.Count -eq 1){ $h=[string]$l[0].Sha256; $can=[string](Restore-YumFromQuarantine -Id $l[0].Id).Message }; $there=@([IO.Directory]::GetFiles($q,'*.quarantine')).Count; ($l.Count -eq 1 -and $h -eq $f.NoteHash -and $there -eq 1 -and $can -match 'not known'); ('list and copy damaged: listed {0}, content whole {1}, file kept {2}; put back says "{3}"' -f $l.Count,($h -eq $f.NoteHash),($there -eq 1),$can) }
+    # Nothing is lost either way: YUMRAM puts the file back whole (beside the one that is there, under a name of its own), or, where
+    # it can't find out where the file was, it keeps it and says so.
+    Add 'two' { Set-Old -BothCut; $l=@(Get-YumQuarantine); $h=''; $can=''; $back=''; $bh=''
+        if($l.Count -eq 1){ $h=[string]$l[0].Sha256; $can=[string](Restore-YumFromQuarantine -Id $l[0].Id).Message; if($can -match '^Put back: (.+?)\s*$'){ $back=$Matches[1]; if([IO.File]::Exists($back)){ $bh=(Get-FileHash -LiteralPath $back -Algorithm SHA256).Hash; if($back -ne $note){ [IO.File]::Delete($back) } } } }
+        $there=@([IO.Directory]::GetFiles($q,'*.quarantine')).Count
+        ($l.Count -eq 1 -and $h -eq $f.NoteHash -and (($back -and $bh -eq $f.NoteHash) -or (-not $back -and $there -eq 1 -and $can -match 'not known')))
+        ('list and copy damaged: listed {0}, content whole {1}; put back says "{2}"; the file put back is whole {3}; still kept by YUMRAM {4}' -f $l.Count,($h -eq $f.NoteHash),$can,$(if($back){ $bh -eq $f.NoteHash }else{ 'nothing was put back' }),($there -eq 1)) }
     Set-Old -BothCut   # the next start finds it like this
     [IO.File]::WriteAllText((Join-Path $Out 'damaged.json'),(ConvertTo-Json -InputObject $o.ToArray() -Depth 3)); exit 0
 }
