@@ -171,11 +171,13 @@ function Test-Seen($Rec,$Try){ return @($Rec.Sent | Where-Object { $_.To -eq $Tr
 # ---- two ports that are free right now, for IPv4 and IPv6. Windows keeps some blocks of ports for itself, and a VPN file with one of
 # those can't connect (Q-134, a test of its own). QA: the numbers go into the log; without two free ones there is no result.
 function Get-FreePorts{
+    # Below 49152: Windows hands out the ports above that to other programs, also while a tunnel is off for a moment (run
+    # 51529967410: the server's port was taken in the 70 s it was off, so it could not come back).
     $got=@(); $held=@()
     try{
         for($i=0;$i -lt 40 -and $got.Count -lt 2;$i++){
-            $x=$null; $y=$null
-            try{ $x=New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]::Any),0); $held+=$x; $p=([Net.IPEndPoint]$x.Client.LocalEndPoint).Port; $y=New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]::IPv6Any),$p); $held+=$y; $got+=$p }catch{}
+            $x=$null; $y=$null; $p=Get-Random -Minimum 20000 -Maximum 40000; if($got -contains $p){ continue }
+            try{ $x=New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]::Any),$p); $held+=$x; $y=New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]::IPv6Any),$p); $held+=$y; $got+=$p }catch{}
         }
     }finally{ foreach($h in $held){ $h.Close() } }
     return $got
