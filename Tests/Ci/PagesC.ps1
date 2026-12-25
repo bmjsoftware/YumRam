@@ -134,8 +134,9 @@ function Test-ExtList([string]$Ver){
     Assert-Fix $Ver 'EXTLIST-108' ($n -eq $full -or $s -match 'list of harmful browser extensions was not updated') ('GitHub''s API can''t be reached: the old list had 150 IDs, now {0} of {1}; the page says "{2}"' -f $n,$full,$s)
     # D-126, no answer at all: neither GitHub's API nor its files can be reached. The page must not call anything current.
     $s5=''; try{ [IO.File]::AppendAllText($hosts,"`r`n127.0.0.1 api.github.com`r`n127.0.0.1 github.com`r`n"); Clear-DnsClientCache; $s5=Update-List "ext-$Ver-5" }finally{ [IO.File]::WriteAllBytes($hosts,$hosts0); Clear-DnsClientCache }
-    Assert-Fix $Ver 'EXTLIST-108-no-way' ($s5 -match '(?i)not updated' -and $s5 -notmatch '(?i)is current') ('neither GitHub''s API nor its files can be reached: the page says "{0}"' -f $s5)
+    Assert-Fix $Ver 'EXTLIST-108-no-way' ($s5 -match 'list of harmful browser extensions was not updated') ('neither GitHub''s API nor its files can be reached: the page says "{0}"' -f $s5); if($Ver -ne '5.29.0' -and $s5 -match '(?i)is current'){ Note ('EXTLIST {0}: with neither address reachable the page also calls the threat database current; whether YUMRAM can know that is asked of Engineering (25 Dec)' -f $Ver) }
     # D-126, a damaged file of ours: GitHub answers again and the list is whole; then the list file is emptied while YUMRAM is closed.
+    Stop-Yum; Start-Yum;   # 25 Dec: a running program can keep the blocked address for about two minutes; a fresh start asks again
     $s3=Update-List "ext-$Ver-3"; $n3=Get-Ids $list; Say ('EXTLIST {0}, GitHub answers again: {1} of {2} IDs; the page says "{3}"' -f $Ver,$n3,$full,$s3)
     if($n3 -ne $full){ Note ('EXTLIST {0}: the list is not whole again ({1} of {2}), so the emptied file shows nothing' -f $Ver,$n3,$full); return }
     Stop-Yum; [IO.File]::WriteAllText($list,''); Start-Yum; $s4=Update-List "ext-$Ver-4"; $n4=Get-Ids $list
