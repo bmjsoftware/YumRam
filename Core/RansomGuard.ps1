@@ -163,11 +163,33 @@ function Test-YumRansomReady {
     # -Press: this is a new press, so before that the second starts again. Once they work they do until something else is in front.
     param([hashtable]$St,[switch]$Press)
     if(-not $St.Active){ return $false }
+    if(-not (Update-YumRansomInFront -St $St)){ return $false }   # 5.29.3: Windows says another program is in front
     if($St.Ready){ return $true }
     $now=$St.Watch.ElapsedMilliseconds+[long]$St.Shift
     if(($now-[long]$St.Since) -ge 1000){ $St.Ready=$true; return $true }
     if($Press){ $St.Since=$now }
     return $false
+}
+function Test-YumRansomInFront {
+    # 5.29.3: "in front" is what Windows says at this moment, not what the window was told when it was shown: a window shown
+    # while another program has the keyboard is told it is active without ever being in front. Without a handle, or when
+    # Windows can't be asked, the window's own word counts as before, so the question can always be answered.
+    param([hashtable]$St)
+    if($St.ContainsKey('FrontCheck') -and $St.FrontCheck){ return [bool](& $St.FrontCheck) }
+    if(-not $St.ContainsKey('Hwnd') -or [IntPtr]$St.Hwnd -eq [IntPtr]::Zero){ return $true }
+    try{ return ([YumRamNative]::GetForegroundWindow() -eq [IntPtr]$St.Hwnd) }catch{ return $true }
+}
+function Update-YumRansomInFront {
+    # Coming to the front starts the second anew, also when a press is what brought the window there. Looked at four times
+    # a second and at every press.
+    param([hashtable]$St)
+    if(-not ($St.ContainsKey('FrontCheck') -and $St.FrontCheck) -and (-not $St.ContainsKey('Hwnd') -or [IntPtr]$St.Hwnd -eq [IntPtr]::Zero)){ return $true }   # no handle yet: nothing to ask Windows about, the window's own word counts
+    $f=Test-YumRansomInFront -St $St
+    $was=$(if($St.ContainsKey('InFront')){ [bool]$St.InFront }else{ $f })
+    if($f -and -not $was){ $St.Since=$St.Watch.ElapsedMilliseconds+[long]$St.Shift; $St.Ready=$false }
+    if(-not $f){ $St.Ready=$false }
+    $St.InFront=$f
+    return $f
 }
 function Set-YumRansomActive {
     param([hashtable]$St,[bool]$Active)
@@ -211,7 +233,7 @@ function New-YumRansomWindow {
 "@
     try{ Initialize-YumTheme }catch{}
     $w=[Windows.Markup.XamlReader]::Parse($xaml); $w.MaxHeight=[System.Windows.SystemParameters]::WorkArea.Height
-    $st=@{Incident=$Incident;Window=$w;Watch=[Diagnostics.Stopwatch]::StartNew();Shift=0;Since=0;Active=$false;Ready=$false;Press=$false;PressOk=$false;Answered=$false;Ending=$false;NonePaused=$false;AlarmText='';WasFull=$false;Front=$null}
+    $st=@{Incident=$Incident;Window=$w;Watch=[Diagnostics.Stopwatch]::StartNew();Shift=0;Since=0;Active=$false;Ready=$false;Press=$false;PressOk=$false;Answered=$false;Ending=$false;NonePaused=$false;AlarmText='';WasFull=$false;Front=$null;Hwnd=[IntPtr]::Zero;InFront=$false;FrontWatch=$null}
     $w.Tag=$st
     $text=@([pscustomobject]@{Style='Heading';Runs=@(,@($Question.Heading,$true))})
     if($Question.Path){ $text+=[pscustomobject]@{Style='Muted';Runs=@(,@($Question.Path,$false))} }
@@ -239,13 +261,14 @@ function New-YumRansomWindow {
     $w.Add_SourceInitialized({param($s,$e)
         try{ Set-YumWindowLook -Window $s }catch{}
         try{
-            $h=(New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle; [YumFlashNative]::HideClose($h)
+            $h=(New-Object System.Windows.Interop.WindowInteropHelper($s)).Handle; $s.Tag.Hwnd=$h; [YumFlashNative]::HideClose($h)
             # Signing out or shutting down is never held up: the program stays paused and is asked about at the next start.
             [System.Windows.Interop.HwndSource]::FromHwnd($h).AddHook([System.Windows.Interop.HwndSourceHook]{ param($h,$msg,$wp,$lp,[ref]$handled) if($msg -eq 0x11 -or $msg -eq 0x16){ try{ $script:Yum['RansomWindow'].Tag.Ending=($msg -eq 0x11 -or $wp -ne [IntPtr]::Zero) }catch{} }; [IntPtr]::Zero })
         }catch{ try{ Write-YumLogException -Context 'Ransomware question window' -Exception $_.Exception }catch{} }
     })
     $w.Add_Closing({param($s,$e) $st=$s.Tag; if(-not $st.Answered -and -not $st.Ending -and -not [bool]$script:Yum['ExitRequested']){ $e.Cancel=$true } })   # closing is no answer
-    $w.Add_Closed({param($s,$e) if($s.Tag.Front){ $s.Tag.Front.Stop() }; if([object]::ReferenceEquals($script:Yum['RansomWindow'],$s)){ $script:Yum['RansomWindow']=$null; $script:Yum['RansomDialogOpen']=$false } })
+    $w.Add_Loaded({param($s,$e) try{ $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(250); $t.Tag=$s.Tag; $t.Add_Tick({param($x,$y) try{ [void](Update-YumRansomInFront -St $x.Tag) }catch{} }); $s.Tag.FrontWatch=$t; $t.Start() }catch{} })
+    $w.Add_Closed({param($s,$e) if($s.Tag.Front){ $s.Tag.Front.Stop() }; if($s.Tag.FrontWatch){ $s.Tag.FrontWatch.Stop() }; if([object]::ReferenceEquals($script:Yum['RansomWindow'],$s)){ $script:Yum['RansomWindow']=$null; $script:Yum['RansomDialogOpen']=$false } })
     return $w
 }
 
