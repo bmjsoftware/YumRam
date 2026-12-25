@@ -287,7 +287,7 @@ FileGuardTest | UI/Xaml/Security.xaml | Known malware goes straight to quarantin
 PromisesKeptTest | UI/Xaml/Security.xaml | When the last scan is a week old, YUMRAM runs a quick scan in the background - only on mains power, never while you play.
 ProcessRightsTest [The button says what is left out.] | UI/Xaml/Security.xaml | Windows' sign-in program, protected programs and those of other accounts are left out, so harmful code that is only in their memory is not found.
 PromiseNetworkTest | UI/Xaml/Settings.xaml | Asks GitHub for the latest release; nothing about you or your PC is sent.
-no promise | UI/Xaml/Settings.xaml | Below this nothing is changed.
+SettingsSavedWordsTest [With 70 in the box and a game in front: at 50.] | UI/Xaml/Settings.xaml | While a game is in front, it steps in at 50 at the latest.
 PromiseTrimTest | UI/Xaml/Settings.xaml | By itself it never takes memory from Windows, security software, drivers, your game or the app you are using.
 OnlinePlacesTest | UI/Xaml/Settings.xaml | a few by themselves, such as the checks for updates, and others only when you use them.
 PromiseAskTest | UI/Xaml/Settings.xaml | Never - start without administrator

@@ -467,7 +467,7 @@
           <TextBlock Text="When CPU care steps in" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text="The whole PC is at least (%)" Style="{StaticResource RowLabel}"/><TextBlock Text="Total CPU use. Below this nothing is changed. Default 70." Style="{StaticResource RowHint}"/></StackPanel>
+              <StackPanel><TextBlock Text="The whole PC is at least (%)" Style="{StaticResource RowLabel}"/><TextBlock Text="Total CPU use from which YUMRAM steps in. Default 70. While a game is in front, it steps in at 50 at the latest." Style="{StaticResource RowHint}"/></StackPanel>
               <TextBox x:Name="CpuSystemPercent" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="CPU care: whole PC percent"/></Grid>
             <Grid Style="{StaticResource Row}" Margin="0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="...and one background program uses at least (%)" Style="{StaticResource RowLabel}"/><TextBlock Text="Share of all CPU cores, for 2 seconds in a row. Default 10." Style="{StaticResource RowHint}"/></StackPanel>

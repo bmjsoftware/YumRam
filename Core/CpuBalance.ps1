@@ -429,6 +429,14 @@ function Get-YumCpuBalanceHeld {
     return ,$a
 }
 
+function Get-YumCpuBusyAt {
+    # 5.29.3 (line 42): the total CPU use from which CPU care steps in. The person's setting - but while a game is in
+    # front, 50 % at the latest (5.15.2). Settings says exactly this. Tested.
+    param([double]$SystemPercent,[bool]$Gaming)
+    if($Gaming){ return [math]::Min($SystemPercent,50.0) }
+    return $SystemPercent
+}
+
 function Invoke-YumCpuBalanceTick {
     $st=Get-YumCpuBalanceState
     $cfg=Get-YumCpuBalanceSettings
@@ -523,7 +531,7 @@ function Invoke-YumCpuBalanceTick {
     # Focused re-test (7 passes, heavy test game vs a saturating load): in every run where CPU care did nothing
     # (game at ~8 FPS instead of 90-113), the whole PC measured 50-55 % - just under the 70 % trigger - while
     # the game was starved to 6 % CPU. YUMRAM's reading itself matched Windows' counters.
-    $busyAt=if($gamingNow){[math]::Min([double]$cfg.SystemPercent,50.0)}else{[double]$cfg.SystemPercent}
+    $busyAt=Get-YumCpuBusyAt -SystemPercent ([double]$cfg.SystemPercent) -Gaming ([bool]$gamingNow)
     $st['BusyAt']=$busyAt
 
     # 1) Restore: exited, now foreground/same app, calm, or the PC is no longer busy.

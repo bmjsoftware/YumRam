@@ -19,6 +19,16 @@ function Show-YumMessage {
     ) | Out-Null
 }
 
+function Get-YumSettingsSavedText {
+    # 5.29.3 (line 42): what Settings says after Apply. When the administrator choice was refused or failed, everything
+    # else is saved - and the message says so, in the colour of a warning, instead of "saved and applied". Tested.
+    param([bool]$ThemeWaits,[bool]$Restarted,[bool]$AdminChoiceFailed)
+    $more=$(if($ThemeWaits){' The new theme shows after a restart.'}else{''})+$(if($Restarted){' Monitoring restarted with the new sampling intervals.'}else{''})
+    if($AdminChoiceFailed){ return [pscustomobject]@{Text=('Saved, except the administrator choice. The reason is next to it.'+$more);Warning=$true} }
+    if($ThemeWaits){ return [pscustomobject]@{Text=('Settings saved.'+$more);Warning=$false} }
+    return [pscustomobject]@{Text=('Settings saved and applied.'+$more);Warning=$false}
+}
+
 function New-YumConfirmOptionWindow {
     # The window of Show-YumConfirmOption, not shown yet.
     param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning,[switch]$DefaultCancel,[switch]$PlainOk)   # 5.28.7: no -Option = a plain two-button question; 5.29.3: -DefaultCancel = Enter alone never says yes, -PlainOk = the go-ahead button isn't the coloured one
@@ -1053,12 +1063,13 @@ function Show-YumSettings {
                 if($null -ne $u.UpdateAutoInstall){Update-YumConfigValue -Name UpdateAutoInstall -Value ([bool]$u.UpdateAutoInstall.IsChecked)}
                 # 5.28.5: the administrator task is set up again only when this choice changed (or the task is missing) -
                 # every Apply used to re-register it, a few seconds of frozen window each time.
+                $adminChoiceFailed=$false   # 5.29.3 (line 42): then the message below doesn't say "saved and applied"
                 if($null -ne $u.ElevationMode -and $null -ne $u.ElevationMode.SelectedItem -and ([string]$u.ElevationMode.SelectedItem.Tag -ne [string]$script:Yum.Config['ElevationMode'] -or [bool]$u.StartWithWindows.IsChecked -ne [bool]$script:Yum.Config['StartWithWindows'] -or ([string]$u.ElevationMode.SelectedItem.Tag -eq 'NoPrompt' -and $null -eq (Get-YumElevatedTask)))){
                     $r=Set-YumElevationChoice -Mode ([string]$u.ElevationMode.SelectedItem.Tag) -StartWithWindows ([bool]$u.StartWithWindows.IsChecked)
                     $u.ElevationHint.Text=[string]$r.Message
                     # 5.15.2: an administrator choice that needs admin rights no longer blocks every other setting
                     # (Apply used to stop here and save nothing else). Say so next to the choice and carry on.
-                    if(-not $r.Success){ try{ $u.ElevationHint.Foreground=$u.ElevationHint.TryFindResource('Warning'); Show-YumToast -Kind 'Warn' -Text ([string]$r.Message) }catch{} }
+                    if(-not $r.Success){ $adminChoiceFailed=$true; try{ $u.ElevationHint.Foreground=$u.ElevationHint.TryFindResource('Warning'); Show-YumToast -Kind 'Warn' -Text ([string]$r.Message) }catch{} }
                     try{ Update-YumElevationRestartButton -Ui $u }catch{}
                 }
                 if($null -ne $u.CpuBalanceEnabled){
@@ -1092,7 +1103,7 @@ function Show-YumSettings {
                 $restarted=$false
                 if($timingNow -ne [string]$sender.Tag.TimingAtOpen -and $null -ne $script:Yum.TelemetryTimer){try{Stop-YumMonitoring;Start-YumMonitoring;$restarted=$true}catch{Write-YumLogException -Context 'Monitoring restart after settings failed' -Exception $_.Exception}}
                 $sender.Tag.TimingAtOpen=$timingNow
-                $sender.Tag.Snapshot=Get-YumSettingsSnapshot -Ui $u;Update-YumSettingsUnsaved -State $sender.Tag;try{$u.Validation.Foreground=$u.Validation.TryFindResource('Success')}catch{};$u.Validation.Text=if($th['Wait']){'Settings saved. The new theme shows after a restart.'+$(if($restarted){' Monitoring restarted with the new sampling intervals.'}else{''})}elseif($restarted){'Settings saved and applied. Monitoring restarted with the new sampling intervals.'}else{'Settings saved and applied.'};Apply-YumUiConfig;try{Show-YumToast -Text ([string]$u.Validation.Text)}catch{}
+                $sender.Tag.Snapshot=Get-YumSettingsSnapshot -Ui $u;Update-YumSettingsUnsaved -State $sender.Tag;$saved42=Get-YumSettingsSavedText -ThemeWaits ([bool]$th['Wait']) -Restarted ([bool]$restarted) -AdminChoiceFailed ([bool]$adminChoiceFailed);try{$u.Validation.Foreground=$u.Validation.TryFindResource($(if($saved42.Warning){'Warning'}else{'Success'}))}catch{};$u.Validation.Text=[string]$saved42.Text;Apply-YumUiConfig;try{Show-YumToast -Text ([string]$u.Validation.Text)}catch{}
               }
               # 5.28.7: a new theme shows after a restart - ask once, after everything above is saved. GitHub #52: only when this
               # Apply changed the theme (after "Later", other settings are applied without asking again).
