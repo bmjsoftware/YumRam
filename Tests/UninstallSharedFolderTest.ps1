@@ -44,7 +44,9 @@ try{
     & $put 'README.md' '# YUMRAM'; & $put 'CHANGELOG.md' '# My own changes'; & $put 'LICENSE' 'GNU'; & $put 'VERSION' '5.29.3'; & $put 'YUMRAM.exe'
     $mine='Tools\mine.ps1','Tools\sub\mine.txt','Config\settings.ini','Core\notes.txt','UI\Xaml\mine.xaml','App\my app.txt','Launcher\games.lnk','dist\build.zip','Runtime\jre\java.dll','Runtime\TypeCache\other.dll','diagnostics\report.docx','work.tmp','photo.jpg','stats.json','history.json','state.json','clamav\mine.txt'
     foreach($rel in $mine){ & $put $rel 'mine' }
-    $call={ param([string]$Name,[object[]]$With) $own.GetMethod($Name,$any).Invoke($null,$With) }
+    # Windows PowerShell hands a list made with New-Object over in a wrapper that .NET's Invoke doesn't take: each value is
+    # unwrapped first (a for loop, so an array among the values stays one value).
+    $call={ param([string]$Name,[object[]]$With) $plain=New-Object object[] $With.Count; for($i=0;$i -lt $With.Count;$i++){ $v=$With[$i]; if($v -is [psobject]){ $v=$v.PSObject.BaseObject }; $plain[$i]=$v }; $own.GetMethod($Name,$any).Invoke($null,$plain) }
     $ours=New-Object Collections.Generic.List[string]; $others=New-Object Collections.Generic.List[string]
     $sort={ param($Brought,[bool]$Alone,[bool]$After) $ours.Clear(); $others.Clear(); [void](& $call 'Sort' @([string]$root,$Brought,[string[]]@(),[string[]]$programDirs,[string[]]$ownDirs,[string[]]$ownFiles,$Alone,$After,$ours,$others)) }
     $read=[YumZip.ProgramList]::Read([string[]]@($root)); Assert-That ($read.Contains('Core\Guard.ps1') -and $read.Contains('VERSION') -and $read.Count -eq ($list.Count+5)) ('The list is read: {0}' -f $read.Count)

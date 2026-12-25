@@ -76,7 +76,7 @@ try{
     Start-Sleep -Milliseconds 1200
     $newbad=Join-Path $watch 'new-download.bin'; [IO.File]::WriteAllBytes($newbad,$bytes)
     $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground
-    Assert-That ($script:Yum.ClamBg.Pending.Count -eq 1 -and $null -eq $script:Yum.ClamBg.Ps) 'A new file waits until it stops changing.'
+    Assert-That ($script:Yum.ClamBg.Pending.Count -eq 1 -and $null -eq $script:Yum.ClamBg.Ps) ('A new file waits until it stops changing. Waiting: {0}; job running: {1}.' -f $script:Yum.ClamBg.Pending.Count,$(if($null -eq $script:Yum.ClamBg.Ps){'none'}else{[string]$script:Yum.ClamBg.Op}))
     foreach($k in @($script:Yum.ClamBg.Pending.Keys)){ $script:Yum.ClamBg.Pending[$k].At=(Get-Date).AddSeconds(-10) }
     $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground
     # 5.27.9: another antivirus (GitHub's runner has Defender) can touch a brand-new file, which changes its time stamp -

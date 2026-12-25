@@ -139,7 +139,7 @@ try{
     Assert-That (-not (& $su 'StaysThere' @([string]$f,[int]60)) -and $sw.Elapsed.TotalSeconds -lt 30) 'The file goes: said at once, not after the minute.'
     [void]$job.EndInvoke($h); $job.Dispose()
     Assert-That (-not (& $su 'StaysThere' @([string]$f,[int]0))) 'A file that isn''t there is seen without waiting.'
-    $x=[IO.File]::ReadAllText("$repo\Launcher\YumramSetup.cs"); Assert-That ($x -match 'launch = true; int look = 60;' -and $x -match 'if \(!launch && !StaysThere\(' -and $x -match 'FileGone = 20;') 'A minute, only with /NoLaunch, and with its own exit code.'
+    $x=[IO.File]::ReadAllText("$repo\Launcher\YumramSetup.cs"); Assert-That ($x -match 'launch = true(, \w+ = \w+)*; int look = 60;' -and $x -match 'if \(!launch && !StaysThere\(' -and $x -match 'FileGone = 20;') 'A minute, only with /NoLaunch, and with its own exit code.'
 
     # Setup over such a folder: the new version goes in, and the kept version stays the whole old one, never the mix.
     if($env:GITHUB_ACTIONS){   # Install looks for an open YUMRAM first
