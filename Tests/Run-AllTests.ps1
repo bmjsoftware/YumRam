@@ -92,6 +92,7 @@ if($env:GITHUB_ACTIONS -eq 'true'){
         $fn=@($results | Where-Object Result -eq 'FAIL' | ForEach-Object { [string]$_.Test }); $pn=@($results | Where-Object Result -eq 'PASS*' | ForEach-Object { [string]$_.Test })
         for($i=0;$i -lt $fn.Count;$i+=12){ Write-Host ('::error title=Failed tests::{0}' -f (@($fn[$i..([math]::Min($i+11,$fn.Count-1))]) -join ', ')) }
         for($i=0;$i -lt $pn.Count;$i+=12){ Write-Host ('::warning title=Passed on a second run::{0}' -f (@($pn[$i..([math]::Min($i+11,$pn.Count-1))]) -join ', ')) }
+        foreach($f in @($results | Where-Object Result -eq 'FAIL' | Select-Object -First 8)){ Write-Host ('::error title={0}::{1}' -f [string]$f.Test,(([string]$f.Detail) -replace '[\r\n%]+',' ')) }
         Write-Host ('::notice title=Full run::{0} passed, {1} failed, {2} on a second run, {3} total' -f ($results.Count-$failed),$failed,$flaky,$results.Count)
     }catch{}
 }

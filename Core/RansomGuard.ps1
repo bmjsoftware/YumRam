@@ -155,7 +155,7 @@ function Set-YumRansomText {
         if($p.Style -eq 'Heading'){ $para.FontSize=18 }elseif($p.Style -eq 'Muted'){ try{ $para.Foreground=$Box.FindResource('TextMuted') }catch{} }
         $Box.Document.Blocks.Add($para)
     }
-    [System.Windows.Automation.AutomationProperties]::SetName($Box,$Name)
+    if($Name){ [System.Windows.Automation.AutomationProperties]::SetName($Box,$Name) }   # without a heading the box keeps the window's own name
 }
 
 function Test-YumRansomReady {
@@ -194,7 +194,7 @@ function New-YumRansomWindow {
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <DockPanel>
       <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="22" Foreground="{StaticResource Warning}" VerticalAlignment="Top" Margin="0,2,10,0"/>
-      <RichTextBox x:Name="Body" IsReadOnly="True" IsReadOnlyCaretVisible="True" IsUndoEnabled="False" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}" CaretBrush="{StaticResource Text}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" TabIndex="0"><FlowDocument PagePadding="0"/></RichTextBox>
+      <RichTextBox x:Name="Body" AutomationProperties.Name="YUMRAM ransomware guard" IsReadOnly="True" IsReadOnlyCaretVisible="True" IsUndoEnabled="False" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}" CaretBrush="{StaticResource Text}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" TabIndex="0"><FlowDocument PagePadding="0"/></RichTextBox>
     </DockPanel>
     <Border x:Name="AlarmBox" Grid.Row="1" Visibility="Collapsed" Margin="0,6,0,0" Padding="0,10,0,0" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
       <DockPanel>
@@ -362,7 +362,7 @@ function Show-YumRansomExitChoice {
         Title="YUMRAM ransomware guard" UseLayoutRounding="True" Width="560" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource UiFont}" FontSize="14">
   <StackPanel Margin="20,16,20,16">
-    <RichTextBox x:Name="Body" IsReadOnly="True" IsReadOnlyCaretVisible="True" IsUndoEnabled="False" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}" CaretBrush="{StaticResource Text}" Margin="0,0,0,8" TabIndex="0"><FlowDocument PagePadding="0"/></RichTextBox>
+    <RichTextBox x:Name="Body" AutomationProperties.Name="YUMRAM ransomware guard" IsReadOnly="True" IsReadOnlyCaretVisible="True" IsUndoEnabled="False" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}" CaretBrush="{StaticResource Text}" Margin="0,0,0,8" TabIndex="0"><FlowDocument PagePadding="0"/></RichTextBox>
     <WrapPanel HorizontalAlignment="Right">
       <Button x:Name="End" Content="End it" Style="{StaticResource GhostButton}" MinWidth="110" Margin="0,0,8,6"/>
       <Button x:Name="Resume" Content="Let it carry on" Style="{StaticResource GhostButton}" MinWidth="110" Margin="0,0,8,6"/>

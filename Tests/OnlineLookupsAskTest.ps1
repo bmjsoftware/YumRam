@@ -45,6 +45,6 @@ try{
     Assert-That ([bool]$script:Yum.Config['EnableOnlineResearch'] -and -not $script:Yum.Config.Contains('OnlineLookupsAsk')) 'New install, ticked in setup: on, not asked.'
     $c=@{EnableOnlineResearch=$true}; Set-YumOnlineLookupsCheck -Config $c -Existing $true; $c['EnableOnlineResearch']=$true; Set-YumOnlineLookupsCheck -Config $c -Existing $true; Assert-That ([bool]$c['EnableOnlineResearch']) 'Only once.'
     $mw=[IO.File]::ReadAllText((Join-Path $repo 'UI\MainWindow.ps1')); Assert-That ($mw.IndexOf('if(Request-YumOnlineLookupsAnswer){ return }') -gt $mw.IndexOf('function Update-YumNoticesUi')) 'The window asks it.'
-    $d=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1')); Assert-That ($d -match 'if\(\$DefaultCancel\)\{ \$ok\.IsDefault=\$false; \$no=\$w\.FindName\(''Cancel''\); \$no\.IsDefault=\$true') 'Enter presses "Leave it off".'
+    $d=[IO.File]::ReadAllText((Join-Path $repo 'UI\Dialogs.ps1')); Assert-That ($d -match 'if\(\$DefaultCancel\)\{(\s*#[^\n]*\n)*\s*\$ok\.IsDefault=\$false; \$no=\$w\.FindName\(''Cancel''\); \$no\.IsDefault=\$true') 'Enter presses "Leave it off".'
 }finally{ Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 'OnlineLookupsAskTest passed: online lookups that were on stay off until the person answers.'
