@@ -85,5 +85,15 @@ $results | Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host
 $failed=@($results | Where-Object Result -eq 'FAIL').Count
 $flaky=@($results | Where-Object Result -eq 'PASS*').Count
 if($flaky){ Write-Host ('{0} test(s) passed only on a second run (PASS*) - timing-sensitive, worth a look.' -f $flaky) }
+# On GitHub: the names of what failed, and of what passed only on a second run, as notes on the run's own page, so the
+# result can be read without opening the log.
+if($env:GITHUB_ACTIONS -eq 'true'){
+    try{
+        $fn=@($results | Where-Object Result -eq 'FAIL' | ForEach-Object { [string]$_.Test }); $pn=@($results | Where-Object Result -eq 'PASS*' | ForEach-Object { [string]$_.Test })
+        for($i=0;$i -lt $fn.Count;$i+=12){ Write-Host ('::error title=Failed tests::{0}' -f (@($fn[$i..([math]::Min($i+11,$fn.Count-1))]) -join ', ')) }
+        for($i=0;$i -lt $pn.Count;$i+=12){ Write-Host ('::warning title=Passed on a second run::{0}' -f (@($pn[$i..([math]::Min($i+11,$pn.Count-1))]) -join ', ')) }
+        Write-Host ('::notice title=Full run::{0} passed, {1} failed, {2} on a second run, {3} total' -f ($results.Count-$failed),$failed,$flaky,$results.Count)
+    }catch{}
+}
 Write-Host ('{0} passed, {1} failed, {2} total in {3:N0} s ({4} at a time).' -f ($results.Count-$failed),$failed,$results.Count,$allSw.Elapsed.TotalSeconds,$Parallel)
 exit $(if($failed -eq 0){0}else{1})
