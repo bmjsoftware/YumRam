@@ -99,12 +99,21 @@ function Send-KeysUntilAsked($P,[string]$NoteFile,[string]$Ver,[string]$FirstDec
         }
         # The stray click: the pointer is where an answer appears, and clicks keep coming. The question is on top but not in front, so the first click brings it to the front and presses in one go.
         $gw=$AE::RootElement.FindFirst($TS::Children,$byGuard); $ge=$gw.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'End')); $rc=$ge.Current.BoundingRectangle
+        $front0=''; try{ $t0=Get-TopWindow $AE::FocusedElement; if($t0){ $front0=[string]$t0.Current.Name } }catch{}
+        if($front0 -eq 'YUMRAM ransomware guard'){   # an alarm put the question in front by itself: a real click puts the test's own window in front again, as a person at work would have it
+            try{ $sw=$AE::RootElement.FindFirst($TS::Children,(New-Cond $AE::NameProperty 'QA keys go here')); if($sw){ $sr=$sw.Current.BoundingRectangle; $gr=$gw.Current.BoundingRectangle
+                foreach($pt in @(@(($sr.X+$sr.Width/2),($sr.Y+$sr.Height/2)),@(($sr.X+30),($sr.Y+$sr.Height/2)),@(($sr.X+$sr.Width-30),($sr.Y+$sr.Height/2)),@(($sr.X+$sr.Width/2),($sr.Y+$sr.Height-30)))){ $px=[int]$pt[0]; $py=[int]$pt[1]; if(-not ($px -ge $gr.X -and $px -le ($gr.X+$gr.Width) -and $py -ge $gr.Y -and $py -le ($gr.Y+$gr.Height))){ [void][QaIn.U]::SetCursorPos($px,$py); [QaIn.U]::mouse_event(2,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 60; [QaIn.U]::mouse_event(4,0,0,0,[IntPtr]::Zero); break } }
+                Start-Sleep -Milliseconds 1500 } }catch{}
+            try{ $t0=Get-TopWindow $AE::FocusedElement; if($t0){ $front0=[string]$t0.Current.Name } }catch{}
+        }
+        Say ('GUARD {0}: before the clicks the window in front is "{1}"' -f $Ver,$front0)
         [void][QaIn.U]::SetCursorPos([int]($rc.X+$rc.Width/2),[int]($rc.Y+$rc.Height/2)); for($c=0;$c -lt 14;$c++){ [QaIn.U]::mouse_event(2,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 60; [QaIn.U]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 160 }
         $nm=''; try{ $top=Get-TopWindow $AE::FocusedElement; if($top){ $nm=[string]$top.Current.Name } }catch{}
         $P.Refresh(); $still2=(-not $P.HasExited) -and (Test-Frozen $P); $open2=[bool]$AE::RootElement.FindFirst($TS::Children,$byGuard); Save-Screen "guard-$Ver-after-clicks"
         Say ('GUARD {0}: after the clicks the window in front is "{1}"; paused: {2}; question open: {3}' -f $Ver,$nm,$still2,$open2)
-        if($still2 -and $open2 -and $nm -ne 'YUMRAM ransomware guard'){ Note ('GUARD {0}: after 14 clicks on "End it" the question is not in front, so the clicks may not have reached it; nothing shown' -f $Ver) }
-        else{ Result 'GUARD-185-stray-click' ($still2 -and $open2) ('14 clicks, about 4 a second, on the answer "End it", the first one while the question was on top but not in front: the program is still paused and not ended: {0}; the question is still open: {1}' -f $still2,$open2) }
+        if($front0 -eq 'YUMRAM ransomware guard'){ Note ('GUARD {0}: the question was already in front before the clicks and the test could not put its own window in front, so the stray click is not shown here; paused after the clicks: {1}' -f $Ver,$still2) }
+        elseif($still2 -and $open2 -and $nm -ne 'YUMRAM ransomware guard'){ Note ('GUARD {0}: after 14 clicks on "End it" the question is not in front, so the clicks may not have reached it; nothing shown' -f $Ver) }
+        else{ Result 'GUARD-185-stray-click' ($still2 -and $open2) ('14 clicks, about 4 a second, on the answer "End it", the first one while "{2}" was in front and the question only on top: the program is still paused and not ended: {0}; the question is still open: {1}' -f $still2,$open2,$front0) }
     }
     else{ Note ('GUARD {0}: only {1} keys landed in the guard''s window while it was in front (window on the screen: {2}), so the stray-key case shows nothing here' -f $Ver,$inGuard,$isOpen) }
     try{ $script:Sink.Kill() }catch{}
