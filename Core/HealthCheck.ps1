@@ -144,16 +144,54 @@ function Get-YumDriveHealthItem {
     else{ New-YumHealthItem -NotMade 'Hardware' ('Drive health not known: {0}' -f $(if($dl){'{0} ({1})' -f $d.Name,$dl}else{$d.Name})) 'Info' $txt 'Windows can''t tell how healthy this drive is, so YUMRAM can''t either. Keep a backup of your files on another drive.' '' }
 }
 
+function Get-YumRestartPendingKind {
+    # 5.29.3 (line 206): WHO waits for the restart. 'Windows' = Windows' own updates; 'Program' = only files a program
+    # left for Windows to replace at the next start; '' = nothing waits. The two stand-in parameters are for the test.
+    param($WindowsWaits=$null,$Operations=$null)
+    if($null -eq $WindowsWaits){
+        $WindowsWaits=$false
+        foreach($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'){ if(Test-Path -LiteralPath $k){ $WindowsWaits=$true } }
+    }
+    if([bool]$WindowsWaits){ return 'Windows' }
+    if($null -eq $Operations){
+        $Operations=@(); try{ $Operations=@((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction Stop).PendingFileRenameOperations | Where-Object { $_ }) }catch{}
+    }
+    # Only files in Windows or Program Files count; deleting leftover Temp files at the next start is routine.
+    if(@(@($Operations) | Where-Object { [string]$_ -match '(?i)\\Windows\\|\\Program Files' }).Count){ return 'Program' }
+    return ''
+}
+function Get-YumRestartHealthItem {
+    # 5.29.3 (line 206): the Health check's line about restarting, from what waits and how long the PC has been on
+    # ($null = Windows didn't say). Nothing is returned when no line is needed. Tested.
+    param([string]$Kind,$Uptime)
+    # 5.28.8 (group 7, 1b): Restart now (asks first) on the line and on the page's warning bar.
+    if($Kind -eq 'Windows'){ return (New-YumHealthItem 'Windows' 'Windows needs a restart to finish installing updates' 'Warning' 'Windows installed updates that only take effect after a restart.' 'Restart when it suits you - until then some fixes are not active. Save your work first.' 'restart' | Set-YumHealthItemAction -Text 'Restart now') }
+    if($Kind -eq 'Program'){ return (New-YumHealthItem 'Windows' 'A restart is needed to finish an installation.' 'Warning' 'A program left files that Windows replaces at the next start.' 'Restart when it suits you. Save your work first.' 'restart' | Set-YumHealthItemAction -Text 'Restart now') }
+    if($null -eq $Uptime){ return (New-YumHealthItem 'Windows' 'Restart not checked' 'Info' 'Windows did not say how long this PC has been on.' 'Run the check again.' -NotMade) }
+    if($Uptime.TotalDays -gt 7){ return (New-YumHealthItem 'Windows' ('On for {0:N0} days without a restart' -f $Uptime.TotalDays) 'Info' 'Shutting down doesn''t always start Windows fresh. Restart does.' 'A restart now and then clears leaks and finishes updates.' '' 'Tip') }
+}
+function Get-YumRestartBarWords {
+    # 5.29.3 (line 206): the words of the Health page's restart bar follow the line: Windows' own updates, or a program's
+    # installation. Tested.
+    param([string]$Name)
+    if($Name -eq 'A restart is needed to finish an installation.'){ return [pscustomobject]@{Bold='A restart is needed';Text='to finish an installation.'} }
+    return [pscustomobject]@{Bold='Windows needs a restart';Text='to finish installing updates.'}
+}
+function Get-YumUpToDateText {
+    # 5.29.3 (line 206): "up to date" names the programs the person chose to skip, when one of them has a newer version.
+    param([int]$Skipped)
+    if($Skipped -gt 0){ return ('No newer versions found, apart from {0} you chose to skip.' -f $Skipped) }
+    return 'winget found no newer versions.'
+}
+function Get-YumBatteryNoReadingsItem {
+    # 5.29.3 (line 206): a battery is there (-Charge, from Get-YumBatteryChargeState) but Windows' battery report gave no
+    # readings. Said as not checked - never as nothing. No battery: no line.
+    param($Charge)
+    if($null -eq $Charge){ return }
+    return (New-YumHealthItem 'Hardware' 'Battery not checked' 'Info' 'Windows gave no readings for this battery.' '' '' -NotMade)
+}
 function Test-YumRestartPending {
-    foreach($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'){ if(Test-Path -LiteralPath $k){ return $true } }
-    # 5.27.0 (found while fixing the OpenOffice update): Windows also queues files to replace at the next start
-    # (PendingFileRenameOperations) - installers see that as "restart pending" and can fail with 1603. Only files in
-    # Windows or Program Files count; deleting leftover Temp files at the next start is routine.
-    try{
-        $ops=@((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction Stop).PendingFileRenameOperations | Where-Object { $_ })
-        if(@($ops | Where-Object { [string]$_ -match '(?i)\\Windows\\|\\Program Files' }).Count){ return $true }
-    }catch{}
-    return $false
+    return ((Get-YumRestartPendingKind) -ne '')
 }
 
 function Set-YumHealthItemAction {
@@ -182,7 +220,7 @@ function Get-YumFreeSpaceHealth {
     else{ $sd=$env:SystemDrive; $d=[IO.DriveInfo]::new($sd); $pct=100.0*$d.AvailableFreeSpace/$d.TotalSize; $txt=('{0:N0} GB free of {1:N0} GB on {2} ({3}%)' -f ($d.AvailableFreeSpace/1GB),($d.TotalSize/1GB),$sd,[math]::Floor($pct)) }
     if($ok.Count){ $txt+=('; ' + ($ok -join ', ')) }
     $sfu=Get-YumDiskFullness -Free ($pct) -Total 100
-    if($sfu.State -eq 'Bad'){ New-YumHealthItem 'Disk' 'The Windows drive is almost full' 'Bad' $txt 'Below 10% free, Windows updates fail and the PC slows down. Clean junk on the Disk cleanup page first, then use What''s using space there to find the biggest folders to move or delete.' 'DiskCleanup' }
+    if($sfu.State -eq 'Bad'){ New-YumHealthItem 'Disk' 'The Windows drive is almost full' 'Bad' $txt 'Windows updates need free space, and a nearly full drive can slow the PC down. Clean junk on the Disk cleanup page first, then use What''s using space there to find the biggest folders to move or delete.' 'DiskCleanup' }
     elseif($sfu.State -eq 'Warning'){ New-YumHealthItem 'Disk' 'The Windows drive is getting full' 'Warning' $txt 'Keep at least 15% free so updates and the page file have room.' 'DiskCleanup' }
     else{ New-YumHealthItem 'Disk' 'Enough free space' 'Good' $txt '' 'DiskCleanup' }
 }
@@ -197,7 +235,7 @@ function Get-YumHealthReport {
         $c=@(Get-YumSecurityChecks); $bad=@($c | Where-Object { $_.State -eq 'Bad' }); $warn=@($c | Where-Object { $_.State -eq 'Warning' })
         $no=@($c | Where-Object { $_.PSObject.Properties['NotMade'] -and $_.NotMade })   # 5.29.3 (D-041): no answer is not "on"
         if($no.Count){ New-YumHealthItem 'Security' 'Protection only partly checked' 'Info' ('Not checked: {0}.' -f (($no | ForEach-Object Name) -join ', ')) 'Open Security and press Check again.' 'Security' -NotMade }
-        if($bad.Count){ New-YumHealthItem 'Security' ('{0} protection gap{1}' -f $bad.Count,$(if($bad.Count -eq 1){''}else{'s'})) 'Bad' (($bad | ForEach-Object Name) -join ', ') 'These leave the PC open to attacks. The Security page explains each one and says what to do.' 'Security' -Count $bad.Count -Parts @($bad | ForEach-Object { New-YumHealthPart -Id ([string]$_.Name) -Name ([string]$_.Name) -Loose }) }
+        if($bad.Count){ New-YumHealthItem 'Security' ('{0} protection gap{1}' -f $bad.Count,$(if($bad.Count -eq 1){''}else{'s'})) 'Bad' (($bad | ForEach-Object Name) -join ', ') 'The Security page explains each one and says what to do.' 'Security' -Count $bad.Count -Parts @($bad | ForEach-Object { New-YumHealthPart -Id ([string]$_.Name) -Name ([string]$_.Name) -Loose }) }
         elseif($warn.Count){ New-YumHealthItem 'Security' ('{0} protection setting{1} worth a look' -f $warn.Count,$(if($warn.Count -eq 1){''}else{'s'})) 'Warning' (($warn | ForEach-Object Name) -join ', ') 'Safer if you change them; each one is explained on the Security page.' 'Security' -Count $warn.Count -Parts @($warn | ForEach-Object { New-YumHealthPart -Id ([string]$_.Name) -Name ([string]$_.Name) -Loose }) }
         elseif(-not $no.Count){ New-YumHealthItem 'Security' 'Protection is on' 'Good' ('{0} checks: antivirus, firewall, administrator prompts and more.' -f $c.Count) '' 'Security' }
     }
@@ -236,11 +274,13 @@ function Get-YumHealthReport {
         & $add 'Program updates' {
             $o=Get-YumOutdatedApps; $full=([bool]$o.Readable -and [bool]$o.Complete); $why=[string]$o.Note
             # 5.28.4 (#19): programs you put on hold ("Skip this version", "Never update this") do not count.
+            $all206=@($o.Apps).Count
             try{ if(Get-Command Get-YumAppHold -ErrorAction SilentlyContinue){ $hl=@(Get-YumAppHolds); $o=[pscustomobject]@{Available=$o.Available;Apps=@(@($o.Apps) | Where-Object { $null -eq (Get-YumAppHold -App $_ -Holds $hl) })} } }catch{}
+            $skipped206=[math]::Max(0,$all206-@($o.Apps).Count)   # 5.29.3 (line 206): programs with a newer version that the person chose to skip
             if(-not $o.Available){ New-YumHealthItem 'Updates' 'Program updates not checked' 'Info' 'winget (App Installer) is not installed.' '' 'Updates' -NotMade }
-            elseif(@($o.Apps).Count){ New-YumHealthItem 'Updates' ('{0} program update{1} waiting' -f @($o.Apps).Count,$(if(@($o.Apps).Count -eq 1){''}else{'s'})) $(if(@($o.Apps).Count -ge 10){'Bad'}else{'Warning'}) ((@($o.Apps) | Select-Object -First 4 | ForEach-Object Name) -join ', ') 'Old versions are how most attacks get in. Tick them on the Updates page and press Update selected.' 'Updates' -Count @($o.Apps).Count }
+            elseif(@($o.Apps).Count){ New-YumHealthItem 'Updates' ('{0} program update{1} waiting' -f @($o.Apps).Count,$(if(@($o.Apps).Count -eq 1){''}else{'s'})) $(if(@($o.Apps).Count -ge 10){'Bad'}else{'Warning'}) ((@($o.Apps) | Select-Object -First 4 | ForEach-Object Name) -join ', ') 'New versions often fix security holes. Tick them on the Updates page and press Update selected.' 'Updates' -Count @($o.Apps).Count }
             elseif(-not $full){ New-YumHealthItem 'Updates' 'Program updates not checked' 'Info' $(if($why){$why}else{'WinGet gave no answer YUMRAM could read.'}) 'Open Updates and press Check again.' 'Updates' -NotMade }   # 5.29.3 (Q-034)
-            else{ New-YumHealthItem 'Updates' 'Programs are up to date' 'Good' 'winget found no newer versions.' '' 'Updates' }
+            else{ New-YumHealthItem 'Updates' 'Programs are up to date' 'Good' (Get-YumUpToDateText -Skipped $skipped206) '' 'Updates' }
         }
         & $add 'Drivers and firmware' {
             $w=Get-YumWindowsUpdateOffers
@@ -253,10 +293,7 @@ function Get-YumHealthReport {
     }
     & $add 'Restart' {
         $up=$null; try{ $up=(Get-Date)-(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime }catch{}
-        # 5.28.8 (group 7, 1b): Restart now (asks first) on the line and on the page's warning bar.
-        if(Test-YumRestartPending){ New-YumHealthItem 'Windows' 'Windows needs a restart to finish installing updates' 'Warning' 'Windows installed updates that only take effect after a restart.' 'Restart when it suits you - until then some fixes are not active. Save your work first.' 'restart' | Set-YumHealthItemAction -Text 'Restart now' }
-        elseif($null -eq $up){ New-YumHealthItem 'Windows' 'Restart not checked' 'Info' 'Windows did not say how long this PC has been on.' 'Run the check again.' -NotMade }
-        elseif($up.TotalDays -gt 7){ New-YumHealthItem 'Windows' ('On for {0:N0} days without a restart' -f $up.TotalDays) 'Info' 'Fast Startup keeps Windows running through shut-downs; only Restart starts fresh.' 'A restart now and then clears leaks and finishes updates.' '' 'Tip' }
+        Get-YumRestartHealthItem -Kind (Get-YumRestartPendingKind) -Uptime $up   # 5.29.3 (line 206)
     }
     & $add 'Drives' {
         $drives=@(Get-YumDriveHealth)
@@ -266,6 +303,7 @@ function Get-YumHealthReport {
     & $add 'Battery' {
         $bh=Get-YumBatteryHealth
         if($null -ne $bh){ Get-YumBatteryHealthItem -Battery $bh -Charge (Get-YumBatteryChargeState) }
+        else{ Get-YumBatteryNoReadingsItem -Charge (Get-YumBatteryChargeState) }   # 5.29.3 (line 206): a battery without readings is "not checked"
     }
     & $add 'Junk files' {
         $all=@(Measure-YumDiskJunk); if(-not $all.Count){ throw 'YUMRAM could not look at the junk folders.' }

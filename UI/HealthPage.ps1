@@ -93,7 +93,8 @@ function Update-YumHealthBars {
     } else { Hide-YumInfoBar -Bar $ui.DriveBar }
     $restart=@($items | Where-Object { [string]$_.Page -eq 'restart' }) | Select-Object -First 1
     if($null -ne $restart){
-        Set-YumInfoBar -Bar $ui.RestartBar -Kind Look -Bold 'Windows needs a restart' -Text 'to finish installing updates.' -ButtonText 'Restart now'
+        $rw=Get-YumRestartBarWords -Name ([string]$restart.Name)   # 5.29.3 (line 206): says "updates" only when Windows' own updates wait
+        Set-YumInfoBar -Bar $ui.RestartBar -Kind Look -Bold $rw.Bold -Text $rw.Text -ButtonText 'Restart now'
         $ui.RestartBarFix.Tag=@{State=$State;Row=$restart}
     } else { Hide-YumInfoBar -Bar $ui.RestartBar }
     return ($null -ne $drive)

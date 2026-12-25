@@ -233,7 +233,7 @@ function Get-YumSecurityChecks {
     try{
         $last=@(Get-HotFix -ErrorAction Stop | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1)
         if($last.Count){ $days=[int]((Get-Date)-[datetime]$last[0].InstalledOn).TotalDays
-            [void]$rows.Add((New-YumSecurityRow 'Windows' 'Windows updates' $(if($days -gt 60){'Bad'}elseif($days -gt 35){'Warning'}else{'Good'}) ('Last update installed {0} ({1} days ago).' -f ([datetime]$last[0].InstalledOn).ToString('d MMM yyyy'),$days) $(if($days -gt 35){'Open Windows Update and install what is waiting - most attacks use holes that updates already fixed.'}else{''}) 'open:ms-settings:windowsupdate' 'Open Windows Update')) }
+            [void]$rows.Add((New-YumSecurityRow 'Windows' 'Windows updates' $(if($days -gt 60){'Bad'}elseif($days -gt 35){'Warning'}else{'Good'}) ('Last update installed {0} ({1} days ago).' -f ([datetime]$last[0].InstalledOn).ToString('d MMM yyyy'),$days) $(if($days -gt 35){'Open Windows Update and install what is waiting. Updates close security holes.'}else{''}) 'open:ms-settings:windowsupdate' 'Open Windows Update')) }
         else{ & $none 'Windows' 'Windows updates' }
     }catch{ & $none 'Windows' 'Windows updates' }
     # --- VPN
