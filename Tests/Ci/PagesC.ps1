@@ -85,6 +85,16 @@ function Send-KeysUntilAsked($P,[string]$NoteFile,[string]$Ver,[string]$FirstDec
             Result 'GUARD-250-shown' ($quiet -notmatch 'another alarm' -and $at -match 'another alarm') ('a second program changed another guarded file while the question was open: the window said nothing of it before ({0}) and says so after ({1})' -f ($quiet -notmatch 'another alarm'),($at -match 'another alarm'))
             Result 'GUARD-250-second-paused' ([bool]$fz) ('the second program, started more than 20 seconds after the first alarm, is paused: {0}' -f $fz)
             Result 'GUARD-250-log-names-it' ($named -ge 1) ('a guard line names the second program: {0} of {1}' -f $named,$l2.Count)
+            $d3=@(foreach($fo in 'MyDocuments','MyPictures','Desktop'){ Get-ChildItem -LiteralPath ([Environment]::GetFolderPath($fo)) -Filter '!YUMRAM guard*.docx' -Force -ErrorAction SilentlyContinue }) | Where-Object { $_.FullName -ne $FirstDecoy -and $_.FullName -ne $d2.FullName } | Select-Object -First 1
+            if(-not $d3){ Note ('GUARD {0}: no third guard file found, so a program inside the 20 seconds is not tried' -f $Ver) }else{
+                $w3='C:\Qa\QaThird.exe'; Copy-Item -LiteralPath $editor -Destination $w3 -Force; $n2=@(Read-LogShared $logf).Count; $script:Third=Start-Process $w3 -ArgumentList ('"{0}"' -f $d3.FullName) -PassThru
+                $fz3=$false; for($i=0;$i -lt 15 -and -not $fz3;$i++){ Start-Sleep 1; $fz3=[bool](Test-Frozen $script:Third) }
+                $at3=[string](& $readAlarm $gw2); $l3=@(@(Read-LogShared $logf | Select-Object -Skip $n2) | Where-Object { $_ -match 'Ransomware guard' }); foreach($gl in @($l3 | Select-Object -First 6)){ Say ('GUARD log, third program: '+($gl -replace 'C:\\Users\\[^\\\s]+','<profile>')) }
+                Say ('GUARD {0}: third program started a few seconds after the second: frozen {1}; the window now says "{2}"' -f $Ver,$fz3,$at3)
+                Result 'GUARD-250-inside-20s' $fz3 ('a third program that changes a guarded file a few seconds after the second alarm is paused: {0}' -f $fz3)
+                try{ $script:Third.Kill() }catch{}
+            }
+            try{ $script:Second.Kill() }catch{}
             Start-Sleep 3
         }
         # The stray click: the pointer is where an answer appears, and clicks keep coming. The question is on top but not in front, so the first click brings it to the front and presses in one go.
@@ -122,7 +132,7 @@ function Test-Paused([string]$Ver){
         $a=Invoke-UninstallYum '7' "paused-$Ver-go"; Say ('PAUSED {0}, uninstall: {1}' -f $Ver,($a -join ' || ')); Start-Sleep 5; $gone=-not (Test-Path (Join-Path $dir 'YUMRAM.exe')); $fr=Test-Frozen $pw; $pw.Refresh(); $lives=-not $pw.HasExited
         if(-not $gone){ throw 'YUMRAM was not removed' }
         Assert-Fix $Ver 'PAUSED-87' (-not $fr -and ($Ver -eq '5.29.0' -or $lives)) ('YUMRAM is removed; the program is still there: {0}, still frozen: {1}; the person was asked about it: {2}' -f $lives,$fr,[bool]($a -match 'paused this program'))
-    }finally{ if($pw){ try{ $pw.Kill() }catch{} }; try{ if($script:Second){ $script:Second.Kill() } }catch{} }
+    }finally{ if($pw){ try{ $pw.Kill() }catch{} }; try{ if($script:Second){ $script:Second.Kill() } }catch{}; try{ if($script:Third){ $script:Third.Kill() } }catch{} }
 }
 $hosts=Join-Path $env:windir 'System32\drivers\etc\hosts'; $hosts0=[IO.File]::ReadAllBytes($hosts)
 function Update-List([string]$What){   # the page's own button; returns what the page says at the end
