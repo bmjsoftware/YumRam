@@ -125,6 +125,6 @@ Assert-That ($script:Done.Count -eq 1 -and $null -eq $script:Yum['RansomWindow']
 $ps=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\RansomGuard.ps1')); $cs=[IO.File]::ReadAllText((Join-Path $repoRoot 'Core\RansomGuard.cs'))
 $sh=[regex]::Match($ps,'(?s)function Show-YumRansomIncident \{.*?\n\}').Value
 Assert-That ($sh -and $sh -notmatch 'YesNo' -and $sh -notmatch 'MainWindow' -and $sh.Contains("'YUMRAM ransomware guard','OK','Warning'")) 'No Yes / No box is left, and YUMRAM''s main window isn''t opened over what you are doing.'
-Assert-That ($cs.Contains('if (!Eligible(h.Key) || HasLease(h.Key, h.Value)) continue;')) 'A program that is paused already is not picked a second time.'
+Assert-That ($cs.Contains('if (!Eligible(h.Key) || HasLease(h.Key, h.Value)) return false;') -and $cs.Contains('if (!Eligible(h.Key) || HasLease(h.Key, h.Value) || (h.Key == inc.Pid && h.Value == inc.StartTime)) continue;')) 'A program that is paused already is not picked a second time.'
 Assert-That ($ps -notmatch 'put it back later\)' -and $ps -notmatch 'it is yours - let it carry on') 'The old Yes / No words are gone.'
 Write-Host 'GuardQuestionTest passed.'
