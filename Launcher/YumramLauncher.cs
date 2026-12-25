@@ -1615,7 +1615,11 @@ internal static class OwnFolder
         {
             var known = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase) { "YUMRAM.exe", "Runtime", "diagnostics", "dist" };
             known.UnionWith(programDirs); known.UnionWith(ownDirs);
-            foreach (string f in files) known.Add(f + ".tmp");
+            foreach (string f in files)
+            {
+                known.Add(f + ".tmp");
+                foreach (string t in Directory.GetFiles(root, f + "~RF*.TMP")) known.Add(Path.GetFileName(t));   // 5.29.3: what a cut-off save of one of them leaves, as RemoveFiles and Sort know it
+            }
             foreach (string p in OwnFilePatterns) foreach (string f in Directory.GetFiles(root, p)) known.Add(Path.GetFileName(f));
             return Array.TrueForAll(Directory.GetFileSystemEntries(root), p => known.Contains(Path.GetFileName(p)));
         }
