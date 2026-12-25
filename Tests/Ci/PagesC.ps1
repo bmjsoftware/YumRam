@@ -52,6 +52,23 @@ function Test-Paused([string]$Ver){
         if(-not $decoy){ throw 'the ransomware guard put no decoy file down' }; Start-Sleep 10
         $pw=Start-Process $editor -ArgumentList ('"{0}"' -f $decoy.FullName) -PassThru; for($i=0;$i -lt 120 -and -not ((Test-Path $note) -and (Test-Frozen $pw));$i++){ Start-Sleep 1 }
         $fr=Test-Frozen $pw; Say ('PAUSED {0}: the guard paused the program: {1}; note written: {2}' -f $Ver,$fr,(Test-Path $note)); if(-not $fr){ throw 'the guard did not pause the program, so nothing can be shown' }; Save-Screen "paused-$Ver"
+        if($Ver -ne '5.29.0'){   # lines 185, 235, 250 (25 Dec): the guard's question is a window of its own
+            $byName=New-Cond $AE::NameProperty 'YUMRAM ransomware guard'; $gw=$null; for($i=0;$i -lt 30 -and -not $gw;$i++){ $gw=$AE::RootElement.FindFirst($TS::Children,$byName); if(-not $gw){ Start-Sleep 1 } }
+            if(-not $gw){ Result 'GUARD-185-window' $false 'the program is paused, but no window "YUMRAM ransomware guard" is on the screen after 30 seconds' }else{
+                $gt=''; try{ $gb=$gw.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'Body')); $gt=(([Windows.Automation.TextPattern]$gb.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)).DocumentRange.GetText(-1) -replace '\s+',' ').Trim() }catch{ $gt='(text not readable: '+$_.Exception.Message+')' }
+                $ge=$gw.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'End')); $gr=$gw.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'Resume')); Save-Screen "guard-$Ver-question"
+                Say ('GUARD {0}: the window says: "{1}"; answers: "{2}" and "{3}"' -f $Ver,$gt,$(if($ge){ $ge.Current.Name }),$(if($gr){ $gr.Current.Name }))
+                Result 'GUARD-185-window' ($gt -match 'QaEditor') ('the question is a window of its own and names the paused program: {0}' -f ($gt -match 'QaEditor'))
+                $same=($ge -and $gr -and [math]::Abs($ge.Current.BoundingRectangle.Height-$gr.Current.BoundingRectangle.Height) -lt 2 -and -not $ge.Current.HasKeyboardFocus -and -not $gr.Current.HasKeyboardFocus)
+                Result 'GUARD-185-two-answers' ([bool]$same) ('both answers are there, of the same height, and neither is marked beforehand: {0}' -f [bool]$same)
+                # The bad case: keys meant for something else (many games use Tab, Space and Enter) arrive right after the window came to the front.
+                try{ $gw.SetFocus() }catch{}; Start-Sleep -Milliseconds 400; [Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 120
+                $fe=$null; try{ $fe=$AE::FocusedElement }catch{}; $arrived=[bool]($fe -and $fe.Current.ProcessId -eq $gw.Current.ProcessId -and [string]$fe.Current.AutomationId -match '^(End|Resume)$')
+                foreach($k in ' ','{TAB}',' ','{ENTER}'){ [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 120 }; Start-Sleep 3
+                $pw.Refresh(); $still=(-not $pw.HasExited) -and (Test-Frozen $pw); $isOpen=[bool]$AE::RootElement.FindFirst($TS::Children,$byName); Save-Screen "guard-$Ver-after-keys"
+                if($still -and $isOpen -and -not $arrived){ Note ('GUARD {0}: the keys did not reach an answer of the window (the first Tab did not land on one), so the stray-key case shows nothing here' -f $Ver) }
+                else{ Result 'GUARD-185-stray-key' ($still -and $isOpen) ('Tab, Space, Tab, Space, Enter sent in half a second right after the window came to the front; the first Tab landed on an answer: {0}; the program is still paused and not ended: {1}; the question is still open: {2}' -f $arrived,$still,$isOpen) }
+            } }
         Stop-Yum
         if($Ver -ne '5.29.0'){ $a=Invoke-UninstallYum '2' "paused-$Ver-cancel"; Say ('PAUSED {0}, Cancel: {1}' -f $Ver,($a -join ' || ')); $there=Test-Path (Join-Path $dir 'YUMRAM.exe'); $fr=Test-Frozen $pw
             Result 'PAUSED-87-cancel' ([bool]($a -match 'paused this program') -and $there -and (Test-Path $note)) ('it asks before anything is removed: {0}; after Cancel YUMRAM is still installed: {1}, its note is still there: {2}, the program is still paused: {3}' -f [bool]($a -match 'paused this program'),$there,(Test-Path $note),$fr) }

@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: 55293148030351ba3cb1063180f3f24924ad99d2
+  APP_COMMIT: 72e635f78ee24715f5c01c3860182cf20da14ced
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -17,8 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: uninstall and list, run: PagesC }
-    runs-on: windows-2025
+          - { name: uninstall and list 2025, run: PagesC, os: windows-2025 }
+          - { name: uninstall and list 2022, run: PagesC, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +54,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pages-c-${{ matrix.run }}
+          name: pages-c-${{ matrix.run }}-${{ matrix.os }}
           retention-days: 30
           if-no-files-found: ignore
           path: |
