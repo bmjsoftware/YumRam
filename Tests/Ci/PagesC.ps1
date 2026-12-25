@@ -45,12 +45,36 @@ function Invoke-UninstallYum([string]$Paused,[string]$Pic){
         if($t -match 'Remove YUMRAM and its settings'){ Push-Box $q '6' }elseif($t -match 'paused this program because it acted like ransomware'){ Push-Box $q $Paused }else{ try{ Push-Box $q '2' }catch{ Push-Box $q '1' } }; Start-Sleep 2 }
     return ,$said.ToArray()
 }
+# 25 Dec, line 185's bad case: keys that are already coming when the guard's question comes to the front (many games use Tab, Space and Enter).
+function Get-TopWindow($El){ $tw=[Windows.Automation.TreeWalker]::ControlViewWalker; $c=$El; for($k=0;$k -lt 40 -and $c;$k++){ $up=$tw.GetParent($c); if(-not $up -or [Windows.Automation.Automation]::Compare($up,$AE::RootElement)){ return $c }; $c=$up }; return $null }
+function Open-Sink{   # a window of the test's own that takes the keys until the question comes
+    $code='Add-Type -AssemblyName System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.Text=''QA keys go here''; $b=New-Object Windows.Forms.TextBox; $b.Multiline=$true; $b.Dock=''Fill''; $f.Controls.Add($b); [void]$f.ShowDialog()'
+    $script:Sink=Start-Process powershell.exe -ArgumentList '-NoProfile','-EncodedCommand',([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru
+    $sinkWin=$null; for($i=0;$i -lt 30 -and -not $sinkWin;$i++){ Start-Sleep 1; $sinkWin=$AE::RootElement.FindFirst($TS::Children,(New-Cond $AE::NameProperty 'QA keys go here')) }
+    if(-not $sinkWin){ throw 'the test''s own window for the keys did not open' }; try{ $sinkWin.SetFocus() }catch{}; Start-Sleep 1
+}
+function Send-KeysUntilAsked($P,[string]$NoteFile,[string]$Ver){
+    $sent=0; $inGuard=0; $seen=$null; $shown=$null; $turn=0; $run=[Diagnostics.Stopwatch]::StartNew(); $cycle=@('{TAB}',' ','{ENTER}'); $byGuard=New-Cond $AE::NameProperty 'YUMRAM ransomware guard'
+    while($run.Elapsed.TotalSeconds -lt 120){
+        $nm=''; try{ $top=Get-TopWindow $AE::FocusedElement; if($top){ $nm=[string]$top.Current.Name } }catch{}
+        if($nm -eq 'YUMRAM ransomware guard' -or $nm -eq 'QA keys go here'){ [Windows.Forms.SendKeys]::SendWait($cycle[$sent % 3]); $sent++; if($nm -ne 'QA keys go here'){ $inGuard++; if(-not $seen){ $seen=[Diagnostics.Stopwatch]::StartNew() } } }
+        if($seen -and $seen.Elapsed.TotalSeconds -ge 4){ break }
+        $turn++; if(-not $seen -and -not $shown -and ($turn % 10) -eq 0 -and $AE::RootElement.FindFirst($TS::Children,$byGuard)){ $shown=[Diagnostics.Stopwatch]::StartNew() }
+        if(-not $seen -and $shown -and $shown.Elapsed.TotalSeconds -ge 15){ break }   # on the screen, but it never got the keyboard
+        Start-Sleep -Milliseconds 100
+    }
+    $P.Refresh(); $still=(-not $P.HasExited) -and (Test-Frozen $P); $isOpen=[bool]$AE::RootElement.FindFirst($TS::Children,$byGuard); Save-Screen "guard-$Ver-after-keys"
+    try{ $script:Sink.Kill() }catch{}
+    Say ('GUARD {0}: keys sent {1}, of them into the guard''s window {2}; paused: {3}; question open: {4}; note written: {5}' -f $Ver,$sent,$inGuard,$still,$isOpen,(Test-Path $NoteFile))
+    if($inGuard -lt 4){ Note ('GUARD {0}: only {1} keys landed in the guard''s window while it was in front (window on the screen: {2}), so the stray-key case shows nothing here' -f $Ver,$inGuard,$isOpen) }
+    else{ Result 'GUARD-185-stray-key' ($still -and $isOpen) ('Tab, Space and Enter kept coming while the question came to the front and for 4 seconds after: {0} keys landed in its window; the program is still paused and not ended: {1}; the question is still open: {2}' -f $inGuard,$still,$isOpen) }
+}
 function Test-Paused([string]$Ver){
     $decoy=$null; $pw=$null; $note=Join-Path $dir 'ransom-paused.txt'
     try{
         for($i=0;$i -lt 40 -and -not $decoy;$i++){ Start-Sleep 3; $decoy=@(@(foreach($f in 'MyDocuments','MyPictures','Desktop'){ Get-ChildItem -LiteralPath ([Environment]::GetFolderPath($f)) -Filter '!YUMRAM guard*.docx' -Force -ErrorAction SilentlyContinue }) | Select-Object -First 1)[0] }
         if(-not $decoy){ throw 'the ransomware guard put no decoy file down' }; Start-Sleep 10
-        $pw=Start-Process $editor -ArgumentList ('"{0}"' -f $decoy.FullName) -PassThru; for($i=0;$i -lt 120 -and -not ((Test-Path $note) -and (Test-Frozen $pw));$i++){ Start-Sleep 1 }
+        if($Ver -ne '5.29.0'){ Open-Sink }; $pw=Start-Process $editor -ArgumentList ('"{0}"' -f $decoy.FullName) -PassThru; if($Ver -ne '5.29.0'){ Send-KeysUntilAsked $pw $note $Ver }; for($i=0;$i -lt 120 -and -not ((Test-Path $note) -and (Test-Frozen $pw));$i++){ Start-Sleep 1 }
         $fr=Test-Frozen $pw; Say ('PAUSED {0}: the guard paused the program: {1}; note written: {2}' -f $Ver,$fr,(Test-Path $note)); if(-not $fr){ throw 'the guard did not pause the program, so nothing can be shown' }; Save-Screen "paused-$Ver"
         if($Ver -ne '5.29.0'){   # lines 185, 235, 250 (25 Dec): the guard's question is a window of its own
             $byName=New-Cond $AE::NameProperty 'YUMRAM ransomware guard'; $gw=$null; for($i=0;$i -lt 30 -and -not $gw;$i++){ $gw=$AE::RootElement.FindFirst($TS::Children,$byName); if(-not $gw){ Start-Sleep 1 } }
@@ -59,15 +83,8 @@ function Test-Paused([string]$Ver){
                 $ge=$gw.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'End')); $gr=$gw.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'Resume')); Save-Screen "guard-$Ver-question"
                 Say ('GUARD {0}: the window says: "{1}"; answers: "{2}" and "{3}"' -f $Ver,$gt,$(if($ge){ $ge.Current.Name }),$(if($gr){ $gr.Current.Name }))
                 Result 'GUARD-185-window' ($gt -match 'QaEditor') ('the question is a window of its own and names the paused program: {0}' -f ($gt -match 'QaEditor'))
-                $same=($ge -and $gr -and [math]::Abs($ge.Current.BoundingRectangle.Height-$gr.Current.BoundingRectangle.Height) -lt 2 -and -not $ge.Current.HasKeyboardFocus -and -not $gr.Current.HasKeyboardFocus)
-                Result 'GUARD-185-two-answers' ([bool]$same) ('both answers are there, of the same height, and neither is marked beforehand: {0}' -f [bool]$same)
-                # The bad case: keys meant for something else (many games use Tab, Space and Enter) arrive right after the window came to the front.
-                try{ $gw.SetFocus() }catch{}; Start-Sleep -Milliseconds 400; [Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 120
-                $fe=$null; try{ $fe=$AE::FocusedElement }catch{}; $arrived=[bool]($fe -and $fe.Current.ProcessId -eq $gw.Current.ProcessId -and [string]$fe.Current.AutomationId -match '^(End|Resume)$')
-                foreach($k in ' ','{TAB}',' ','{ENTER}'){ [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 120 }; Start-Sleep 3
-                $pw.Refresh(); $still=(-not $pw.HasExited) -and (Test-Frozen $pw); $isOpen=[bool]$AE::RootElement.FindFirst($TS::Children,$byName); Save-Screen "guard-$Ver-after-keys"
-                if($still -and $isOpen -and -not $arrived){ Note ('GUARD {0}: the keys did not reach an answer of the window (the first Tab did not land on one), so the stray-key case shows nothing here' -f $Ver) }
-                else{ Result 'GUARD-185-stray-key' ($still -and $isOpen) ('Tab, Space, Tab, Space, Enter sent in half a second right after the window came to the front; the first Tab landed on an answer: {0}; the program is still paused and not ended: {1}; the question is still open: {2}' -f $arrived,$still,$isOpen) }
+                $same=($ge -and $gr -and [math]::Abs($ge.Current.BoundingRectangle.Height-$gr.Current.BoundingRectangle.Height) -lt 2)
+                Result 'GUARD-185-two-answers' ([bool]$same) ('both answers are there and of the same height: {0} (that neither is marked beforehand was seen in run 51735727284; here keys came before this look)' -f [bool]$same)
             } }
         Stop-Yum
         if($Ver -ne '5.29.0'){ $a=Invoke-UninstallYum '2' "paused-$Ver-cancel"; Say ('PAUSED {0}, Cancel: {1}' -f $Ver,($a -join ' || ')); $there=Test-Path (Join-Path $dir 'YUMRAM.exe'); $fr=Test-Frozen $pw
