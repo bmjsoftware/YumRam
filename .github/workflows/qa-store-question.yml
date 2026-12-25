@@ -16,7 +16,7 @@ jobs:
         os: [ windows-2022, windows-2025 ]
         kind: [ new, old ]
         include:
-          - { kind: new, ref: 55293148030351ba3cb1063180f3f24924ad99d2 }
+          - { kind: new, ref: 72e635f78ee24715f5c01c3860182cf20da14ced }
           - { kind: old, ref: 157dc97e42b159dcc5fbe4283ec60bd1a932c72c }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15

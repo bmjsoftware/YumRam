@@ -82,6 +82,9 @@ Row ($r.Sent -and $r.KeyDid -and -not $r.Ok) 'S1-enter' ('Store app, Enter right
 $e=Ask 'Store' 27
 Row ($e.Sent -and $e.KeyDid -and -not $e.Ok) 'S2-esc' ('Store app, Esc: '+(Tell $e))
 Row ($r.Message -match 'deletes everything that is saved inside this app') 'S3-says-it' ('the question''s text: "{0}"; title: "{1}"' -f $r.Message,$r.Title)
+# S4 (25 Dec): the short text "What is it?" for a Store app YUMRAM has no description for. It must not promise that the app can be got back.
+$about=[string](Get-YumProgramDescription -Program ([pscustomobject]@{Name='QA Made-up Store App';Publisher='';Kind='Store'}))
+Row ($about -match 'Microsoft Store app' -and $about -notmatch '(?i)get it back') 'S4-description' ('the description of a Store app without a known kind: "{0}"' -f $about)
 
 Say ('SUMMARY: part StoreQuestion, {0} rows, {1} failed. Not shown here: a real keyboard, the mouse, a screen reader, the page around the question, and a real Store app being removed.' -f $script:Rows,$script:Fail)
 exit $(if($script:Fail){1}else{0})
