@@ -263,6 +263,9 @@ jobs:
           if (-not $exists) {
             gh release create threat-db --prerelease --latest=false --title 'YUMRAM threat database' --notes 'Rebuilt daily by .github/workflows/threat-db.yml. Downloaded by YUMRAM for its own scanner - not a YUMRAM update.'
           }
+          # The checksums of the extension lists go into the same file, under the line of the zip.
+          $rel = $null; try { $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/threat-db" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'yumram-threat-db' } } catch { Write-Host '::warning::The published release could not be read.' }
+          & .\Tools\Add-ExtensionChecksums.ps1 -Dir dist\threat-db -Published $rel
           $files = @('dist\threat-db\yumram-threat-db.zip', 'dist\threat-db\yumram-threat-db.sha256', 'dist\threat-db\build-log.txt')
           $files += 'dist\threat-db\yumram-threat-db.sig'
           if (Test-Path dist\threat-db\yumram-extensions.txt) { $files += 'dist\threat-db\yumram-extensions.txt' }   # 5.27.8: known-malicious browser extensions (separate file)
