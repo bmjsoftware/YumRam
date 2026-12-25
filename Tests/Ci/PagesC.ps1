@@ -72,12 +72,19 @@ function Send-KeysUntilAsked($P,[string]$NoteFile,[string]$Ver,[string]$FirstDec
         $n0=@(Read-LogShared $logf).Count; $w2='C:\Qa\QaWriter.exe'; Copy-Item -LiteralPath $editor -Destination $w2 -Force
         $d2=@(@(foreach($fo in 'MyDocuments','MyPictures','Desktop'){ Get-ChildItem -LiteralPath ([Environment]::GetFolderPath($fo)) -Filter '!YUMRAM guard*.docx' -Force -ErrorAction SilentlyContinue }) | Where-Object { $_.FullName -ne $FirstDecoy } | Select-Object -First 1)[0]
         if(-not $d2){ Note ('GUARD {0}: no second guard file found, so the second alarm shows nothing' -f $Ver) }else{
-            Start-Sleep 40; $script:Second=Start-Process $w2 -ArgumentList ('"{0}"' -f $d2.FullName) -PassThru
-            $at=''; $gw2=$AE::RootElement.FindFirst($TS::Children,$byGuard); for($i=0;$i -lt 40 -and $at -notmatch 'another alarm';$i++){ Start-Sleep 1; try{ $ab=$gw2.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'Alarm')); if($ab){ $at=(([Windows.Automation.TextPattern]$ab.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)).DocumentRange.GetText(-1) -replace '\s+',' ').Trim() } }catch{} }
-            Start-Sleep 5; $late=@(@(Read-LogShared $logf | Select-Object -Skip $n0) | Where-Object { $_ -match 'Ransomware guard alarm:' }); $logged=$late.Count; $named=@($late | Where-Object { $_ -match 'QaWriter' }).Count; foreach($gl in @(@(Read-LogShared $logf | Select-Object -Skip $n0) | Where-Object { $_ -match 'Ransomware guard' } | Select-Object -First 8)){ Say ('GUARD log: '+($gl -replace 'C:\\Users\\[^\\\s]+','<profile>')) }
-            Say ('GUARD {0}: second alarm: the window adds "{1}"; log lines about it: {2}; second program frozen: {3}' -f $Ver,$at,$logged,(Test-Frozen $script:Second)); Save-Screen "guard-$Ver-second-alarm"
-            Result 'GUARD-250-shown' ($at -match 'another alarm') ('a second program changed another guarded file while the question was open: the open window says so: {0}' -f ($at -match 'another alarm'))
-            Result 'GUARD-250-logged' ($logged -ge 1) ('the log has a new alarm line after the second program started: {0} lines' -f $logged); Result 'GUARD-250-log-names-it' ($named -ge 1) ('an alarm line names the second program or its file: {0} of {1}' -f $named,$logged)
+            $readAlarm={ param($w) $r=''; try{ $ab=$w.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'Alarm')); if($ab){ $r=(([Windows.Automation.TextPattern]$ab.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)).DocumentRange.GetText(-1) -replace '\s+',' ').Trim() } }catch{}; $r }
+            Start-Sleep 50; $gw2=$AE::RootElement.FindFirst($TS::Children,$byGuard); $quiet=[string](& $readAlarm $gw2)
+            $ql=@(@(Read-LogShared $logf | Select-Object -Skip $n0) | Where-Object { $_ -match 'Ransomware guard' }); foreach($gl in @($ql | Select-Object -First 8)){ Say ('GUARD log, quiet stretch: '+($gl -replace 'C:\\Users\\[^\\\s]+','<profile>')) }
+            $qa=@($ql | Where-Object { $_ -match 'Ransomware guard alarm:' }).Count
+            Result 'GUARD-250-quiet' ($qa -eq 0 -and $quiet -notmatch 'another alarm') ('one paused program and nothing else for 50 seconds: new alarm lines {0}; the window says there was another alarm: {1}' -f $qa,($quiet -match 'another alarm'))
+            $n1=@(Read-LogShared $logf).Count; $script:Second=Start-Process $w2 -ArgumentList ('"{0}"' -f $d2.FullName) -PassThru
+            $at=$quiet; for($i=0;$i -lt 40 -and ($at -eq $quiet);$i++){ Start-Sleep 1; $at=[string](& $readAlarm $gw2) }
+            Start-Sleep 5; $l2=@(@(Read-LogShared $logf | Select-Object -Skip $n1) | Where-Object { $_ -match 'Ransomware guard' }); foreach($gl in @($l2 | Select-Object -First 8)){ Say ('GUARD log, second program: '+($gl -replace 'C:\\Users\\[^\\\s]+','<profile>')) }
+            $named=@($l2 | Where-Object { $_ -match 'QaWriter' }).Count; $fz=Test-Frozen $script:Second
+            Say ('GUARD {0}: second program started: the window now says "{1}"; guard lines since: {2}; second program frozen: {3}' -f $Ver,$at,$l2.Count,$fz); Save-Screen "guard-$Ver-second-alarm"
+            Result 'GUARD-250-shown' ($quiet -notmatch 'another alarm' -and $at -match 'another alarm') ('a second program changed another guarded file while the question was open: the window said nothing of it before ({0}) and says so after ({1})' -f ($quiet -notmatch 'another alarm'),($at -match 'another alarm'))
+            Result 'GUARD-250-second-paused' ([bool]$fz) ('the second program, started more than 20 seconds after the first alarm, is paused: {0}' -f $fz)
+            Result 'GUARD-250-log-names-it' ($named -ge 1) ('a guard line names the second program: {0} of {1}' -f $named,$l2.Count)
             Start-Sleep 3
         }
         # The stray click: the pointer is where an answer appears, and clicks keep coming. The question is on top but not in front, so the first click brings it to the front and presses in one go.
