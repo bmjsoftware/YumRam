@@ -11,7 +11,7 @@ $script:YumDnsChoices=@(
     [pscustomobject]@{Name='Cloudflare (blocks malware)';Primary='1.1.1.2';Secondary='1.0.0.2';Blocks='malware';Note='Cloudflare that also refuses to look up known malware and phishing sites.'}
     [pscustomobject]@{Name='Quad9 (blocks malware)';Primary='9.9.9.9';Secondary='149.112.112.112';Blocks='malware';Note='Swiss non-profit; blocks known malware and phishing sites; does not keep your address.'}
     [pscustomobject]@{Name='Google';Primary='8.8.8.8';Secondary='8.8.4.4';Blocks='';Note='Fast and reliable; Google keeps short-term logs.'}
-    [pscustomobject]@{Name='AdGuard (blocks ads)';Primary='94.140.14.14';Secondary='94.140.15.15';Blocks='ads';Note='Blocks ads and trackers in every app and browser; some sites may break.'}
+    [pscustomobject]@{Name='AdGuard (blocks ads)';Primary='94.140.14.14';Secondary='94.140.15.15';Blocks='ads';Note='Blocks known ad and tracking sites; some ads still show, and some sites may break.'}
 )
 $script:YumDnsTestNames=@('google.com','youtube.com','microsoft.com','amazon.com','wikipedia.org','reddit.com','discord.com','steampowered.com','netflix.com','github.com')
 
@@ -202,7 +202,7 @@ function New-YumDnsRow {
 
 # ------------------------------------------------------------------ 5.28.4: ad and tracker blocking (hosts file)
 # AdGuard, Wise Care 365's privacy tools and hosts-file blockers (HostsMan, StevenBlack) block ads and trackers for
-# every browser and app by sending their sites nowhere. YUMRAM uses two compact, hand-checked lists (Peter Lowe's and
+# the whole PC by sending their sites nowhere. YUMRAM uses two compact, hand-checked lists (Peter Lowe's and
 # AdAway, about 10,000 sites in ~300 KB; very large lists slow down Windows' DNS Client service). Writing the hosts
 # file needs administrator rights: Core\Admin\SystemAdmin.ps1 (Hosts) downloads and checks the lists itself.
 $script:YumHostsBlockStart='# >>> YUMRAM ad and tracker blocking - start'
@@ -236,16 +236,16 @@ function Start-YumHostsBlockChange {
 function New-YumHostsBlockRow {
     # The VPN page's Network line.
     param($Status=(Get-YumHostsBlockState))
-    $how=('How it works: YUMRAM adds about 10,000 known ad and tracking sites to Windows'' hosts file and sends them nowhere (0.0.0.0) - in every browser and app, no extension needed. ' +
+    $how=('How it works: YUMRAM adds about 10,000 known ad and tracking sites to Windows'' hosts file and sends them nowhere (0.0.0.0). ' +
         'Lists: Peter Lowe''s ad server list and AdAway (about 10,000 sites, kept small so lookups stay fast). Windows asks for administrator permission when it changes. ' +
         'If a website stops working, turn this off. Sites Windows, updates and YUMRAM''s VPN need are never blocked.')
     if(-not $Status.On){
-        return New-YumSecurityRow -Area 'Network' -Name 'Ad and tracker blocking: off' -State 'Info' -StateText 'Off' -Text 'Block ads and trackers in every browser and app - free, no extension, no account.' -Advice $how -Action 'adblockon' -ActionText 'Turn on'
+        return New-YumSecurityRow -Area 'Network' -Name 'Ad and tracker blocking: off' -State 'Info' -StateText 'Off' -Text 'Block about 10,000 known ad and tracking sites on this PC. Free, no extension, no account. Some ads still show, for example video ads on YouTube and Twitch.' -Advice $how -Action 'adblockon' -ActionText 'Turn on'
     }
     $age=$(if($Status.Added){ [int]((Get-Date).Date-$Status.Added.Date).TotalDays }else{ 0 })
     $when=$(if($Status.Added){ $Status.Added.ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture) }else{ 'an earlier day' })
     if($age -gt $script:YumHostsBlockStaleDays){
         return New-YumSecurityRow -Area 'Network' -Name ('Ad and tracker blocking: on ({0:N0} sites)' -f $Status.Count) -State 'Warning' -StateText 'Old list' -Text ('The block list is from {0} - new ad and tracking sites appear every week.' -f $when) -Advice $how -Action 'adblockupdate' -ActionText 'Update the list'
     }
-    return New-YumSecurityRow -Area 'Network' -Name ('Ad and tracker blocking: on ({0:N0} sites)' -f $Status.Count) -State 'Good' -StateText 'On' -Text ('Ads and trackers from {0:N0} known sites are blocked in every browser and app (list from {1}).' -f $Status.Count,$when) -Advice $how -Action 'adblockoff' -ActionText 'Turn off'
+    return New-YumSecurityRow -Area 'Network' -Name ('Ad and tracker blocking: on ({0:N0} sites)' -f $Status.Count) -State 'Good' -StateText 'On' -Text ('{0:N0} known ad and tracking sites are blocked on this PC (list from {1}). Some ads still show, for example video ads on YouTube and Twitch.' -f $Status.Count,$when) -Advice $how -Action 'adblockoff' -ActionText 'Turn off'
 }

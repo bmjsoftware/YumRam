@@ -1304,7 +1304,7 @@ function Invoke-YumSecurityAction {
                 # 5.28.4: ad and tracker blocking in the hosts file (Core\Dns.ps1, Core\Admin\SystemAdmin.ps1 Hosts).
                 $on=($a -ne 'adblockoff')
                 if($a -eq 'adblockon'){
-                    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Block ads and trackers on this PC?`n`nYUMRAM downloads two well-known block lists (Peter Lowe's and AdAway - about 10,000 known ad and tracking sites) and adds them to Windows' hosts file, so they work in every browser and app.`n`nWindows asks for administrator permission. If a website stops working, turn it off here.",'YUMRAM - Ad and tracker blocking','OKCancel','Question')
+                    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Block ads and trackers on this PC?`n`nYUMRAM downloads two well-known block lists (Peter Lowe's and AdAway - about 10,000 known ad and tracking sites) and adds them to Windows' hosts file, so they work without an extension.`n`nWindows asks for administrator permission. If a website stops working, turn it off here.",'YUMRAM - Ad and tracker blocking','OKCancel','Question')
                     if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                 }
                 try{ $job=Start-YumHostsBlockChange -On $on }catch{ $ui.Details.Text='Not changed: Windows'' permission was not given.'; return }
@@ -1314,7 +1314,7 @@ function Invoke-YumSecurityAction {
                 $tm.Add_Tick({param($s,$e) $st=$s.Tag; $j=$st.AdBlockJob
                     if(-not $j.Job.Proc.HasExited -and ((Get-Date)-[datetime]$j.Started).TotalMinutes -lt 5){ return }; $s.Stop()
                     $res=$null; try{ $res=Get-Content -LiteralPath $j.Job.ResultFile -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $j.Job.ResultFile -Force -ErrorAction SilentlyContinue }catch{}
-                    $msg=if($res -and $res.Ok){ if($j.On){ 'Ad and tracker blocking is on: {0:N0} sites blocked in every browser and app.' -f [int]$res.Count }else{ 'Ad and tracker blocking is off - the hosts file is back as it was.' } }
+                    $msg=if($res -and $res.Ok){ if($j.On){ 'Ad and tracker blocking is on: {0:N0} sites blocked.' -f [int]$res.Count }else{ 'Ad and tracker blocking is off - the hosts file is back as it was.' } }
                          else{ 'Not changed: {0}' -f $(if($res -and [string]$res.Message){[string]$res.Message}else{'Windows'' permission was not given.'}) }
                     try{ Write-YumLog ('Ad and tracker blocking: {0}' -f $msg) }catch{}
                     $st.Ui.Details.Text=$msg; try{ Show-YumToast -Text $msg }catch{}

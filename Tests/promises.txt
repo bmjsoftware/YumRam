@@ -54,7 +54,7 @@ TempCleanOwnFilesTest | Core/DiskCleanup.ps1 | only file types that programs lea
 no promise | Core/DiskCleanup.ps1 | open the folder first if you lost something after a crash.
 DiskCleanupTest | Core/DiskCleanup.ps1 | remove the link itself, never what it points to.
 TempCleanOwnFilesTest | Core/DiskCleanup.ps1 | skipExt = file types never touched here (documents a person may have opened from an e-mail or a zip);
-? | Core/Dns.ps1 | Block ads and trackers in every browser and app - free, no extension, no account.
+? | Core/Dns.ps1 | Free, no extension, no account.
 HostsBlockTest | Core/Dns.ps1 | Sites Windows, updates and YUMRAM's VPN need are never blocked.
 DnsUndoTest | Core/Dns.ps1 | Windows asks for administrator permission; Undo puts back exactly what you had.
 no promise | Core/Duplicates.ps1 | {0} (removed for good - Windows could not keep a copy in the Recycle Bin)
