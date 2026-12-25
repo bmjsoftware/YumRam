@@ -151,12 +151,12 @@ function Get-YumShredCount {
     # Runs in the background: tens of thousands of files take a while (UI\DiskCleanupPage.ps1).
     param([string[]]$Paths)
     $set=Get-YumShredFiles -Paths $Paths; $all=@($set.Files); $closed=@($set.Closed); $picked=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); foreach($f in $all){ [void]$picked.Add($f) }
-    $bytes=0L; $cloud=0; $unknown=0; $packed=0; $ssd=$false; $more=@{}
+    $bytes=0L; $cloud=0; $unknown=0; $packed=0; $ssd=$false; $more=@{}; $links=0   # 5.29.3 (line 241): links are counted, so the question can name them
     foreach($f in $all){
-        if($f.StartsWith('link:')){ continue }
+        if($f.StartsWith('link:')){ $links++; continue }
         try{
             $fi=New-Object IO.FileInfo($f); $a=[int]$fi.Attributes; $kind=Get-YumShredItemKind -Attributes $a -Tag $(if($a -band 0x400){Get-YumShredReparseTag -Path $f}else{[uint32]0})
-            if($kind -eq 'link'){ continue }
+            if($kind -eq 'link'){ $links++; continue }
             $bytes+=$fi.Length
             if($kind -eq 'cloudonly'){ $cloud++; continue }
             if($a -band 0x800){ $packed++; if((Get-YumShredDriveKind -Path $f) -eq 'SSD'){ $ssd=$true } }
@@ -166,7 +166,15 @@ function Get-YumShredCount {
         }catch{ $unknown++ }
     }
     $kept=0; $at=''; foreach($m in $more.Values){ if($m.Picked -lt $m.Names){ $kept+=$m.Picked; if(-not $at){ $at=$m.At } } }
-    return [pscustomobject]@{Files=$all.Count;Bytes=$bytes;CloudOnly=$cloud;Kept=$kept;KeptAt=[string]$at;Unknown=$unknown;Closed=$closed.Count;ClosedAt=[string]($closed | Select-Object -First 1);Packed=$packed;Ssd=$ssd}
+    return [pscustomobject]@{Files=$all.Count;Bytes=$bytes;CloudOnly=$cloud;Kept=$kept;KeptAt=[string]$at;Unknown=$unknown;Closed=$closed.Count;ClosedAt=[string]($closed | Select-Object -First 1);Packed=$packed;Ssd=$ssd;Links=$links}
+}
+
+function Get-YumShredLinksText {
+    # 5.29.3 (line 241): a link among the picked items is only removed - what it leads to stays, so nothing about it is
+    # called shredded. Before (the question) and after (-Done). Tested.
+    param([int]$Count,[switch]$Done)
+    if($Done){ return ('Links removed: {0}. The files or folders they lead to are still there.' -f $Count) }
+    return ('{0} of them are links. YUMRAM removes only the link; the file or folder it leads to stays.' -f $Count)
 }
 
 function Get-YumShredPackedText {
@@ -189,7 +197,7 @@ function Remove-YumShredFile {
         $fi=New-Object IO.FileInfo($Path)
         $tag=[uint32]0; if(($fi.Attributes -band [IO.FileAttributes]::ReparsePoint)){ $tag=Get-YumShredReparseTag -Path $Path }
         $kind=Get-YumShredItemKind -Attributes ([int64][int]$fi.Attributes) -Tag $tag
-        if($kind -eq 'link'){ $fi.Delete(); return [pscustomobject]@{Ok=$true;Bytes=0L;Message='link removed (its target was not touched)';CloudOnly=$false} }
+        if($kind -eq 'link'){ $fi.Delete(); return [pscustomobject]@{Ok=$true;Bytes=0L;Message='link removed (its target was not touched)';CloudOnly=$false;Link=$true} }
         # 5.28.6 (GitHub #37): an online-only cloud file has nothing on this PC to overwrite: deleted, and said so.
         if($kind -eq 'cloudonly'){ if($fi.IsReadOnly){ $fi.IsReadOnly=$false }; $fi.Delete(); return [pscustomobject]@{Ok=$true;Bytes=0L;Message='online-only file: deleted, not overwritten';CloudOnly=$true} }
         # 5.29.3 (Q-052): the same file under another name: only this name goes, the file stays whole under the other one.
@@ -300,15 +308,16 @@ function Invoke-YumShred {
     # Shreds files and folders. Returns @{Shredded;Packed;Kept;Closed;Failed;Bytes;Refused;Problems;Ssd;OneDrive;Message}.
     param([string[]]$Paths)
     $set=Get-YumShredFiles -Paths $Paths
-    $ok=0; $bytes=0L; $problems=New-Object Collections.Generic.List[string]; $ssd=$false; $od=$false; $cloud=0; $packed=0; $packedBytes=0L
+    $ok=0; $bytes=0L; $problems=New-Object Collections.Generic.List[string]; $ssd=$false; $od=$false; $cloud=0; $packed=0; $packedBytes=0L; $links=0
     $half=New-Object Collections.Generic.List[object]; $gone=@{}   # names removed only; files really overwritten, by their number
     foreach($f in $set.Files){
-        if($f.StartsWith('link:')){ try{ [IO.Directory]::Delete($f.Substring(5),$false); $ok++ }catch{ $problems.Add(('{0}: {1}' -f $f.Substring(5),$_.Exception.Message)) }; continue }
+        if($f.StartsWith('link:')){ try{ [IO.Directory]::Delete($f.Substring(5),$false); $links++ }catch{ $problems.Add(('{0}: {1}' -f $f.Substring(5),$_.Exception.Message)) }; continue }
         if((Get-YumShredDriveKind -Path $f) -eq 'SSD'){ $ssd=$true }
         if($env:OneDrive -and $f.StartsWith($env:OneDrive.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){ $od=$true }
         $r=Remove-YumShredFile -Path $f
         # 5.28.6 (GitHub #37): online-only cloud files are only deleted - counted apart, never called "shredded".
         if($r.Ok -and $r.PSObject.Properties['CloudOnly'] -and [bool]$r.CloudOnly){ $cloud++; $od=$true }
+        elseif($r.Ok -and $r.PSObject.Properties['Link'] -and [bool]$r.Link){ $links++ }   # 5.29.3 (line 241): a removed link is not a shredded file
         elseif($r.Ok -and $r.PSObject.Properties['OtherNames']){ $half.Add($r) }
         elseif($r.Ok){ $ok++; $bytes+=[long]$r.Bytes; if($r.PSObject.Properties['FileId'] -and $r.FileId){ $gone[[string]$r.FileId]=$true }; if($r.PSObject.Properties['Packed'] -and [bool]$r.Packed){ $packed++; $bytes-=[long]$r.Bytes; $packedBytes+=[long]$r.Bytes } } else { $problems.Add(('{0}: {1}' -f [IO.Path]::GetFileName($f),$r.Message)) }
     }
@@ -324,6 +333,7 @@ function Invoke-YumShred {
     }
     $closed=@($set.Closed)
     $msg=if($ok -gt $packed){ 'Shredded {0} file{1} ({2:N1} MB). Recovery programs can''t bring {3} back.' -f ($ok-$packed),$(if($ok-$packed -eq 1){''}else{'s'}),($bytes/1MB),$(if($ok-$packed -eq 1){'it'}else{'them'}) }elseif($packed){ '' }elseif($cloud -eq 0 -and $kept -eq 0){ 'Nothing was shredded.' }else{ '' }
+    if($links){ $msg=($msg+' '+(Get-YumShredLinksText -Count $links -Done)).Trim() }
     if($packed){ $msg=((Get-YumShredPackedText -Count $packed -Ssd $ssd -Done)+' '+$msg).Trim() }
     if($closed.Count){ $msg=((Get-YumShredClosedText -Count $closed.Count -Where ([string]$closed[0]) -Done)+' '+$msg).Trim() }   # first: it matters most
     if($cloud){ $msg=($msg+(' Only deleted, not shredded: {0} file{1} stored online only (in OneDrive or another cloud), so there was nothing on this PC to overwrite. A copy stays in the cloud''s online recycle bin - empty it there too.' -f $cloud,$(if($cloud -eq 1){''}else{'s'}))).Trim() }
@@ -333,7 +343,7 @@ function Invoke-YumShred {
     if($ssd){ $msg+=' Note: this is an SSD. SSDs move data around inside themselves, so a lab could still find old pieces in the drive''s spare area; turning on BitLocker or device encryption is what fully protects an SSD.' }
     if($od -and -not $cloud){ $msg+=' Note: OneDrive keeps deleted files in its online recycle bin for 30 days - empty it at onedrive.live.com too.' }
     try{ Write-YumLog ('Shredder: {0} file(s), {1:N0} bytes, {2} online-only deleted, {5} kept under another name, {3} problem(s), {4} refused, {6} folder(s) could not be opened, {7} compressed by Windows.' -f $ok,($bytes+$packedBytes),$cloud,$problems.Count,@($set.Refused).Count,$kept,$closed.Count,$packed) }catch{}
-    return [pscustomobject]@{Shredded=$ok;Packed=$packed;CloudOnly=$cloud;Kept=$kept;Closed=$closed.Count;Failed=$problems.Count;Bytes=($bytes+$packedBytes);Refused=@($set.Refused);Problems=$problems.ToArray();Ssd=$ssd;OneDrive=$od;Message=$msg}
+    return [pscustomobject]@{Shredded=$ok;Packed=$packed;CloudOnly=$cloud;Kept=$kept;Closed=$closed.Count;Failed=$problems.Count;Bytes=($bytes+$packedBytes);Refused=@($set.Refused);Problems=$problems.ToArray();Ssd=$ssd;OneDrive=$od;Links=$links;Message=$msg}
 }
 
 # Right-click "Shred with YUMRAM" (files and folders, per user, no administrator). YUMRAM.exe --shred hands the paths

@@ -331,8 +331,9 @@ function Get-YumShredQuestion {
     if($kept){ $more+=("`n`n"+(Get-YumShredKeptText -Count $kept -Where $keptAt)) }
     if($Found.PSObject.Properties['Closed'] -and [int]$Found.Closed){ $more+=("`n`n"+(Get-YumShredClosedText -Count ([int]$Found.Closed) -Where ([string]$Found.ClosedAt))) }   # 5.29.3 (Q-060)
     $packed=$(if($Found.PSObject.Properties['Packed']){[int]$Found.Packed}else{0}); if($packed){ $more+=("`n`n"+(Get-YumShredPackedText -Count $packed -Ssd ([bool]$Found.Ssd))) }   # 5.29.3
+    $links=$(if($Found.PSObject.Properties['Links']){[int]$Found.Links}else{0}); if($links){ $more+=("`n`n"+(Get-YumShredLinksText -Count $links)) }   # 5.29.3 (line 241)
     if($unknown){ $more+=("`n`n{0} of them {1} as {2}: Windows doesn't say whether the same file also has another name, and shredding it would destroy it there too." -f $unknown,$(if($unknown -eq 1){'stays'}else{'stay'}),$(if($unknown -eq 1){'it is'}else{'they are'})) }
-    return ("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nThere is no way back: shredded files are not in the Recycle Bin, and YUMRAM can't bring them back.{5} Copies in other places stay, for example in a backup, in OneDrive or in a Windows restore point." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes ([long]$Found.Bytes)),$list,$more,$(if($packed -or $cloudOnly -or $kept -or $unknown -or ($Found.PSObject.Properties['Closed'] -and [int]$Found.Closed)){''}else{' Recovery programs find only random data.'}))   # 5.29.3: only when it is true for every file
+    return ("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nThere is no way back: shredded files are not in the Recycle Bin, and YUMRAM can't bring them back.{5} Copies in other places stay, for example in a backup, in OneDrive or in a Windows restore point." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes ([long]$Found.Bytes)),$list,$more,$(if($links -or $packed -or $cloudOnly -or $kept -or $unknown -or ($Found.PSObject.Properties['Closed'] -and [int]$Found.Closed)){''}else{' Recovery programs find only random data.'}))   # 5.29.3: only when it is true for every file
 }
 
 function Confirm-YumShred {
