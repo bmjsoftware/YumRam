@@ -27,6 +27,11 @@ $store.Advice='Careful'; $store.Why='Part of Windows.'; Assert-That ((Get-YumUni
 
 $q=Get-YumUninstallQuestion -Program $program; $w=New-YumConfirmOptionWindow @q
 Assert-That ($w.Title -ceq 'YUMRAM - Uninstall' -and $w.FindName('Ok').IsDefault -and $w.FindName('Message').Text -match '^Its own uninstaller opens now' -and $w.FindName('OptionNote').Text -match 'listed for you to decide\.$') 'A desktop program is asked about as before.'
-foreach($f in 'Core\Uninstaller.ps1','UI\UninstallerPage.ps1','UI\Xaml\MainWindow.xaml'){ $t=[IO.File]::ReadAllText((Join-Path $repoRoot $f)); foreach($bad in 'get it back from the Microsoft Store','so nothing is lost for good'){ Assert-That (-not $t.Contains($bad)) ('{0} still says "{1}".' -f $f,$bad) } }
+foreach($f in 'Core\Uninstaller.ps1','UI\UninstallerPage.ps1','UI\Xaml\MainWindow.xaml'){ $t=[IO.File]::ReadAllText((Join-Path $repoRoot $f)); foreach($bad in 'get it back from the Microsoft Store','from the Store','so nothing is lost for good'){ Assert-That (-not $t.Contains($bad)) ('{0} still says "{1}".' -f $f,$bad) } }
 Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'Core\Uninstaller.ps1')).Contains('A Microsoft Store app. Removing it works like "Uninstall" in Settings > Apps: what is saved inside it is deleted too.')) 'The app''s text on the page says it, too.'
+# 5.29.3 (line 187): a Store app YUMRAM has no description for gets no promise that it can be got back.
+$plain=Get-YumProgramDescription -Program ([pscustomobject]@{Name='Zq Unknown Thing 7781';Publisher='Zq Works';Kind='Store'})
+Assert-That ($plain -eq 'A Microsoft Store app from Zq Works.') ('A Store app without a description: {0}' -f $plain)
+$bare=Get-YumProgramDescription -Program ([pscustomobject]@{Name='Zq Unknown Thing 7781';Publisher='';Kind='Store'})
+Assert-That ($bare -eq 'A Microsoft Store app.') ('A Store app without a publisher: {0}' -f $bare)
 Write-Host 'StoreAppQuestionTest passed.'

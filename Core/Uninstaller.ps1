@@ -110,7 +110,7 @@ function Get-YumProgramDescription {
     # Offline, instant: what the program is, in plain words.
     param($Program)
     $name=[string]$Program.Name; $pub=[string]$Program.Publisher
-    if([string]$Program.Kind -eq 'Store'){ $kind=Get-YumProgramKind -Name $name -Publisher $pub; return ('A Microsoft Store app{0}. {1}' -f $(if($pub){' from '+$pub}else{''}),$(if($kind){$kind.Text}else{'You can get it back from the Store any time.'})) }
+    if([string]$Program.Kind -eq 'Store'){ $kind=Get-YumProgramKind -Name $name -Publisher $pub; return ('A Microsoft Store app{0}.{1}' -f $(if($pub){' from '+$pub}else{''}),$(if($kind){' '+$kind.Text}else{''})) }   # 5.29.3 (line 187): no promise that the app can be got back
     $parts=@()
     $exe=Get-YumProgramMainExe -Program $Program
     $fileDesc=''
