@@ -61,13 +61,20 @@ function Get-Verdict([string]$Path){
 }
 
 try{
+    # Samples are never sent from this machine: set first, read back, and go on only when Windows took it.
+    function Test-NeverSend($Value){ return ("$Value" -eq '2') }
+    try{ Set-MpPreference -SubmitSamplesConsent NeverSend -ErrorAction Stop }catch{ Say ('setting "never send samples": {0}' -f $_.Exception.Message) }
+    $consentNow=$null; try{ $consentNow=(Get-MpPreference -ErrorAction Stop).SubmitSamplesConsent }catch{}
+    Say ('Defender on this machine: sample sending reads "{0}" (2 = never send)' -f $consentNow)
+    if(-not (Test-NeverSend $consentNow)){ throw 'Not checked: Windows did not take "never send samples" on this machine, so no file is scanned here.' }
+    Write-Host '::notice title=Defender on this machine::samples not sent; not equal to a home PC with Windows'' defaults'   # said with every result of this check
     if($TestCloudUnreachable){ Say 'TEST: cloud check reported as unreachable' }
     # ---- normal settings, as on a user's PC
     $was=Get-MpPreference
     foreach($x in @($was.ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }
     foreach($x in @($was.ExclusionExtension)){ if($x){ Remove-MpPreference -ExclusionExtension $x } }
     foreach($x in @($was.ExclusionProcess)){ if($x){ Remove-MpPreference -ExclusionProcess $x } }
-    Set-MpPreference -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection Enabled
+    Set-MpPreference -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -PUAProtection Enabled
     $mp=Get-MpCmdRun
     $u=Invoke-Mp @('-SignatureUpdate')
     if($u.Code -ne 0){ $u=Invoke-Mp @('-SignatureUpdate','-MMPC') }

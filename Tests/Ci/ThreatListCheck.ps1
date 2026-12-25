@@ -69,12 +69,19 @@ if(-not (Test-Path -LiteralPath (Join-Path $List 'yumram-threat-db.sig'))){ thro
 Say ('Machine: {0} build {1}, {2} account; list SHA-256 {3}' -f $os.Caption,$os.BuildNumber,$Account,$sha)
 
 try{
+    # Samples are never sent from this machine: set first, read back, and go on only when Windows took it.
+    function Test-NeverSend($Value){ return ("$Value" -eq '2') }
+    try{ Set-MpPreference -SubmitSamplesConsent NeverSend -ErrorAction Stop }catch{ Say ('setting "never send samples": {0}' -f $_.Exception.Message) }
+    $consentNow=$null; try{ $consentNow=(Get-MpPreference -ErrorAction Stop).SubmitSamplesConsent }catch{}
+    Say ('Defender on this machine: sample sending reads "{0}" (2 = never send)' -f $consentNow)
+    if(-not (Test-NeverSend $consentNow)){ Stop-Check 2 'not checked: Windows did not take "never send samples" on this machine' }
+    Write-Host '::notice title=Defender on this machine::samples not sent; not equal to a home PC with Windows'' defaults'   # said with every result of this check
     # ---- the published YUMRAM, compared with its published checksum
     $o=Invoke-Native { gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" }; if($LASTEXITCODE){ Stop-Check 2 'the published version could not be read' }
     $rel=($o -join "`n") | ConvertFrom-Json; $a=@($rel.assets | Where-Object { [string]$_.name -match '^YUMRAM-Setup-[\d.]+\.exe$' })[0]
     if(-not $a -or [string]$a.digest -notmatch '^sha256:([0-9a-f]{64})$'){ Stop-Check 2 'no published setup with a checksum' }; $want=$Matches[1]
     # ---- Defender as on a normal PC, with its newest definitions
-    Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples
+    Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend
     $pf=Get-MpPreference
     foreach($x in @($pf.ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }; foreach($x in @($pf.ExclusionProcess)){ if($x){ Remove-MpPreference -ExclusionProcess $x } }; foreach($x in @($pf.ExclusionExtension)){ if($x){ Remove-MpPreference -ExclusionExtension $x } }
     $fetched=$false; for($i=1;$i -le 6;$i++){ try{ Update-MpSignature -ErrorAction Stop; $fetched=$true; break }catch{ Say ('fetching the definitions, try {0}: {1}' -f $i,$_.Exception.Message); Start-Sleep 40 } }
