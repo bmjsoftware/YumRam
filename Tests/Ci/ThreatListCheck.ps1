@@ -74,7 +74,8 @@ try{
     $rel=($o -join "`n") | ConvertFrom-Json; $a=@($rel.assets | Where-Object { [string]$_.name -match '^YUMRAM-Setup-[\d.]+\.exe$' })[0]
     if(-not $a -or [string]$a.digest -notmatch '^sha256:([0-9a-f]{64})$'){ Stop-Check 2 'no published setup with a checksum' }; $want=$Matches[1]
     # ---- Defender as on a normal PC, with its newest definitions
-    Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples
+    Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend
+    Write-Host '::notice title=Defender on this machine::samples not sent; not equal to a home PC with Windows'' defaults'   # D-148: said with every result of this check
     $pf=Get-MpPreference
     foreach($x in @($pf.ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }; foreach($x in @($pf.ExclusionProcess)){ if($x){ Remove-MpPreference -ExclusionProcess $x } }; foreach($x in @($pf.ExclusionExtension)){ if($x){ Remove-MpPreference -ExclusionExtension $x } }
     $fetched=$false; for($i=1;$i -le 6;$i++){ try{ Update-MpSignature -ErrorAction Stop; $fetched=$true; break }catch{ Say ('fetching the definitions, try {0}: {1}' -f $i,$_.Exception.Message); Start-Sleep 40 } }
