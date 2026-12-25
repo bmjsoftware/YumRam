@@ -53,7 +53,7 @@ function Open-Sink{   # a window of the test's own that takes the keys until the
     $sinkWin=$null; for($i=0;$i -lt 30 -and -not $sinkWin;$i++){ Start-Sleep 1; $sinkWin=$AE::RootElement.FindFirst($TS::Children,(New-Cond $AE::NameProperty 'QA keys go here')) }
     if(-not $sinkWin){ throw 'the test''s own window for the keys did not open' }; try{ $sinkWin.SetFocus() }catch{}; Start-Sleep 1
 }
-function Send-KeysUntilAsked($P,[string]$NoteFile,[string]$Ver){
+function Send-KeysUntilAsked($P,[string]$NoteFile,[string]$Ver,[string]$FirstDecoy){
     $sent=0; $inGuard=0; $seen=$null; $shown=$null; $turn=0; $run=[Diagnostics.Stopwatch]::StartNew(); $cycle=@('{TAB}',' ','{ENTER}'); $byGuard=New-Cond $AE::NameProperty 'YUMRAM ransomware guard'
     while($run.Elapsed.TotalSeconds -lt 120){
         $nm=''; try{ $top=Get-TopWindow $AE::FocusedElement; if($top){ $nm=[string]$top.Current.Name } }catch{}
@@ -68,6 +68,18 @@ function Send-KeysUntilAsked($P,[string]$NoteFile,[string]$Ver){
     if($inGuard -ge 4){ Result 'GUARD-185-stray-key' ($still -and $isOpen) ('Tab, Space and Enter kept coming while the question came to the front and for 4 seconds after: {0} keys landed in its window; the program is still paused and not ended: {1}; the question is still open: {2}' -f $inGuard,$still,$isOpen) }
     elseif($inGuard -eq 0 -and $isOpen){
         Result 'GUARD-185-keys-elsewhere' $still ('the question came on the screen while another window had the keyboard: none of {0} keys reached it, and the program is still paused: {1}' -f $sent,$still)
+        # Lines 235 and 250: a second program changes another of the guard's files while the question is open.
+        $n0=@(Read-LogShared $logf).Count; $w2='C:\Qa\QaWriter.exe'; Copy-Item -LiteralPath $editor -Destination $w2 -Force
+        $d2=@(@(foreach($fo in 'MyDocuments','MyPictures','Desktop'){ Get-ChildItem -LiteralPath ([Environment]::GetFolderPath($fo)) -Filter '!YUMRAM guard*.docx' -Force -ErrorAction SilentlyContinue }) | Where-Object { $_.FullName -ne $FirstDecoy } | Select-Object -First 1)[0]
+        if(-not $d2){ Note ('GUARD {0}: no second guard file found, so the second alarm shows nothing' -f $Ver) }else{
+            Start-Sleep 12; $script:Second=Start-Process $w2 -ArgumentList ('"{0}"' -f $d2.FullName) -PassThru
+            $at=''; $gw2=$AE::RootElement.FindFirst($TS::Children,$byGuard); for($i=0;$i -lt 40 -and $at -notmatch 'another alarm';$i++){ Start-Sleep 1; try{ $ab=$gw2.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'Alarm')); if($ab){ $at=(([Windows.Automation.TextPattern]$ab.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)).DocumentRange.GetText(-1) -replace '\s+',' ').Trim() } }catch{} }
+            $logged=@(@(Read-LogShared $logf | Select-Object -Skip $n0) | Where-Object { $_ -match 'Ransomware guard alarm: QaWriter' }).Count
+            Say ('GUARD {0}: second alarm: the window adds "{1}"; log lines about it: {2}; second program frozen: {3}' -f $Ver,$at,$logged,(Test-Frozen $script:Second)); Save-Screen "guard-$Ver-second-alarm"
+            Result 'GUARD-250-shown' ($at -match 'another alarm') ('a second program changed another guarded file while the question was open: the open window says so: {0}' -f ($at -match 'another alarm'))
+            Result 'GUARD-250-logged' ($logged -ge 1) ('the log has a line for the second alarm that names the program: {0}' -f ($logged -ge 1))
+            Start-Sleep 3
+        }
         # The stray click: the pointer is where an answer appears, and clicks keep coming. The question is on top but not in front, so the first click brings it to the front and presses in one go.
         $gw=$AE::RootElement.FindFirst($TS::Children,$byGuard); $ge=$gw.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'End')); $rc=$ge.Current.BoundingRectangle
         [void][QaIn.U]::SetCursorPos([int]($rc.X+$rc.Width/2),[int]($rc.Y+$rc.Height/2)); for($c=0;$c -lt 14;$c++){ [QaIn.U]::mouse_event(2,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 60; [QaIn.U]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 160 }
@@ -85,7 +97,7 @@ function Test-Paused([string]$Ver){
     try{
         for($i=0;$i -lt 40 -and -not $decoy;$i++){ Start-Sleep 3; $decoy=@(@(foreach($f in 'MyDocuments','MyPictures','Desktop'){ Get-ChildItem -LiteralPath ([Environment]::GetFolderPath($f)) -Filter '!YUMRAM guard*.docx' -Force -ErrorAction SilentlyContinue }) | Select-Object -First 1)[0] }
         if(-not $decoy){ throw 'the ransomware guard put no decoy file down' }; Start-Sleep 10
-        if($Ver -ne '5.29.0'){ Open-Sink }; $pw=Start-Process $editor -ArgumentList ('"{0}"' -f $decoy.FullName) -PassThru; if($Ver -ne '5.29.0'){ Send-KeysUntilAsked $pw $note $Ver }; for($i=0;$i -lt 120 -and -not ((Test-Path $note) -and (Test-Frozen $pw));$i++){ Start-Sleep 1 }
+        if($Ver -ne '5.29.0'){ Open-Sink }; $pw=Start-Process $editor -ArgumentList ('"{0}"' -f $decoy.FullName) -PassThru; if($Ver -ne '5.29.0'){ Send-KeysUntilAsked $pw $note $Ver $decoy.FullName }; for($i=0;$i -lt 120 -and -not ((Test-Path $note) -and (Test-Frozen $pw));$i++){ Start-Sleep 1 }
         $fr=Test-Frozen $pw; Say ('PAUSED {0}: the guard paused the program: {1}; note written: {2}' -f $Ver,$fr,(Test-Path $note)); if(-not $fr){ throw 'the guard did not pause the program, so nothing can be shown' }; Save-Screen "paused-$Ver"
         if($Ver -ne '5.29.0'){   # lines 185, 235, 250 (25 Dec): the guard's question is a window of its own
             $byName=New-Cond $AE::NameProperty 'YUMRAM ransomware guard'; $gw=$null; for($i=0;$i -lt 30 -and -not $gw;$i++){ $gw=$AE::RootElement.FindFirst($TS::Children,$byName); if(-not $gw){ Start-Sleep 1 } }
@@ -103,7 +115,7 @@ function Test-Paused([string]$Ver){
         $a=Invoke-UninstallYum '7' "paused-$Ver-go"; Say ('PAUSED {0}, uninstall: {1}' -f $Ver,($a -join ' || ')); Start-Sleep 5; $gone=-not (Test-Path (Join-Path $dir 'YUMRAM.exe')); $fr=Test-Frozen $pw; $pw.Refresh(); $lives=-not $pw.HasExited
         if(-not $gone){ throw 'YUMRAM was not removed' }
         Assert-Fix $Ver 'PAUSED-87' (-not $fr -and ($Ver -eq '5.29.0' -or $lives)) ('YUMRAM is removed; the program is still there: {0}, still frozen: {1}; the person was asked about it: {2}' -f $lives,$fr,[bool]($a -match 'paused this program'))
-    }finally{ if($pw){ try{ $pw.Kill() }catch{} } }
+    }finally{ if($pw){ try{ $pw.Kill() }catch{} }; try{ if($script:Second){ $script:Second.Kill() } }catch{} }
 }
 $hosts=Join-Path $env:windir 'System32\drivers\etc\hosts'; $hosts0=[IO.File]::ReadAllBytes($hosts)
 function Update-List([string]$What){   # the page's own button; returns what the page says at the end
