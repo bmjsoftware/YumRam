@@ -64,10 +64,21 @@ function Send-KeysUntilAsked($P,[string]$NoteFile,[string]$Ver){
         Start-Sleep -Milliseconds 100
     }
     $P.Refresh(); $still=(-not $P.HasExited) -and (Test-Frozen $P); $isOpen=[bool]$AE::RootElement.FindFirst($TS::Children,$byGuard); Save-Screen "guard-$Ver-after-keys"
-    try{ $script:Sink.Kill() }catch{}
     Say ('GUARD {0}: keys sent {1}, of them into the guard''s window {2}; paused: {3}; question open: {4}; note written: {5}' -f $Ver,$sent,$inGuard,$still,$isOpen,(Test-Path $NoteFile))
-    if($inGuard -lt 4){ Note ('GUARD {0}: only {1} keys landed in the guard''s window while it was in front (window on the screen: {2}), so the stray-key case shows nothing here' -f $Ver,$inGuard,$isOpen) }
-    else{ Result 'GUARD-185-stray-key' ($still -and $isOpen) ('Tab, Space and Enter kept coming while the question came to the front and for 4 seconds after: {0} keys landed in its window; the program is still paused and not ended: {1}; the question is still open: {2}' -f $inGuard,$still,$isOpen) }
+    if($inGuard -ge 4){ Result 'GUARD-185-stray-key' ($still -and $isOpen) ('Tab, Space and Enter kept coming while the question came to the front and for 4 seconds after: {0} keys landed in its window; the program is still paused and not ended: {1}; the question is still open: {2}' -f $inGuard,$still,$isOpen) }
+    elseif($inGuard -eq 0 -and $isOpen){
+        Result 'GUARD-185-keys-elsewhere' $still ('the question came on the screen while another window had the keyboard: none of {0} keys reached it, and the program is still paused: {1}' -f $sent,$still)
+        # The stray click: the pointer is where an answer appears, and clicks keep coming. The question is on top but not in front, so the first click brings it to the front and presses in one go.
+        $gw=$AE::RootElement.FindFirst($TS::Children,$byGuard); $ge=$gw.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'End')); $rc=$ge.Current.BoundingRectangle
+        [void][QaIn.U]::SetCursorPos([int]($rc.X+$rc.Width/2),[int]($rc.Y+$rc.Height/2)); for($c=0;$c -lt 14;$c++){ [QaIn.U]::mouse_event(2,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 60; [QaIn.U]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 160 }
+        $nm=''; try{ $top=Get-TopWindow $AE::FocusedElement; if($top){ $nm=[string]$top.Current.Name } }catch{}
+        $P.Refresh(); $still2=(-not $P.HasExited) -and (Test-Frozen $P); $open2=[bool]$AE::RootElement.FindFirst($TS::Children,$byGuard); Save-Screen "guard-$Ver-after-clicks"
+        Say ('GUARD {0}: after the clicks the window in front is "{1}"; paused: {2}; question open: {3}' -f $Ver,$nm,$still2,$open2)
+        if($still2 -and $open2 -and $nm -ne 'YUMRAM ransomware guard'){ Note ('GUARD {0}: after 14 clicks on "End it" the question is not in front, so the clicks may not have reached it; nothing shown' -f $Ver) }
+        else{ Result 'GUARD-185-stray-click' ($still2 -and $open2) ('14 clicks, about 4 a second, on the answer "End it", the first one while the question was on top but not in front: the program is still paused and not ended: {0}; the question is still open: {1}' -f $still2,$open2) }
+    }
+    else{ Note ('GUARD {0}: only {1} keys landed in the guard''s window while it was in front (window on the screen: {2}), so the stray-key case shows nothing here' -f $Ver,$inGuard,$isOpen) }
+    try{ $script:Sink.Kill() }catch{}
 }
 function Test-Paused([string]$Ver){
     $decoy=$null; $pw=$null; $note=Join-Path $dir 'ransom-paused.txt'
