@@ -76,7 +76,7 @@ try{
     Start-Sleep -Milliseconds 1200
     $newbad=Join-Path $watch 'new-download.bin'; [IO.File]::WriteAllBytes($newbad,$bytes)
     $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground
-    Assert-That ($script:Yum.ClamBg.Pending.Count -eq 1 -and $null -eq $script:Yum.ClamBg.Ps) ('A new file waits until it stops changing. Waiting: {0}; job running: {1}.' -f $script:Yum.ClamBg.Pending.Count,$(if($null -eq $script:Yum.ClamBg.Ps){'none'}else{[string]$script:Yum.ClamBg.Op}))
+    Assert-That ($script:Yum.ClamBg.Pending.Count -eq 1 -and $null -eq $script:Yum.ClamBg.Ps) ('A new file waits until it stops changing. Waiting: {0}; job running: {1}. quiet={2} recheck={3} watch={4} rt={5} dir={6} newer={7} seen={8}' -f $script:Yum.ClamBg.Pending.Count,$(if($null -eq $script:Yum.ClamBg.Ps){'none'}else{[string]$script:Yum.ClamBg.Op}),$(try{[bool](Test-YumGameQuiet)}catch{'error: '+$_.Exception.Message}),$(try{[bool](Test-YumLastScanFindsRecheck)}catch{'error: '+$_.Exception.Message}),($script:Yum.Config['ClamWatchDownloads'] -eq $true),($script:Yum.Config['GuardEnabled'] -ne $false -and $script:Yum.Config['GuardFiles'] -ne $false),[IO.Directory]::Exists($watch),@(Get-ChildItem -LiteralPath $watch -File | Where-Object { $_.LastWriteTime -ge $script:Yum.ClamBg.Since }).Count,$script:Yum.ClamBg.Seen.Count)
     foreach($k in @($script:Yum.ClamBg.Pending.Keys)){ $script:Yum.ClamBg.Pending[$k].At=(Get-Date).AddSeconds(-10) }
     $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground
     # 5.27.9: another antivirus (GitHub's runner has Defender) can touch a brand-new file, which changes its time stamp -
