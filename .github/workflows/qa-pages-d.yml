@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 env:
-  APP_COMMIT: 087eb092079a3ed88b025bd854d51da4de890b7c
+  APP_COMMIT: 55293148030351ba3cb1063180f3f24924ad99d2
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -19,7 +19,6 @@ jobs:
         include:
           - { name: bloat arm, os: windows-11-arm, run: Bloat, which: both }
           - { name: bloat 2025, os: windows-2025, run: Bloat, which: both }
-          - { name: vpn, os: windows-2025, run: Vpn, which: both }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:

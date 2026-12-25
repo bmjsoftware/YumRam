@@ -59,7 +59,7 @@ function Find-AppRow([string]$Name){
 function Test-Bloat([string]$Ver){
     $app=$null; foreach($x in @(@('Clipchamp.Clipchamp','Clipchamp'),@('Microsoft.WindowsFeedbackHub','Feedback Hub'))){ $k=@(Get-AppxPackage -Name $x[0])[0]; if($k){ $app=[pscustomobject]@{Id=$x[0];Name=$x[1];Folder=(Join-Path $env:LOCALAPPDATA ('Packages\{0}\LocalState' -f $k.PackageFamilyName))}; break } }
     if(-not $app){ throw 'neither Clipchamp nor Feedback Hub is on this machine' }
-    $file=Join-Path $app.Folder 'qa-made-up-project.txt'
+    $file=Join-Path $app.Folder 'qa-made-up-project.txt'; $shut=Join-Path $app.Folder 'qa-closed'; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     try{
         Invoke-El (Get-El 'WindowsBloat'); Start-Sleep 8
         $a=Read-Bulk "bloat-$Ver-before"; Say ('BLOAT {0} before: "Can be removed together" says {1}; {2}' -f $Ver,$a.Number,$a.Text)
@@ -74,7 +74,24 @@ function Test-Bloat([string]$Ver){
         $less=($a.Number -match '^\d+$' -and $b.Number -match '^\d+$' -and [int]$b.Number -eq [int]$a.Number-1); $told=($why -match 'has saved something on this PC'); $here=(@(Get-AppxPackage -Name $app.Id).Count -gt 0)
         Assert-Fix $Ver 'BLOAT-58' (-not $in -and ($Ver -eq '5.29.0' -or ($less -and $told -and $here))) ('{0} still in "Remove several at once": {1}; number {2} -> {3}; its text says something is saved in it: {4}; still installed: {5}' -f $app.Name,$in,$a.Number,$b.Number,$told,$here)
         if($Ver -ne '5.29.0' -and $app.Id -eq 'Clipchamp.Clipchamp'){ Result 'BLOAT-58-one' ($q1 -match 'NOT coming back') ('the question for this one app names what is lost: {0}' -f [bool]($q1 -match 'NOT coming back')) }
-    }finally{ if(Test-Path -LiteralPath $file){ Remove-Item -LiteralPath $file -Force } }
+        # D-126, Windows refuses: a folder of the app that can't be opened. YUMRAM can't know what is in it, so the app must not be in the group.
+        Remove-Item -LiteralPath $file -Force; New-Item -ItemType Directory -Path $shut -Force | Out-Null; [IO.File]::WriteAllText((Join-Path $shut 'inside.txt'),'made up by QA')
+        [void](Invoke-Native { icacls.exe $shut /deny ('*'+$sid+':(RX)') }); $can=$true; try{ [void][IO.Directory]::GetFiles($shut) }catch{ $can=$false }
+        if($can){ Note ('BLOAT {0}: the closed folder can still be opened, so this shows nothing' -f $Ver) }else{
+            Invoke-El (Wait-Enabled 'Reload' 60); Start-Sleep 6; $shutAsk=Read-Bulk "bloat-$Ver-closed"; $shutIn=($shutAsk.Asked -and $shutAsk.Text -match [regex]::Escape($app.Name))
+            $shutRow=Find-AppRow $app.Name; $shutWhy=''; if($shutRow){ Select-Row $shutRow; Start-Sleep 2; $shutWhy=Get-VisText 'ExplainWhy' }
+            Say ('BLOAT {0} with a folder in {1} that cannot be opened: the number says {2}; {3}; its own text "{4}"' -f $Ver,$app.Name,$shutAsk.Number,$shutAsk.Text,$shutWhy)
+            Assert-Fix $Ver 'BLOAT-58-closed' (-not $shutIn -and $shutWhy -match 'check whether it has saved something') ('a folder of {0} cannot be opened: still in "Remove several at once": {1}; its text says YUMRAM could not check: {2}' -f $app.Name,$shutIn,($shutWhy -match 'check whether it has saved something'))
+        }
+        [void](Invoke-Native { icacls.exe $shut /remove:d ('*'+$sid) }); Remove-Item -LiteralPath $shut -Recurse -Force
+        # D-126, an old answer: the page was loaded while nothing was saved; then a file is saved and nobody presses Reload. The question is answered No.
+        Invoke-El (Wait-Enabled 'Reload' 60); Start-Sleep 6; $fresh=Read-Bulk "bloat-$Ver-fresh"
+        if(-not ($fresh.Asked -and $fresh.Text -match [regex]::Escape($app.Name))){ Note ('BLOAT {0}: with nothing saved, {1} is not back in the group ({2}), so the case "saved after the page was loaded" shows nothing' -f $Ver,$app.Name,$fresh.Text) }else{
+            [IO.File]::WriteAllText($file,'made up by QA'); Start-Sleep 20; $late=Read-Bulk "bloat-$Ver-saved-later"; $lateIn=($late.Asked -and $late.Text -match [regex]::Escape($app.Name))
+            Say ('BLOAT {0}, a file saved after the page was loaded and no Reload: the number says {1}; {2}' -f $Ver,$late.Number,$late.Text)
+            Assert-Fix $Ver 'BLOAT-58-saved-later' (-not $lateIn) ('a file saved in {0} after the page was loaded, no Reload pressed: the app is still offered in "Remove several at once": {1} (answered No, nothing was removed)' -f $app.Name,$lateIn)
+        }
+    }finally{ if(Test-Path -LiteralPath $file){ Remove-Item -LiteralPath $file -Force }; if(Test-Path -LiteralPath $shut){ [void](Invoke-Native { icacls.exe $shut /remove:d ('*'+$sid) }); Remove-Item -LiteralPath $shut -Recurse -Force -ErrorAction SilentlyContinue } }
 }
 
 # ---- 46
