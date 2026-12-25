@@ -18,7 +18,7 @@ function Get-YumNetworkPlace { [pscustomobject]@{Open=$script:Open;Name='Cafe Fr
 function Get-YumVpnTunnels { @() }
 function Test-YumVpnGameRunning { $script:Game }
 function Get-YumOpenVpnPageState { $null }
-function Get-YumWireGuardTunnels { for($i=0;$i -lt $script:Own;$i++){ [pscustomobject]@{Name='yum-x';Label='Office';Installed=$true;Running=$false} } }
+function Get-YumWireGuardTunnels { for($i=0;$i -lt $script:Own;$i++){ [pscustomobject]@{Name='yum-x';Label='Office';Installed=$true;Running=$false;AutoCarries='All'} } }   # 5.29.3 (line 251): only a VPN that carries all traffic would connect, so only then the game holds something back
 function Set-YumWireGuardTunnelState { param($Name,$Connect) $script:Connects++; $true }
 function Wait-YumWireGuardTraffic { param($Seconds,$Name) $true }
 function Get-YumVpnState { $script:State }
