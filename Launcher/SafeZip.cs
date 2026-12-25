@@ -132,4 +132,131 @@ namespace YumZip
             using (var s = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read)) return ExtractToNewFolder(s, folder);
         }
     }
+
+    // 5.29.3: the files YUMRAM itself brings (Launcher\program-files.txt). YUMRAM's program folders have everyday names (Tools,
+    // Config, Core...), so in a folder it shares with other things they can hold somebody's own files. Uninstalling, the backup
+    // before an update and going back touch only what is on this list. Used by YUMRAM-Setup.exe and YUMRAM.exe.
+    public static class ProgramList
+    {
+        public const string FileName = @"Launcher\program-files.txt";
+        public static readonly string[] Top = { "VERSION", "LICENSE", "README.md", "CHANGELOG.md", "YUMRAM.exe" };
+
+        // The lists found in these folders together (a newer one also names what older versions had), or null when there is none.
+        public static HashSet<string> Read(params string[] folders)
+        {
+            HashSet<string> all = null;
+            foreach (string folder in folders)
+            {
+                string[] lines;
+                try { string f = Path.Combine(folder, FileName); if (!File.Exists(f)) continue; lines = File.ReadAllLines(f); } catch { continue; }
+                foreach (string line in lines)
+                {
+                    string t = line.Trim(); if (t.Length == 0 || t[0] == '#') continue;
+                    try { t = SafeZip.CheckEntryName(t); } catch (InvalidDataException) { continue; }
+                    if (all == null) all = new HashSet<string>(Top, StringComparer.OrdinalIgnoreCase);
+                    all.Add(t);
+                }
+            }
+            return all;
+        }
+
+        // Deletes the listed files in the program folders, then the folders that are empty after that. A folder that is a link is
+        // left alone with everything behind it.
+        public static void Remove(string root, HashSet<string> files)
+        {
+            string r = Path.GetFullPath(root).TrimEnd('\\');
+            var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string rel in files)
+            {
+                if (rel.IndexOf('\\') < 0) continue;   // the ones at the top are handled one by one
+                string f = Path.Combine(r, rel);
+                if (!IsLinkBelow(r, Path.GetDirectoryName(f))) { try { if (File.Exists(f)) File.Delete(f); } catch { } }
+                for (string d = Path.GetDirectoryName(rel); !string.IsNullOrEmpty(d); d = Path.GetDirectoryName(d)) dirs.Add(d);
+            }
+            var deepest = new List<string>(dirs); deepest.Sort((a, b) => b.Length.CompareTo(a.Length));
+            foreach (string d in deepest) { string p = Path.Combine(r, d); if (!IsLinkBelow(r, p)) { try { if (Directory.Exists(p)) Directory.Delete(p, false); } catch { } } }   // false: only an empty one goes
+        }
+
+        // True when the path or a folder between it and root is a link. root itself may be one: that is where YUMRAM is.
+        static bool IsLinkBelow(string root, string path)
+        {
+            for (string p = path; p != null && p.Length > root.Length; p = Path.GetDirectoryName(p))
+                try { if (Directory.Exists(p) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) return true; } catch { return true; }
+            return false;
+        }
+    }
+
+    // 5.29.3 (Q-088): copying program files so that a power cut half-way is noticed. A small file in the YUMRAM folder says
+    // "not finished" from before the first file is copied until after the last one. YUMRAM.exe sees it at the next start and
+    // puts the kept previous version (.previous) back. Used by YUMRAM-Setup.exe and YUMRAM.exe.
+    public static class ProgramCopy
+    {
+        public const string MarkName = "update-unfinished.txt";
+
+        // The file stays open while files are copied, so a YUMRAM started meanwhile can tell "still copying" from "stopped".
+        public static FileStream Begin(string dir)
+        {
+            var f = new FileStream(Path.Combine(dir, MarkName), FileMode.Create, FileAccess.Write, FileShare.None);
+            byte[] text = System.Text.Encoding.ASCII.GetBytes("YUMRAM is copying its program files. This file goes away when that is done.\r\n");
+            f.Write(text, 0, text.Length); f.Flush(true);
+            TakeNote(dir);   // from here the mark tells
+            return f;
+        }
+
+        // 5.29.3 (D-048, D-065): the updater was ended after the old YUMRAM had closed and before it copied anything: nothing opened
+        // again, and nobody said why. The updater leaves this note first; the installed YUMRAM (5.28.6 or newer) shows it once at its
+        // next start and deletes it. Its only purpose is telling the person. A note that is already there is never touched.
+        public const string NoteName = "config-reset-notice.txt";
+        const string NoteStart = "The last update didn't finish.";   // Core\Config.ps1 knows this sentence too
+        public static void LeaveNote(string dir)
+        {
+            try
+            {
+                // WORDS-UNTOLD-CASES-QA, part C. 400 characters at most: that is what 5.29.0 shows.
+                byte[] text = System.Text.Encoding.UTF8.GetBytes(NoteStart + " You still have the version you had before, and your settings are unchanged. You can try the update again. If it breaks off again, look in Windows Security, under \"Protection history\", and tell us the name it shows. Please leave Windows Security on and don't press Allow.");
+                using (var f = new FileStream(Path.Combine(dir, NoteName), FileMode.CreateNew, FileAccess.Write, FileShare.None)) { f.Write(text, 0, text.Length); f.Flush(true); }
+            }
+            catch { }   // there is a note already, or the folder can't be written: the update goes on
+        }
+        public static void TakeNote(string dir)
+        {
+            try { string n = Path.Combine(dir, NoteName); if (File.Exists(n) && File.ReadAllText(n).StartsWith(NoteStart, StringComparison.Ordinal)) File.Delete(n); } catch { }
+        }
+        public static void End(FileStream mark) { string p = mark.Name; mark.Dispose(); File.Delete(p); }
+
+        // VERSION goes last, so the version number is never newer than the files. YUMRAM.exe goes first when a newer version
+        // is put in (it knows this file) and at the very end when an older one is put back (it may not know it).
+        public static List<string> Order(IEnumerable<string> files, string root, bool goingBack)
+        {
+            string exe = Path.Combine(root, "YUMRAM.exe"), version = Path.Combine(root, "VERSION");
+            var rest = new List<string>(); string e = null, v = null;
+            foreach (string f in files)
+            {
+                if (string.Equals(f, exe, StringComparison.OrdinalIgnoreCase)) e = f;
+                else if (string.Equals(f, version, StringComparison.OrdinalIgnoreCase)) v = f;
+                else rest.Add(f);
+            }
+            if (e != null && !goingBack) rest.Insert(0, e);
+            if (v != null) rest.Add(v);
+            if (e != null && goingBack) rest.Add(e);
+            return rest;
+        }
+
+        // Copies one file and has Windows write it to the drive now. replaceExe: YUMRAM.exe may be running - it can't be
+        // overwritten, but it can be renamed; the new one is complete before it takes the name.
+        public static void Put(string from, string dest, bool replaceExe)
+        {
+            if (!replaceExe || !File.Exists(dest)) { File.Copy(from, dest, true); ToDrive(dest); return; }
+            string fresh = dest + ".new", old = dest + ".old";
+            try
+            {
+                File.Copy(from, fresh, true); ToDrive(fresh);
+                try { if (File.Exists(old)) File.Delete(old); } catch { }
+                File.Move(dest, old);
+                try { File.Move(fresh, dest); } catch { File.Move(old, dest); throw; }
+            }
+            finally { try { if (File.Exists(fresh)) File.Delete(fresh); } catch { } }
+        }
+        static void ToDrive(string file) { try { using (var f = new FileStream(file, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) f.Flush(true); } catch { } }
+    }
 }

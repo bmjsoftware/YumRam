@@ -84,7 +84,7 @@
         </Border>
         <StackPanel Grid.Column="1" VerticalAlignment="Center">
           <TextBlock Text="Diagnostics" FontFamily="{StaticResource TitleFont}" FontSize="26" FontWeight="SemiBold"/>
-          <TextBlock Text="Understand crashes, freezes, black screens and hardware problems. Everything stays on this PC." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+          <TextBlock Text="Understand crashes, freezes, black screens and hardware problems." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
         </StackPanel>
       </Grid>
     </DockPanel>

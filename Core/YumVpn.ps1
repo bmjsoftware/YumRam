@@ -400,9 +400,13 @@ function Test-YumWarpKeyMismatch {
     return [bool]($reg -and $eng -and ($reg -ne $eng))
 }
 
+$script:YumShippedEngine=@{File='';Build=''}
 function Get-YumShippedEngineBuild {
     # The engine build this YUMRAM ships (EngineBuild in Core\VpnTunnel.cs, built into Core\YumTunnel.exe).
-    try{ $m=[regex]::Match([IO.File]::ReadAllText((Join-Path ([string]$script:Yum.Root) 'Core\VpnTunnel.cs')),'EngineBuild = "([^"]+)"'); if($m.Success){ return $m.Groups[1].Value } }catch{}
+    # 5.29.3: read once per folder - the VPN page now asks while it is connected.
+    $f=Join-Path ([string]$script:Yum.Root) 'Core\VpnTunnel.cs'
+    if([string]$script:YumShippedEngine.File -eq $f){ return [string]$script:YumShippedEngine.Build }
+    try{ $m=[regex]::Match([IO.File]::ReadAllText($f),'EngineBuild = "([^"]+)"'); if($m.Success){ $script:YumShippedEngine=@{File=$f;Build=$m.Groups[1].Value}; return $m.Groups[1].Value } }catch{}
     return ''
 }
 
@@ -421,6 +425,14 @@ function Test-YumVpnEngineOutdated {
     }catch{ return $false }
 }
 
+function Get-YumVpnOldEngineText {
+    # 5.29.3 (Q-127, D-044): engines before 5.29.3.1 let an IPv6 ping past the kill switch. The old one stays in use when
+    # Windows' question was refused, or YUMRAM connected by itself on an open Wi-Fi - then this says so. '' = nothing to say.
+    param($Tunnel)
+    try{ if($null -eq $Tunnel -or -not [bool]$Tunnel.KillSwitch -or -not (Test-YumVpnEngineOutdated -Name ([string]$Tunnel.Name))){ return '' } }catch{ return '' }
+    return 'YUMRAM''s VPN part needs an update. Until then, an IPv6 ping can go past the VPN and show your own address. Press Disconnect, then Connect: Windows asks once for permission.'
+}
+
 function Test-YumWarpTunnel { param($Tunnel) return ([string]$Tunnel.Name -eq (Get-YumWireGuardTunnelName -FileName ($script:YumWarpTunnelFile+'.conf'))) }
 
 function Get-YumVpnEngineFolder { Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM\Vpn' }
@@ -437,7 +449,7 @@ function Test-YumVpnGameRunning {
     # A game is running (YUMRAM's game detection). Connecting or switching a VPN then changes the PC's IP and route,
     # which drops online games (Phasmophobia and other Photon/Steam lobbies kick you; matches desync). YUMRAM never
     # does that by itself during a game and asks first when you press Connect.
-    try{ return ($null -ne $script:Yum['GameSession'] -or [bool]$script:Yum['GameWasRunning']) }catch{ return $false }
+    try{ return ($null -ne $script:Yum['GameSession'] -or [bool]$script:Yum['GameWasRunning'] -or [bool]$script:Yum['QuietGameRunning']) }catch{ return $false }
 }
 
 function Get-YumTunnelServiceName {

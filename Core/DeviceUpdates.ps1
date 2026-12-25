@@ -7,27 +7,78 @@
 # that is not in that catalogue is the PC maker's job: YUMRAM shows your BIOS version and age and opens the
 # maker's support page.
 
+function Get-YumAsusModelNames {
+    # 5.29.3 (Q-015): the names ASUS may know this PC by, best first: the board's full name ("ROG STRIX B550-F GAMING"), the
+    # same without brackets ("... WIFI (D4)" is "... WIFI D4" on ASUS's site), then a laptop's model code (FA706IC). No word
+    # is ever left out: that would be another board.
+    param([string]$Board='',[string]$Model='')
+    $out=New-Object System.Collections.Generic.List[string]
+    $put={ param($v) $v=(([string]$v) -replace '\s+',' ').Trim(); if($v -match '^[A-Za-z0-9][A-Za-z0-9 ()+._/-]{2,59}$' -and $v -notmatch '(?i)to be filled|default string|^system product|^not (applicable|available)' -and -not $out.Contains($v)){ $out.Add($v) } }
+    & $put $Board
+    & $put (([string]$Board) -replace '[()]',' ')
+    & $put (([string]$Model) -split '[\s_]' | Where-Object { $_ -match '^[A-Z]{1,3}\d{3,4}[A-Z0-9]{0,4}$' } | Select-Object -Last 1)
+    return $out.ToArray()
+}
+
+function Get-YumAsusBiosPageUrl {
+    # The BIOS page for one of those names. ASUS leaves a slash in a name out of its addresses.
+    param([Parameter(Mandatory)][string]$Name)
+    return ('https://www.asus.com/supportonly/{0}/helpdesk_bios/' -f [uri]::EscapeDataString($Name.Replace('/','').ToLowerInvariant()))
+}
+
+function Test-YumAsusBiosPage {
+    # Is there such a page? ASUS answers an unknown name with an error. Only the answer's head is asked for.
+    param([Parameter(Mandatory)][string]$Name,[int]$TimeoutSec=8)
+    try{
+        [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $r=Invoke-WebRequest -Uri (Get-YumAsusBiosPageUrl -Name $Name) -Method Head -UseBasicParsing -TimeoutSec $TimeoutSec -UserAgent 'YUMRAM'
+        $end=''; try{ $end=[string]$r.BaseResponse.ResponseUri.AbsoluteUri }catch{}
+        return ([int]$r.StatusCode -eq 200 -and $end -match '^https://www\.asus\.com/.*helpdesk_bios')   # sent on to a general page: not this board's
+    }catch{ return $false }
+}
+
+function Find-YumAsusBios {
+    # Asks ASUS about each name until one is known. Name: '' = no page of its own was found, so the button searches the web.
+    # Latest: the newest BIOS ASUS lists, or $null. Stops after about 20 seconds.
+    param([string[]]$Names=@())
+    $sw=[Diagnostics.Stopwatch]::StartNew()
+    foreach($n in @($Names | Where-Object { $_ })){
+        if($sw.Elapsed.TotalSeconds -gt 12){ break }
+        $lt=Get-YumAsusBiosLatest -Code $n -TimeoutSec 8
+        $page=Test-YumAsusBiosPage -Name $n
+        if($page -or $null -ne $lt){ return [pscustomobject]@{Name=$(if($page){$n}else{''});Latest=$lt} }
+    }
+    return [pscustomobject]@{Name='';Latest=$null}
+}
+
 function Get-YumVendorSupportUrl {
     # 5.24.0 (user: "BIOS update brings you to the download centre, not the page for the PC"): straight to this
-    # model's BIOS downloads where the maker has such a page - ASUS by model code (FA706IC -> its BIOS page),
-    # Dell and Lenovo by the PC's service tag / serial number (what their own support tools do).
-    param([string]$Manufacturer,[string]$Model,[string]$Board='',[string]$Serial='')
+    # model's BIOS downloads where the maker has such a page - ASUS by the board's name or model code (FA706IC -> its BIOS
+    # page), Acer by model code, Dell and Lenovo by the PC's service tag / serial number (what their own support tools do).
+    # 5.29.3 (Q-015): -AsusName is the name Find-YumAsusBios found a page for; '' = none, then a web search with the full
+    # name (ASUS's own search ends on its general support page). Not given: the best name, unchecked.
+    # MSI, Gigabyte and ASRock don't answer programs, so their pages can't be checked: their own search, with the name on the box.
+    param([string]$Manufacturer,[string]$Model,[string]$Board='',[string]$Serial='',[AllowEmptyString()][string]$AsusName='')
     $m=[string]$Manufacturer
-    $code=([string]$Board).Trim(); if(-not $code -or $code -match '\s'){ $code=(([string]$Model) -split '[\s_]' | Where-Object { $_ -match '^[A-Z]{1,3}\d{3,4}[A-Z0-9]{0,4}$' } | Select-Object -Last 1) }
     $sn=([string]$Serial).Trim(); if($sn -match '(?i)to be filled|default|^0+$|^none$' -or $sn -notmatch '^[A-Za-z0-9-]{4,30}$'){ $sn='' }
     $esc={ param($s) [uri]::EscapeDataString([string]$s) }
+    $asus=$(if($PSBoundParameters.ContainsKey('AsusName')){ $AsusName }else{ [string](@(Get-YumAsusModelNames -Board $Board -Model $Model) | Select-Object -First 1) })
+    # MSI: "MAG B550 TOMAHAWK (MS-7C91)" is the name plus an internal number; a desktop's model is often only that number.
+    $msi=[string](@($Model,$Board) | ForEach-Object { (([string]$_) -replace '\(MS-\w+\)','').Trim() } | Where-Object { $_ -and $_ -notmatch '^MS-\w+$' } | Select-Object -First 1); if(-not $msi){ $msi=$(if($Model){$Model}else{$Board}) }
+    $acer=[regex]::Match([string]$Model,'(?<![A-Za-z0-9-])[A-Z]{1,4}\d{2,3}-\d{2}[A-Z]{0,3}(?![A-Za-z0-9-])').Value
+    $name=$(if($Board){$Board}else{$Model})
     $url=switch -Regex ($m){
-        'ASUS'      { if($code -and $code -match '^[A-Za-z0-9-]+$'){ 'https://www.asus.com/supportonly/{0}/helpdesk_bios/' -f $code.ToLowerInvariant() }else{ 'https://www.asus.com/support/search-result/?searchType=support&searchKey={0}' -f (& $esc $(if($Board){$Board}else{$Model})) } }
-        'Dell'      { if($sn){ 'https://www.dell.com/support/home/product-support/servicetag/{0}/drivers' -f $sn }else{ 'https://www.dell.com/support/home/' } }
-        'Lenovo'    { if($sn){ 'https://pcsupport.lenovo.com/search?query={0}' -f (& $esc $sn) }else{ 'https://pcsupport.lenovo.com/' } }
-        'HP|Hewlett'{ 'https://support.hp.com/drivers' }
-        'Acer'      { 'https://www.acer.com/support' }
-        'Micro-Star|MSI'{ 'https://www.msi.com/search/{0}' -f (& $esc $(if($Model){$Model}else{$Board})) }
-        'Gigabyte'  { 'https://www.gigabyte.com/Search?kw={0}' -f (& $esc $(if($Board){$Board}else{$Model})) }
-        'ASRock'    { 'https://www.asrock.com/support/index.asp?cat=BIOS' }
-        'Microsoft' { 'https://support.microsoft.com/surface' }
-        'Samsung'   { 'https://www.samsung.com/support/' }
-        'Razer'     { 'https://mysupport.razer.com/' }
+        'ASUS'      { if($asus){ Get-YumAsusBiosPageUrl -Name $asus }elseif($name){ 'https://duckduckgo.com/?q={0}' -f (& $esc ('ASUS {0} BIOS download' -f $name)) }else{ 'https://www.asus.com/support/' }; break }
+        'Dell'      { if($sn){ 'https://www.dell.com/support/home/product-support/servicetag/{0}/drivers' -f $sn }else{ 'https://www.dell.com/support/home/' }; break }
+        'Lenovo'    { if($sn){ 'https://pcsupport.lenovo.com/search?query={0}' -f (& $esc $sn) }else{ 'https://pcsupport.lenovo.com/' }; break }
+        'HP|Hewlett'{ 'https://support.hp.com/drivers'; break }
+        'Acer'      { if($acer){ 'https://www.acer.com/us-en/support/product-support/{0}/downloads' -f $acer }else{ 'https://www.acer.com/support' }; break }
+        'Micro-Star|MSI'{ 'https://www.msi.com/search/{0}' -f (& $esc $msi); break }
+        'Gigabyte'  { 'https://www.gigabyte.com/Search?kw={0}' -f (& $esc $name); break }
+        'ASRock'    { if($name){ 'https://www.asrock.com/support/index.asp?Model={0}' -f (& $esc $name) }else{ 'https://www.asrock.com/support/index.asp?cat=BIOS' }; break }
+        'Microsoft' { 'https://support.microsoft.com/surface'; break }
+        'Samsung'   { 'https://www.samsung.com/support/'; break }
+        'Razer'     { 'https://mysupport.razer.com/'; break }
         default     { '' }
     }
     if(-not $url){ $url='https://duckduckgo.com/?q='+[uri]::EscapeDataString(('{0} {1} BIOS download' -f $m,$Model).Trim()) }
@@ -38,15 +89,17 @@ function Get-YumAsusBiosLatest {
     # 5.27.3 (user: "BIOS update doesn't take you to the direct updating page, just the download centre"): ASUS's own
     # support data for this model (the list its BIOS tab shows) - newest version, date and the direct link to ASUS's
     # Windows BIOS updater (or the BIOS file when there is no updater). Only ASUS's download server is accepted.
+    # 5.29.3 (Q-015): full board names too. ASUS only answers to the exact name; an answer about another model is not used.
     param([string]$Code,[int]$TimeoutSec=12)
-    if(-not $Code -or $Code -notmatch '^[A-Za-z0-9-]{4,20}$'){ return $null }
-    $m=$Code.ToLowerInvariant()
-    $u='https://www.asus.com/support/webapi/ProductV2/GetPDBIOS?website=global&model={0}&pdhashedid=&pdid=99999&cpu={1}&siteID=www&sitelang=' -f $m,$Code.ToUpperInvariant()
+    if(-not $Code -or $Code -notmatch '^[A-Za-z0-9][A-Za-z0-9 ()+._/-]{2,59}$'){ return $null }
+    $u='https://www.asus.com/support/webapi/ProductV2/GetPDBIOS?website=global&model={0}&pdhashedid=&pdid=99999&cpu={1}&siteID=www&sitelang=' -f [uri]::EscapeDataString($Code.ToLowerInvariant()),[uri]::EscapeDataString($Code.ToUpperInvariant())
     try{
         [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $r=Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec $TimeoutSec -UserAgent 'YUMRAM'
         $j=$r.Content | ConvertFrom-Json
         if([string]$j.Status -ne 'SUCCESS' -or $null -eq $j.Result){ return $null }
+        $about=''; if($j.Result.PSObject.Properties['Model']){ $about=[string]$j.Result.Model }
+        if($about -and $about.Trim() -ne $Code.Trim()){ return $null }
         $groups=@($j.Result.Obj)
         $pick=$null; $kind=''
         foreach($pref in @('BIOS Update (Windows)','BIOS')){
@@ -265,12 +318,12 @@ function Get-YumFirmwareInfo {
     # MM/DD/YYYY) is the exact date; it is shown spelled out ("16 Jun 2026").
     $date=Get-YumBiosDate -Cim $b
     # 5.27.3: ASUS - ask ASUS's support data for this model's newest BIOS (version, date, direct updater link).
-    $latest=$null
+    $latest=$null; $asus=@{}
     if($maker -match 'ASUS' -and -not $NoOnline){
-        $code=([string]$bb.Product).Trim(); if(-not $code -or $code -match '\s'){ $code=(([string]$model) -split '[\s_]' | Where-Object { $_ -match '^[A-Z]{1,3}\d{3,4}[A-Z0-9]{0,4}$' } | Select-Object -Last 1) }
-        $latest=Get-YumAsusBiosLatest -Code ([string]$code)
+        $found=Find-YumAsusBios -Names (Get-YumAsusModelNames -Board ([string]$bb.Product) -Model $model)
+        $latest=$found.Latest; $asus=@{AsusName=[string]$found.Name}   # 5.29.3 (Q-015): the button only offers a page that is there
     }
-    return [pscustomobject]@{Latest=$latest;Maker=$maker;Model=$model;Board=[string]$bb.Product;BiosVersion=[string]$b.SMBIOSBIOSVersion;BiosVendor=[string]$b.Manufacturer;BiosDate=$date;SupportUrl=(Get-YumVendorSupportUrl -Manufacturer $maker -Model $model -Board ([string]$bb.Product) -Serial ([string]$b.SerialNumber))}
+    return [pscustomobject]@{Latest=$latest;Maker=$maker;Model=$model;Board=[string]$bb.Product;BiosVersion=[string]$b.SMBIOSBIOSVersion;BiosVendor=[string]$b.Manufacturer;BiosDate=$date;SupportUrl=(Get-YumVendorSupportUrl -Manufacturer $maker -Model $model -Board ([string]$bb.Product) -Serial ([string]$b.SerialNumber) @asus)}
 }
 
 function Get-YumGraphicsDrivers {
@@ -364,7 +417,10 @@ function Get-YumWindowsUpdateOffersNow {
             $date=$null; try{ $date=if($isDriver){[datetime]$u.DriverVerDate}else{[datetime]$u.LastDeploymentChangeTime} }catch{}
             [pscustomobject]@{Kind=$kind;Title=[string]$u.Title;UpdateId=[string]$u.Identity.UpdateID;Class=$cls;Maker=$(try{[string]$u.DriverManufacturer}catch{''});Date=$date;SizeMB=[math]::Round([double]$u.MaxDownloadSize/1MB,1);Severity=[string]$u.MsrcSeverity;Categories=($cats -join ', ');Description=[string]$u.Description;RebootLikely=([int]$u.InstallationBehavior.RebootBehavior -ne 0)}
         }
-        return [pscustomobject]@{Available=$true;Items=@($items);Note=''}
+        # 5.29.3 (Q-034): 2 = the search worked, 3 = only partly, anything else = it failed. Only a full answer means "nothing waiting".
+        $code=2; try{ $code=[int]$r.ResultCode }catch{}
+        if($code -notin 2,3){ return [pscustomobject]@{Available=$false;Complete=$false;Items=@();Note='Windows Update could not finish the check.'} }
+        return [pscustomobject]@{Available=$true;Complete=($code -eq 2);Items=@($items);Note=$(if($code -eq 2){''}else{'Windows Update answered only in part, so there may be more updates.'})}
     }catch{
         $msg=$_.Exception.Message
         if($msg -match '8024402C|80072EE7|80072EFD'){ $msg='No internet connection to Windows Update.' }
@@ -436,9 +492,18 @@ function Get-YumWingetResult {
     return [pscustomobject]$r
 }
 
+function Test-YumWingetDownloading {
+    # Is winget still only downloading? Read from its output so far, in any language: the line with the address is the last
+    # one that says something (progress bars and "3 MB / 20 MB" don't count). Later lines mean the installer may have begun.
+    param([string]$Text)
+    $last=''
+    foreach($l in ($Text -split '[\r\n\b]+')){ $l=$l.Trim(); if($l -and $l -match '\p{L}{3,}' -and $l -notmatch '[\u2580-\u259F]'){ $last=$l } }
+    return [bool]($last -match 'https?://\S+$')
+}
 function Get-YumWingetStopResult {
     # 5.28.5: an update that was stopped (by you, or after the time limit) - in plain words, with what to do.
     param([string]$Why,[int]$Minutes=30)
+    if($Why -eq 'opened'){ return [pscustomobject]@{Code=-1;Hex='OPENED';InstallerCode=0;Ok=$false;Reboot=$false;TryAdmin=$false;Text='You opened it before its installer started, so nothing was changed.';Stopped=$true} }
     $t=if($Why -eq 'stopped'){ 'Stopped. The program may be half-updated - start it once; if it does not open, update it again.' }else{ ('No answer after {0} minutes, so YUMRAM stopped waiting. Its installer may still be open in the background (look for a window), or it may need you - update it again, or use the program''s own updater.' -f $Minutes) }
     return [pscustomobject]@{Code=-1;Hex=$(if($Why -eq 'stopped'){'STOPPED'}else{'TIMEOUT'});InstallerCode=0;Ok=$false;Reboot=$false;TryAdmin=$false;Text=$t;Stopped=$true}
 }
@@ -666,6 +731,12 @@ function Invoke-YumWingetAsDesktopUser {
     } finally { Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }
 }
 
+function Read-YumOpenText {
+    # The text of a file another program is still writing; '' when it can't be read.
+    param([string]$Path)
+    try{ $fs=New-Object IO.FileStream($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) }catch{ return '' }
+    try{ return (New-Object IO.StreamReader($fs,[Text.Encoding]::UTF8)).ReadToEnd() }catch{ return '' }finally{ $fs.Dispose() }
+}
 function Invoke-YumWingetUpgrade {
     # One "winget upgrade" with its output kept, so the result can be explained. Returns Get-YumWingetResult.
     # 5.28.5: -Stop (a synchronized hashtable; Stop=$true ends it) and -TimeoutMinutes. Start-Process -Wait also waited
@@ -682,8 +753,12 @@ function Invoke-YumWingetUpgrade {
     try{
         $p=Start-Process -FilePath $Winget -ArgumentList $wingetArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
         $null=$p.Handle   # keeps the exit code readable after it ends
-        $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''
+        $until=(Get-Date).AddMinutes([math]::Max(1,$TimeoutMinutes)); $why=''; $look=0
         while(-not $p.WaitForExit(1000)){
+            # 5.29.3 (Q-037): an automatic update stops when you open the program while it is still being downloaded.
+            if($Unattended -and $Name -and (++$look)%3 -eq 0 -and (Test-YumWingetDownloading (Read-YumOpenText $out)) -and (Get-YumAppOpenState -Name $Name) -eq 'Open' -and (Test-YumWingetDownloading (Read-YumOpenText $out))){
+                try{ $p.Kill() }catch{}; try{ Write-YumLog ('winget {0}: the program was opened during the download, stopped before installing.' -f $Id) }catch{}; return (Get-YumWingetStopResult -Why 'opened')
+            }
             if($null -ne $Stop -and [bool]$Stop['Stop']){ $why='stopped' } elseif((Get-Date) -gt $until){ $why='timeout' }
             if($why){ try{ $p.Kill() }catch{}; try{ Write-YumLog ('winget {0}: {1}.' -f $Id,$(if($why -eq 'stopped'){'stopped by you'}else{'no answer after {0} minutes, stopped' -f $TimeoutMinutes})) }catch{}; return (Get-YumWingetStopResult -Why $why -Minutes $TimeoutMinutes) }
         }
@@ -699,6 +774,7 @@ function Invoke-YumWingetUpgrade {
             return $res
         }
         if($res.AsUser -and $elev){
+            if($Unattended -and $Name -and (Get-YumAppOpenState -Name $Name) -ne 'NotOpen'){ return (Get-YumWingetStopResult -Why 'opened') }
             try{ Write-YumLog ('winget {0}: installed for one account only - trying again with the signed-in user''s normal rights.' -f $Id) }catch{}
             $u=Invoke-YumWingetAsDesktopUser -Winget $Winget -Arguments $wingetArgs -Stop $Stop -TimeoutMinutes $TimeoutMinutes
             if($null -ne $u){ return $u }
@@ -974,52 +1050,117 @@ public static class YumAppIdle {
 function Test-YumAutoAppUpdateConditions {
     # @{Ok;Reason}. Only while you are away, on mains power, not during a game, no restart or other installation waiting.
     param([int]$IdleMinutes=10)
-    try{ if($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected){ return [pscustomobject]@{Ok=$false;Reason='a game is running'} } }catch{}
+    try{ if(-not [bool]$script:Yum['GameIdle'] -and ([bool]$script:Yum['QuietGameRunning'] -or ($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected))){ return [pscustomobject]@{Ok=$false;Reason='a game is running'} } }catch{}
     $idle=Get-YumIdleSeconds; if($idle -lt 0 -or $idle -lt $IdleMinutes*60){ return [pscustomobject]@{Ok=$false;Reason='you are using the PC'} }
     try{ Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue; if([string][System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Offline'){ return [pscustomobject]@{Ok=$false;Reason='on battery'} } }catch{}
     try{ if(Get-Command Test-YumRestartPending -ErrorAction SilentlyContinue){ if(Test-YumRestartPending){ return [pscustomobject]@{Ok=$false;Reason='Windows waits for a restart'} } } }catch{}
     if(@(Get-Process -Name msiexec -ErrorAction SilentlyContinue).Count -gt 1){ return [pscustomobject]@{Ok=$false;Reason='another installation is running'} }
     return [pscustomobject]@{Ok=$true;Reason=''}
 }
-function Test-YumAppRunningByName {
-    # Is a program from this package's install folder running? (The uninstall entry with the same name tells the folder.)
-    param([string]$Name)
-    $dirs=@()
+function Get-YumUninstallEntries {
+    # The programs in Windows' own list, with the three places that can name their folder.
     foreach($k in 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'){
         foreach($e in @(Get-ItemProperty -Path $k -ErrorAction SilentlyContinue)){
-            $dn=''; $loc=''; try{ $dn=[string]$e.DisplayName; $loc=[string]$e.InstallLocation }catch{}
-            if($dn -and $dn -eq $Name -and $loc -and [IO.Directory]::Exists($loc.Trim('"'))){ $dirs+=[IO.Path]::GetFullPath($loc.Trim('"')).TrimEnd('\')+'\' }
+            $v=@{}; foreach($n in 'DisplayName','InstallLocation','DisplayIcon','UninstallString'){ $v[$n]=$(if($e.PSObject.Properties[$n]){[string]$e.$n}else{''}) }
+            if($v.DisplayName){ [pscustomobject]$v }
         }
     }
-    if(-not $dirs.Count){ return $false }
-    foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){ $path=''; try{ $path=[string]$p.Path }catch{}; if(-not $path){ continue }; foreach($d in $dirs){ if($path.StartsWith($d,[StringComparison]::OrdinalIgnoreCase)){ return $true } } }
-    return $false
+}
+function Get-YumAppFolders {
+    # The folders a program runs from. Many entries name none (58 of 103 on one PC): then its icon or its uninstaller tells.
+    # A folder counts only when a program is in it that is not just its setup or uninstaller.
+    param([string]$Name,[object[]]$Entries)
+    $out=@()
+    foreach($e in @($Entries | Where-Object { [string]$_.DisplayName -eq $Name })){
+        $try=@(([string]$e.InstallLocation).Trim().Trim('"'))
+        $icon=(([string]$e.DisplayIcon) -replace ',\s*-?\d+\s*$','').Trim().Trim('"'); if($icon -match '\.(exe|ico)$'){ $try+=$icon }
+        $un=[string]$e.UninstallString; if($un -match '^\s*"([^"]+\.exe)"' -or $un -match '^\s*(.+?\.exe)(\s|$)'){ $try+=$Matches[1] }
+        foreach($p in $try){
+            if(-not $p){ continue }
+            try{
+                $p=[IO.Path]::GetFullPath($p); if($p -match '\.(exe|ico)$'){ if(-not [IO.File]::Exists($p)){ continue }; $p=[IO.Path]::GetDirectoryName($p) }
+                while([IO.Path]::GetFileName($p) -match '^(_?uninst.*|installer|setup)$'){ $p=[IO.Path]::GetDirectoryName($p) }
+                # Setup files kept by Windows or by an installer are not where the program runs.
+                if(-not [IO.Directory]::Exists($p) -or $p -match '\\(Package Cache|InstallShield Installation Information)(\\|$)' -or ($env:windir -and ($p.TrimEnd('\')+'\').StartsWith($env:windir.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase))){ continue }
+                $has=$false; foreach($x in [IO.Directory]::EnumerateFiles($p,'*.exe',[IO.SearchOption]::AllDirectories)){ if([IO.Path]::GetFileName($x) -notmatch '^(unins|uninst|setup|install)'){ $has=$true; break } }
+                if($has){ $out+=$p.TrimEnd('\')+'\'; break }
+            }catch{}
+        }
+    }
+    return @($out | Select-Object -Unique)
+}
+function ConvertTo-YumPlainAppName {
+    # 'Notepad++ (64-bit x64) 8.7' and 'Notepad++' are the same program.
+    param([string]$Name)
+    return ((($Name -replace '\([^)]*\)',' ' -replace '(?i)\b(x64|x86|64-bit|32-bit|version|v?\d+(\.\d+)*)\b',' ') -replace '[^\p{L}\p{N}+#]','').ToLowerInvariant())
+}
+function Get-YumAppOpenState {
+    # 5.29.3 (Q-037): is this program open? 'Open', 'NotOpen' or 'Unknown'. Without a known folder the answer used to be "not
+    # open", so an open program could be updated, although the question promises never to do that. Unknown now waits as well.
+    param([string]$Name,[object[]]$Entries,[object[]]$Running)
+    if(-not $PSBoundParameters.ContainsKey('Entries')){ $Entries=@(Get-YumUninstallEntries) }
+    $dirs=@(Get-YumAppFolders -Name $Name -Entries $Entries); if(-not $dirs.Count){ return 'Unknown' }
+    if(-not $PSBoundParameters.ContainsKey('Running')){
+        $Running=@(foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){
+            $path=''; $title=''; $sid=0; try{ $path=[string][YumRamProcActivity]::ImagePath($p.Id) }catch{}; try{ $sid=[int]$p.SessionId }catch{}
+            if($path){ try{ $title=[string][Diagnostics.FileVersionInfo]::GetVersionInfo($path).ProductName }catch{} }
+            [pscustomobject]@{Name=[string]$p.ProcessName;Path=$path;Title=$title;Session=$sid} })
+    }
+    $want=ConvertTo-YumPlainAppName $Name
+    foreach($r in @($Running)){
+        if($r.Path){
+            foreach($d in $dirs){ if(([string]$r.Path).StartsWith($d,[StringComparison]::OrdinalIgnoreCase)){ return 'Open' } }
+            if($want -and $r.Title -and (ConvertTo-YumPlainAppName ([string]$r.Title)) -eq $want){ return 'Open' }   # runs from another folder
+        }elseif([int]$r.Session -gt 0){
+            # Windows does not say where a program with administrator rights runs: its file name in the folder tells.
+            foreach($d in $dirs){ try{ if(@([IO.Directory]::EnumerateFiles($d,([string]$r.Name+'.exe'),[IO.SearchOption]::AllDirectories) | Select-Object -First 1).Count){ return 'Open' } }catch{ return 'Unknown' } }
+        }
+    }
+    return 'NotOpen'
+}
+function Get-YumAutoUpdateNote {
+    # What the last automatic run left for you, and why - only programs that still have an update. '' = nothing to say.
+    param($Run,[string[]]$Offered)
+    if($null -eq $Run -or -not $Run.PSObject.Properties['LastRun']){ return '' }
+    $when=''; try{ $when=[datetime]::Parse([string]$Run.LastRun,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime().ToString('g') }catch{}
+    $say=@()
+    foreach($x in @('Open','{0} {1} open, so {2} left alone.'),@('CantTell','YUMRAM can''t tell whether {0} {1} open. Close {3} and update {3} yourself.'),@('New','{0}: update once yourself first. YUMRAM only repeats what you have done before, from the same publisher.'),@('Failed','{0}: the update didn''t work.')){
+        $n=@(); if($Run.PSObject.Properties[$x[0]]){ $n=@(@($Run.($x[0])) | Where-Object { $_ -and $Offered -contains [string]$_ }) }; if(-not $n.Count){ continue }
+        $names=($n | Select-Object -First 4) -join ', '; if($n.Count -gt 4){ $names+=' and {0} more' -f ($n.Count-4) }
+        $many=$n.Count -gt 1; $be=$(if($x[0] -eq 'Open'){ if($many){'were'}else{'was'} }else{ if($many){'are'}else{'is'} })
+        $say+=$x[1] -f $names,$be,$(if($many){'they were'}else{'it was'}),$(if($many){'them'}else{'it'})
+    }
+    if(-not $say.Count){ return '' }
+    return ('Last automatic run{0}: {1}' -f $(if($when){' '+$when}else{''}),($say -join ' '))
 }
 function Invoke-YumAutoAppUpdates {
     # One unattended pass (background). Only programs you have updated with YUMRAM yourself before, from the same
-    # source and the same publisher, not on hold, not open right now. No agreement is accepted on your behalf: a
-    # program that needs one waits for you. Every attempt goes into the history. Returns @{Updated;Skipped;Text}.
+    # source and the same publisher, not on hold, surely not open right now. No agreement is accepted on your behalf: a
+    # program that needs one waits for you. Every attempt goes into the history. Returns @{Updated;Waiting;Open;CantTell;New;Failed;Text}
+    # (Waiting = all that were not updated; the lists after it say why, for the Updates page).
     param([Parameter(Mandatory=$true)][string]$Winget,[int]$Max=10)
-    $sum=[ordered]@{Updated=@();Waiting=@();Text=''}
+    $sum=[ordered]@{Updated=@();Waiting=@();Open=@();CantTell=@();New=@();Failed=@();Text=''}
     $o=Get-YumOutdatedApps; if(-not $o.Available -or -not $o.Readable){ $sum.Text=[string]$o.Note; return [pscustomobject]$sum }
     $holds=@(Get-YumAppHolds); $known=Get-YumAppKnown; $n=0
     foreach($a in @($o.Apps)){
         if($n -ge $Max){ break }
         if([bool]$a.Truncated -or -not (Test-YumWingetId $a.Id) -or $null -ne (Get-YumAppHold -App $a -Holds $holds)){ continue }
-        $key=('{0}|{1}' -f $a.Source,$a.Id); if(-not $known.PSObject.Properties[$key] -or -not [bool]$known.$key.Trusted){ $sum.Waiting+=$a.Name; continue }
+        $key=('{0}|{1}' -f $a.Source,$a.Id); if(-not $known.PSObject.Properties[$key] -or -not [bool]$known.$key.Trusted){ $sum.Waiting+=$a.Name; $sum.New+=$a.Name; continue }
         $c=Test-YumAutoAppUpdateConditions; if(-not $c.Ok){ $sum.Text=('Stopped: {0}.' -f $c.Reason); break }
         $info=Get-YumWingetPackageInfo -Winget $Winget -Id $a.Id -Source $a.Source
-        if((Get-YumAppPublisherState -Id $a.Id -Source $a.Source -Info $info) -ne 'Same'){ $sum.Waiting+=$a.Name; continue }
-        if(Test-YumAppRunningByName -Name $a.Name){ $sum.Waiting+=$a.Name; continue }
+        if((Get-YumAppPublisherState -Id $a.Id -Source $a.Source -Info $info) -ne 'Same'){ $sum.Waiting+=$a.Name; $sum.New+=$a.Name; continue }
+        $is=Get-YumAppOpenState -Name $a.Name; if($is -ne 'NotOpen'){ $sum.Waiting+=$a.Name; $sum[$(if($is -eq 'Open'){'Open'}else{'CantTell'})]+=$a.Name; continue }
         $pf=Test-YumWingetPreflight -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Name ([string]$a.Name)
-        if(-not $pf.Ok){ continue }
+        if(-not $pf.Ok){ $sum.Waiting+=$a.Name; $sum.Failed+=$a.Name; continue }
+        if((Get-YumAppOpenState -Name $a.Name) -ne 'NotOpen'){ $sum.Waiting+=$a.Name; $sum.Open+=$a.Name; continue }   # opened during the checks above
         $n++
         $r=Invoke-YumWingetUpgrade -Winget $Winget -Id $a.Id -Source $a.Source -Version $a.Available -Unattended -Name ([string]$a.Name)
+        if([string]$r.Hex -eq 'OPENED'){ $sum.Waiting+=$a.Name; $sum.Open+=$a.Name; continue }
         $rk=Get-YumUpdateRowKey $a
         $now=$(if($rk -ne [string]$a.Id){ Get-YumRuntimeCopyVersion -Id $a.Id -Arch (Get-YumWingetArchitecture -Name ([string]$a.Name)) }else{ Get-YumWingetInstalledVersion -Winget $Winget -Id $a.Id })
         $out=if($r.Ok -and $null -ne $now -and [string]$now -ne '' -and [string]$now -ne [string]$a.Version){'Updated'}elseif($r.Ok -and $null -eq $now){'NotVerified'}elseif($r.Ok){'NotChanged'}elseif($null -ne $now -and [string]$now -eq ''){'Removed'}else{'Failed'}
         try{ Add-YumAppUpdateHistory @{Id=$a.Id;Name=$a.Name;Source=$a.Source;Publisher=[string]$info.Publisher;From=$a.Version;To=$a.Available;Now=[string]$now;Outcome=$out;Code=[string]$r.Hex;InstallerCode=[int]$r.InstallerCode;Reboot=[bool]$r.Reboot;How='Automatic';Note=[string]$r.Text} }catch{}
-        if($out -eq 'Updated'){ $sum.Updated+=$a.Name }else{ $sum.Waiting+=$a.Name }
+        if($out -eq 'Updated'){ $sum.Updated+=$a.Name }else{ $sum.Waiting+=$a.Name; $sum.Failed+=$a.Name }
     }
     $sum.Text=$(if(@($sum.Updated).Count){ 'Updated while you were away: {0}.' -f (@($sum.Updated) -join ', ') }else{ [string]$sum.Text })
     return [pscustomobject]$sum
@@ -1031,6 +1172,16 @@ function New-YumUpdateRow {
     # 5.19.2: Pickable rows get a tick-box (programs, drivers, firmware); Key identifies the row across list refreshes.
     $key=('{0}|{1}' -f $Area,$(try{ if($Data -and $Data.PSObject.Properties['UpdateId']){[string]$Data.UpdateId}elseif($Data -and $Data.PSObject.Properties['Id']){ if($Data.PSObject.Properties['Name']){ Get-YumUpdateRowKey $Data }else{[string]$Data.Id} }else{$Name} }catch{$Name}))   # 5.28.8 (#56): x86 and x64 runtime rows are two rows
     [pscustomobject]@{Area=$Area;Name=$Name;State=$State;StateText=$StateText;Text=$Text;Advice=$Advice;Action=$Action;ActionText=$ActionText;Data=$Data;Key=$key;Pickable=($Action -in 'update','wu');Selected=$false}
+}
+
+function Get-YumBiosAddressNote {
+    # 5.29.3 (line 244): Dell's and Lenovo's support pages are opened for exactly this PC - the web address then holds its
+    # service tag or serial number. The row says so, without showing the address or the number. '' for every other address.
+    # Tested.
+    param([string]$SupportUrl)
+    if($SupportUrl -match '\Ahttps://www\.dell\.com/support/home/product-support/servicetag/[^/]+/'){ return 'The button opens Dell''s page for exactly this PC. The web address contains this PC''s service tag.' }
+    if($SupportUrl -match '\Ahttps://pcsupport\.lenovo\.com/search\?query=.+'){ return 'The button opens Lenovo''s page for exactly this PC. The web address contains this PC''s serial number.' }
+    return ''
 }
 
 function ConvertTo-YumDeviceUpdateRows {
@@ -1047,7 +1198,8 @@ function ConvertTo-YumDeviceUpdateRows {
         $age=if($Firmware.BiosDate){ ((Get-Date)-$Firmware.BiosDate).TotalDays }else{ -1 }
         $st=if($age -gt 730){'Info'}else{'Good'}
         $when=if($Firmware.BiosDate){ 'built {0} ({1})' -f $Firmware.BiosDate.ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture),$(if($age -lt 60){'recent'}elseif($age -lt 365){'{0:N0} months old' -f ($age/30)}else{'{0:N1} years old' -f ($age/365)}) }else{'date unknown'}
-        $rows+=New-YumUpdateRow -Area 'Firmware' -Name ('BIOS / UEFI {0}' -f $Firmware.BiosVersion) -State $st -StateText $(if($st -eq 'Good'){'Recent'}else{'Check maker'}) -Text ('{0} {1}  •  {2}' -f $Firmware.Maker,$Firmware.Model,$when) -Advice ('If Windows Update has a firmware update for this PC it is listed above. Otherwise {0} publishes BIOS updates on this model''s support page - the button opens it. The date here is the firmware''s build date; the maker''s site often lists a release date a few weeks or months later for the same version, so compare the version number ({2}). Only update the BIOS if the maker lists a fix you need, with the charger plugged in.' -f $(if($Firmware.Maker){$Firmware.Maker}else{'the maker'}),$Firmware.Model,$Firmware.BiosVersion) -Action ('open:'+$Firmware.SupportUrl) -ActionText ('Open {0} support ›' -f $(if($Firmware.Maker -match 'ASUS'){'ASUS'}elseif($Firmware.Maker){($Firmware.Maker -split '\s')[0]}else{'maker'})) -Data $Firmware
+        $search=([string]$Firmware.SupportUrl -like 'https://duckduckgo.com/*')
+        $rows+=New-YumUpdateRow -Area 'Firmware' -Name ('BIOS / UEFI {0}' -f $Firmware.BiosVersion) -State $st -StateText $(if($st -eq 'Good'){'Recent'}else{'Check maker'}) -Text ('{0} {1}  •  {2}' -f $Firmware.Maker,$Firmware.Model,$when) -Advice ('If Windows Update has a firmware update for this PC it is listed above. Otherwise {0} publishes BIOS updates on this model''s support page - {3}. The date here is the firmware''s build date; the maker''s site often lists a release date a few weeks or months later for the same version, so compare the version number ({2}). Only update the BIOS if the maker lists a fix you need, with the charger plugged in.{4}' -f $(if($Firmware.Maker){$Firmware.Maker}else{'the maker'}),$Firmware.Model,$Firmware.BiosVersion,$(if($search){'the button searches the web for it'}else{'the button opens the maker''s site for it'}),$(if($note244=Get-YumBiosAddressNote -SupportUrl ([string]$Firmware.SupportUrl)){' '+$note244}else{''})) -Action ('open:'+$Firmware.SupportUrl) -ActionText $(if($search){'Search the web for it ›'}else{('Open {0} support ›' -f $(if($Firmware.Maker -match 'ASUS'){'ASUS'}elseif($Firmware.Maker){($Firmware.Maker -split '\s')[0]}else{'maker'}))}) -Data $Firmware
         # 5.27.3: what ASUS lists as newest for this model - "Latest", or "Update available" with ASUS's own updater.
         $lt=$null; if($Firmware.PSObject.Properties['Latest']){ $lt=$Firmware.Latest }
         if($null -ne $lt -and [string]$lt.Version){
@@ -1056,8 +1208,15 @@ function ConvertTo-YumDeviceUpdateRows {
             if($cmp -eq -1){
                 $r.State='Warning'; $r.StateText='Update available'
                 $r.Text=('{0}  •  ASUS has BIOS {1} ({2}, {3})' -f $r.Text,$lt.Version,$ld,$lt.Size)
-                $r.Action=('open:'+[string]$lt.Url); $r.ActionText=('Download BIOS {0} from ASUS ›' -f $lt.Version)
-                $r.Advice=('ASUS lists BIOS {0} ({1}) for this {2}; this PC has {3}. The button downloads ASUS''s own {4} straight from ASUS''s server (dlcdnets.asus.com). Before running it: plug in the charger, close your work, and do not turn the PC off while it updates - it restarts by itself. Only update if you want the fixes ASUS lists on the model''s BIOS page ({5}).' -f $lt.Version,$ld,$Firmware.Model,$Firmware.BiosVersion,$lt.Kind,$Firmware.SupportUrl)
+                if([string]$lt.Kind -like 'BIOS file*'){
+                    # 5.29.3 (Q-015): a desktop board. There is only a file for the BIOS's own update tool, nothing to run in Windows:
+                    # the button opens the board's page, where ASUS explains the steps, instead of downloading that file.
+                    $r.State='Info'
+                    $r.Advice=('ASUS lists BIOS {0} ({1}) for this {2}; this PC has {3}. This board is updated from inside its BIOS (ASUS calls it EZ Flash), not from Windows. {4}. If the PC runs fine you can leave it: only update if ASUS lists a fix you need, and never turn the PC off while it updates.' -f $lt.Version,$ld,$Firmware.Model,$Firmware.BiosVersion,$(if($search){'The button searches the web for this board''s page'}else{'The button opens this board''s page, with the file and ASUS''s steps'}))
+                } else {
+                    $r.Action=('open:'+[string]$lt.Url); $r.ActionText=('Download BIOS {0} from ASUS ›' -f $lt.Version)
+                    $r.Advice=('ASUS lists BIOS {0} ({1}) for this {2}; this PC has {3}. The button downloads ASUS''s own {4} straight from ASUS''s server (dlcdnets.asus.com). Before running it: plug in the charger, close your work, and do not turn the PC off while it updates - it restarts by itself. Only update if you want the fixes ASUS lists on the model''s BIOS page ({5}).' -f $lt.Version,$ld,$Firmware.Model,$Firmware.BiosVersion,$lt.Kind,$Firmware.SupportUrl)
+                }
             } elseif($null -ne $cmp){
                 $r.State='Good'; $r.StateText='Latest'
                 $r.Text=('{0}  •  newest on ASUS''s site: {1} ({2})' -f $r.Text,$lt.Version,$ld)

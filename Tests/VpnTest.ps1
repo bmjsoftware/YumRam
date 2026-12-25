@@ -20,7 +20,7 @@ try{
     $homeConn=[pscustomobject]@{Ok=$true;Ip='1.2.3.4';Country='Canada';City='Toronto';Org='Home ISP Inc';MullvadExit=$false;Blacklisted=$false;Message=''}
     $vpn=[pscustomobject]@{Ok=$true;Ip='5.6.7.8';Country='Switzerland';City='Zurich';Org='M247 Europe';MullvadExit=$false;Blacklisted=$false;Message=''}
     $v=Get-YumVpnVerdict -Conn $homeConn -Tunnels @() -HomeOrgs @(); Assert-That ($v.State -eq 'Info' -and $v.Text -match 'real connection' -and -not $v.Leak) 'No VPN: your real connection.'
-    $v=Get-YumVpnVerdict -Conn $vpn -Tunnels @('ProtonVPN Tunnel') -HomeOrgs @('Home ISP Inc'); Assert-That ($v.State -eq 'Good' -and $v.StateText -eq 'Protected') 'VPN working.'
+    $v=Get-YumVpnVerdict -Conn $vpn -Tunnels @('ProtonVPN Tunnel') -HomeOrgs @('Home ISP Inc') -Reach 'All'; Assert-That ($v.State -eq 'Good' -and $v.StateText -eq 'Protected') 'VPN working.'
     $v=Get-YumVpnVerdict -Conn $homeConn -Tunnels @('ProtonVPN Tunnel') -HomeOrgs @('Home ISP Inc'); Assert-That ($v.State -eq 'Bad' -and $v.Leak -and $v.Text -match 'Home ISP Inc') 'Leak: VPN on but websites see your own provider.'
     $v=Get-YumVpnVerdict -Conn ([pscustomobject]@{Ok=$false;Message='offline'}) -Tunnels @() -HomeOrgs @(); Assert-That ($v.State -eq 'Info' -and $v.StateText -eq 'No answer') 'No answer is not a verdict.'
     # 2b. 5.28.7: YUMRAM's own check (no Mullvad): Cloudflare's trace page, the registries' owner lookup, DNS leaks.
@@ -36,25 +36,25 @@ try{
     $c1=[pscustomobject]@{Ok=$true;Ip='1.2.3.4';Country='Canada';City='';Org='Home ISP Inc';Ip6='';Org6='';Dns=$dnsHome;Message=''}
     $v=Get-YumVpnVerdict -Conn $c1 -Tunnels @() -HomeOrgs @(); Assert-That ($v.Text -match 'answered by Google LLC' -and $v.Text -notmatch '\.\.') ('No VPN names the DNS: {0}' -f $v.Text)
     $warp=[pscustomobject]@{Ok=$true;Ip='104.28.0.1';Country='Canada';City='';Org='Cloudflare, Inc.';Ip6='2a09:bac1::1';Org6='Cloudflare, Inc.';Dns=@([pscustomobject]@{Ip='172.70.0.1';Org='Cloudflare, Inc.'});Message=''}
-    $v=Get-YumVpnVerdict -Conn $warp -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Google LLC'); Assert-That ($v.State -eq 'Good' -and $v.Text -match 'answered by Cloudflare') ('VPN with its own DNS and IPv6 is protected: {0}' -f $v.Text)
-    $v=Get-YumVpnVerdict -Conn $warp -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Cloudflare, Inc.'); Assert-That ($v.State -eq 'Good') 'Home DNS by the VPN''s own company is no leak.'
+    $v=Get-YumVpnVerdict -Conn $warp -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Google LLC') -Reach 'All'; Assert-That ($v.State -eq 'Good' -and $v.Text -match 'answered by Cloudflare') ('VPN with its own DNS and IPv6 is protected: {0}' -f $v.Text)
+    $v=Get-YumVpnVerdict -Conn $warp -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Cloudflare, Inc.') -Reach 'All'; Assert-That ($v.State -eq 'Good') 'Home DNS by the VPN''s own company is no leak.'
     $dl=[pscustomobject]@{Ok=$true;Ip='104.28.0.1';Country='Canada';City='';Org='Cloudflare, Inc.';Ip6='';Org6='';Dns=@([pscustomobject]@{Ip='24.0.0.53';Org='Home ISP DNS Inc.'});Message=''}
     $v=Get-YumVpnVerdict -Conn $dl -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Home ISP DNS Inc.'); Assert-That ($v.State -eq 'Bad' -and $v.StateText -eq 'DNS leak' -and $v.Leak -and $v.Text -match 'Home ISP DNS Inc\., the same' -and $v.Text -notmatch '\.\.') ('DNS leak found, the name kept whole: {0}' -f $v.Text)
     # GitHub #47: public DNS at home and on the VPN is no leak; neither is IPv6 named differently by the registry.
     $gdns=[pscustomobject]@{Ok=$true;Ip='104.28.0.1';Country='Canada';City='';Org='Cloudflare, Inc.';Ip6='';Org6='';Dns=$dnsHome;Message=''}
-    $v=Get-YumVpnVerdict -Conn $gdns -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Google LLC'); Assert-That ($v.State -eq 'Good') ('Google DNS at home and on the VPN is no leak: {0}' -f $v.Text)
+    $v=Get-YumVpnVerdict -Conn $gdns -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Google LLC') -Reach 'All'; Assert-That ($v.State -eq 'Good') ('Google DNS at home and on the VPN is no leak: {0}' -f $v.Text)
     $warp6=[pscustomobject]@{Ok=$true;Ip='104.28.0.1';Country='Canada';City='';Org='Cloudflare, Inc.';Ip6='2a09:bac0::1';Org6='CLOUDFLAREWARP';Dns=@([pscustomobject]@{Ip='172.70.0.1';Org='Cloudflare, Inc.'});Message=''}
-    $v=Get-YumVpnVerdict -Conn $warp6 -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc'); Assert-That ($v.State -eq 'Good' -and $v.Text -notmatch '\.\.') ('YUMRAM VPN with IPv6 is protected, no double dots: {0}' -f $v.Text)
+    $v=Get-YumVpnVerdict -Conn $warp6 -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -Reach 'All'; Assert-That ($v.State -eq 'Good' -and $v.Text -notmatch '\.\.') ('YUMRAM VPN with IPv6 is protected, no double dots: {0}' -f $v.Text)
     # QA #47: your own provider counts even when it also runs public DNS (Level 3 / Lumen); "Google Fiber" is a provider.
     $lvl=[pscustomobject]@{Ok=$true;Ip='104.28.0.1';Country='United States';City='';Org='Cloudflare, Inc.';Ip6='';Org6='';Dns=@([pscustomobject]@{Ip='4.2.2.2';Org='Level 3 Parent, LLC'});Message=''}
     $v=Get-YumVpnVerdict -Conn $lvl -Tunnels @('YUMRAM') -HomeOrgs @('Level 3 Parent, LLC') -HomeDns @(); Assert-That ($v.StateText -eq 'DNS leak') ('A Lumen customer''s DNS going to Level 3 is a leak: {0}' -f $v.Text)
-    $v=Get-YumVpnVerdict -Conn $lvl -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Level 3 Parent, LLC'); Assert-That ($v.State -eq 'Good') 'Level 3 as public DNS of someone else''s home is no leak.'
+    $v=Get-YumVpnVerdict -Conn $lvl -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc') -HomeDns @('Level 3 Parent, LLC') -Reach 'All'; Assert-That ($v.State -eq 'Good') 'Level 3 as public DNS of someone else''s home is no leak.'
     $v=Get-YumVpnVerdict -Conn ([pscustomobject]@{Ok=$true;Ip='1.2.3.4';Country='Canada';City='';Org='SpaceX Services, Inc.';Ip6='';Org6='';Dns=@();Message=''}) -Tunnels @('YUMRAM') -HomeOrgs @('SpaceX Services, Inc.')
     Assert-That ($v.Text -match '\(SpaceX Services, Inc\.\)') ('The provider''s name is kept whole: {0}' -f $v.Text)
     Assert-That (-not (Test-YumPublicDnsOwner 'Google Fiber Inc.')) 'Google Fiber is a provider, not public DNS.'
     Assert-That ((Test-YumPublicDnsOwner 'Google LLC') -and (Test-YumPublicDnsOwner 'Cloudflare, Inc.') -and (Test-YumPublicDnsOwner 'Quad9') -and -not (Test-YumPublicDnsOwner 'Rogers Communications Canada Inc.') -and -not (Test-YumPublicDnsOwner 'SpaceX Services, Inc.')) 'Public DNS services are told from providers.'
     $odd=[pscustomobject]@{Ok=$true;Ip='1.2.3.4';Country='Canada';City='';Org='X';Ip6='';Org6='';Dns=@($null,[pscustomobject]@{Ip='1.1.1.1'},'text');Message=''}
-    Assert-That ((Get-YumVpnVerdict -Conn $odd -Tunnels @('YUMRAM') -HomeOrgs @()).State -eq 'Good') 'Odd DNS entries do not stop the check.'
+    Assert-That ((Get-YumVpnVerdict -Conn $odd -Tunnels @('YUMRAM') -HomeOrgs @() -Reach 'All').State -eq 'Good') 'Odd DNS entries do not stop the check.'
     $v6=[pscustomobject]@{Ok=$true;Ip='104.28.0.1';Country='Canada';City='';Org='Cloudflare, Inc.';Ip6='2605:59c0::1';Org6='Home ISP Inc';Dns=@();Message=''}
     $v=Get-YumVpnVerdict -Conn $v6 -Tunnels @('YUMRAM') -HomeOrgs @('Home ISP Inc'); Assert-That ($v.State -eq 'Bad' -and $v.StateText -eq 'IPv6 leak' -and $v.Text -match 'Home ISP Inc') ('IPv6 leak found: {0}' -f $v.Text)
     $vpnRows=@(New-YumVpnRows -Place $null -Tunnels @('YUMRAM') -Conn $dl -HomeOrgs @('Home ISP Inc') -HomeDns @('Home ISP DNS Inc.'))
@@ -68,7 +68,7 @@ try{
     $net=@($r | Where-Object { $_.Name -eq 'This network' })[0]; $see=@($r | Where-Object { $_.Name -eq 'What websites see' })[0]
     Assert-That ($net.State -eq 'Warning' -and $net.StateText -eq 'Open Wi-Fi') 'Open Wi-Fi without VPN is flagged.'
     Assert-That ($see.Action -eq 'vpncheck' -and $see.StateText -eq 'Not checked') 'Connection check waits for the button.'
-    $r2=@(New-YumVpnRows -Place $open -Tunnels @('ProtonVPN Tunnel') -Conn $vpn -HomeOrgs @('Home ISP Inc'))
+    $r2=@(New-YumVpnRows -Place $open -Tunnels @('ProtonVPN Tunnel') -Conn $vpn -HomeOrgs @('Home ISP Inc') -Reach 'All')
     Assert-That (@($r2 | Where-Object { $_.Name -eq 'This network' })[0].State -eq 'Good') 'Open Wi-Fi with VPN on is fine.'
     # 5.28.9 (TODO 170): the warning has its fix button; a fine network has none.
     Assert-That ($net.Action -eq 'vpnpower' -and $net.ActionText -eq 'Connect the VPN' -and -not [string]@($r2 | Where-Object { $_.Name -eq 'This network' })[0].Action) 'Open Wi-Fi warning: a Connect the VPN button.'

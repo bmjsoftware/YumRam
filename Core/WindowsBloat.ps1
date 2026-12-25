@@ -19,44 +19,45 @@
 $script:YumBloatNever=@('Microsoft.WindowsStore','Microsoft.StorePurchaseApp','Microsoft.DesktopAppInstaller','Microsoft.MicrosoftEdge*','Microsoft.Edge*','Microsoft.WindowsTerminal','Microsoft.Windows.Photos','Microsoft.WindowsCalculator','Microsoft.WindowsNotepad','Microsoft.Paint','Microsoft.XboxIdentityProvider','Microsoft.SecHealthUI','Microsoft.VCLibs*','Microsoft.NET.*','Microsoft.UI.Xaml*','Microsoft.WindowsAppRuntime*','Microsoft.Services.Store.Engagement','Microsoft.HEIFImageExtension','Microsoft.WebMediaExtensions','Microsoft.VP9VideoExtensions','Microsoft.WebpImageExtension','Microsoft.ZuneMusic','Microsoft.ScreenSketch','Microsoft.WindowsCamera','Microsoft.AV1VideoExtension','Microsoft.HEVCVideoExtension','Microsoft.RawImageExtension')
 
 # Suggest: 'Remove' = nearly nobody needs it; 'Your call' = some people use it.
+# Own (5.29.3, Q-058): what of yours the app keeps in its own folder. Windows deletes that folder together with the app.
 $script:YumBloatApps=@(
     @{Id='Microsoft.BingNews';Name='Microsoft News';Suggest='Remove';Why='News feed app. The same news is on the web and in Edge.'}
-    @{Id='Microsoft.BingWeather';Name='Weather';Suggest='Your call';Why='Weather app. Keep it if you use it; the weather is also on the web.'}
+    @{Id='Microsoft.BingWeather';Own='your saved places';Name='Weather';Suggest='Your call';Why='Weather app. Keep it if you use it; the weather is also on the web.'}
     @{Id='Microsoft.BingSports';Name='Sports';Suggest='Remove';Why='Sports news app.'}
-    @{Id='Microsoft.BingFinance';Name='Money';Suggest='Remove';Why='Finance news app (discontinued by Microsoft).'}
+    @{Id='Microsoft.BingFinance';Own='your watchlist';Name='Money';Suggest='Remove';Why='Finance news app (discontinued by Microsoft).'}
     @{Id='Microsoft.BingTravel';Name='Travel';Suggest='Remove';Why='Travel app (discontinued by Microsoft).'}
-    @{Id='Microsoft.BingFoodAndDrink';Name='Food & Drink';Suggest='Remove';Why='Recipes app (discontinued by Microsoft).'}
-    @{Id='Microsoft.BingHealthAndFitness';Name='Health & Fitness';Suggest='Remove';Why='Health app (discontinued by Microsoft).'}
-    @{Id='Clipchamp.Clipchamp';Name='Clipchamp';Suggest='Remove';Why='Online video editor that comes preinstalled. Keep it only if you edit videos with it.'}
-    @{Id='Microsoft.MicrosoftSolitaireCollection';Name='Solitaire Collection';Suggest='Remove';Why='Card games with ads.'}
+    @{Id='Microsoft.BingFoodAndDrink';Own='your saved recipes and shopping lists';Name='Food & Drink';Suggest='Remove';Why='Recipes app (discontinued by Microsoft).'}
+    @{Id='Microsoft.BingHealthAndFitness';Own='your diary and results';Name='Health & Fitness';Suggest='Remove';Why='Health app (discontinued by Microsoft).'}
+    @{Id='Clipchamp.Clipchamp';Own='video projects and recordings that are not backed up online';Name='Clipchamp';Suggest='Remove';Why='Online video editor that comes preinstalled. Keep it only if you edit videos with it.'}
+    @{Id='Microsoft.MicrosoftSolitaireCollection';Own='your game progress, unless you sign in to it';Name='Solitaire Collection';Suggest='Remove';Why='Card games with ads.'}
     @{Id='Microsoft.MicrosoftOfficeHub';Name='Microsoft 365 (Office) hub';Suggest='Remove';Why='Launcher that advertises Microsoft 365. Removing it does not remove Word, Excel or other Office apps.'}
     @{Id='Microsoft.Getstarted';Name='Tips';Suggest='Remove';Why='Windows tips app.'}
     @{Id='Microsoft.WindowsFeedbackHub';Name='Feedback Hub';Suggest='Remove';Why='Sends feedback to Microsoft. Only useful if you report Windows problems.'}
-    @{Id='Microsoft.People';Name='People';Suggest='Remove';Why='Old contacts app.'}
-    @{Id='Microsoft.SkypeApp';Name='Skype';Suggest='Remove';Why='Skype was shut down by Microsoft in 2025.'}
+    @{Id='Microsoft.People';Own='contacts that are not in an online account';Name='People';Suggest='Remove';Why='Old contacts app.'}
+    @{Id='Microsoft.SkypeApp';Own='chats and files that were kept on this PC';Name='Skype';Suggest='Remove';Why='Skype was shut down by Microsoft in 2025.'}
     @{Id='Microsoft.MixedReality.Portal';Name='Mixed Reality Portal';Suggest='Remove';Why='Only for Windows Mixed Reality headsets (discontinued).'}
     @{Id='Microsoft.549981C3F5F10';Name='Cortana';Suggest='Remove';Why='Cortana was retired by Microsoft.'}
     @{Id='Microsoft.Windows.DevHome';Name='Dev Home';Suggest='Remove';Why='Developer dashboard (retired by Microsoft).'}
-    @{Id='MicrosoftTeams';Name='Teams (personal)';Suggest='Remove';Why='Personal Teams chat. Work or school Teams is a separate app and is not touched.'}
-    @{Id='MSTeams';Name='Teams';Suggest='Your call';Why='Microsoft Teams. Keep it if you use Teams for work or school.'}
-    @{Id='Microsoft.MicrosoftJournal';Name='Journal';Suggest='Remove';Why='Pen note-taking app.'}
-    @{Id='Microsoft.PowerAutomateDesktop';Name='Power Automate';Suggest='Your call';Why='Automation tool. Keep it if you build automations.'}
-    @{Id='Microsoft.Todos';Name='Microsoft To Do';Suggest='Your call';Why='To-do list app.'}
-    @{Id='Microsoft.WindowsMaps';Name='Maps';Suggest='Your call';Why='Maps app (Microsoft is retiring it).'}
+    @{Id='MicrosoftTeams';Own='files and settings it kept on this PC';Name='Teams (personal)';Suggest='Remove';Why='Personal Teams chat. Work or school Teams is a separate app and is not touched.'}
+    @{Id='MSTeams';Own='files and settings it kept on this PC';Name='Teams';Suggest='Your call';Why='Microsoft Teams. Keep it if you use Teams for work or school.'}
+    @{Id='Microsoft.MicrosoftJournal';Own='your journals';Name='Journal';Suggest='Remove';Why='Pen note-taking app.'}
+    @{Id='Microsoft.PowerAutomateDesktop';Own='automations that are not saved online';Name='Power Automate';Suggest='Your call';Why='Automation tool. Keep it if you build automations.'}
+    @{Id='Microsoft.Todos';Own='tasks that have not reached your account yet';Name='Microsoft To Do';Suggest='Your call';Why='To-do list app.'}
+    @{Id='Microsoft.WindowsMaps';Own='your saved places and downloaded maps';Name='Maps';Suggest='Your call';Why='Maps app (Microsoft is retiring it).'}
     @{Id='Microsoft.ZuneVideo';Name='Films & TV';Suggest='Your call';Why='Video store/player. Media Player still plays your videos.'}
     @{Id='Microsoft.Copilot';Name='Copilot';Suggest='Your call';Why='Microsoft''s AI assistant app.'}
-    @{Id='Microsoft.OutlookForWindows';Name='Outlook (new)';Suggest='Your call';Why='New Outlook mail app. Keep it if you read mail in it.'}
-    @{Id='microsoft.windowscommunicationsapps';Name='Mail and Calendar (old)';Suggest='Remove';Why='Old Mail and Calendar, retired by Microsoft in favour of the new Outlook.'}
+    @{Id='Microsoft.OutlookForWindows';Own='mail and drafts that have not been sent or synced yet';Name='Outlook (new)';Suggest='Your call';Why='New Outlook mail app. Keep it if you read mail in it.'}
+    @{Id='microsoft.windowscommunicationsapps';Own='mail, drafts and appointments that are only on this PC';Name='Mail and Calendar (old)';Suggest='Remove';Why='Old Mail and Calendar, retired by Microsoft in favour of the new Outlook.'}
     @{Id='Microsoft.GamingApp';Name='Xbox';Suggest='Your call';Why='Xbox app (Game Pass, PC game store). Keep it if you play Game Pass or Xbox PC games.'}
     @{Id='Microsoft.XboxGamingOverlay';Name='Game Bar';Suggest='Your call';Why='Win+G overlay for recording and performance stats. Keep it if you record games.'}
     @{Id='Microsoft.YourPhone';Name='Phone Link';Suggest='Your call';Why='Connects an Android phone or iPhone to the PC.'}
-    @{Id='Microsoft.MicrosoftStickyNotes';Name='Sticky Notes';Suggest='Your call';Why='Desktop notes.'}
+    @{Id='Microsoft.MicrosoftStickyNotes';Own='your notes, unless they are synced with a Microsoft account';Name='Sticky Notes';Suggest='Your call';Why='Desktop notes.'}
     @{Id='MicrosoftCorporationII.QuickAssist';Name='Quick Assist';Suggest='Your call';Why='Remote help tool. Scammers often ask people to open it; keep it only if you use it with someone you trust.'}
-    @{Id='Microsoft.WindowsSoundRecorder';Name='Sound Recorder';Suggest='Your call';Why='Voice recorder.'}
+    @{Id='Microsoft.WindowsSoundRecorder';Own='recordings an older version kept inside the app';Name='Sound Recorder';Suggest='Your call';Why='Voice recorder.'}
     @{Id='MicrosoftCorporationII.MicrosoftFamily';Name='Microsoft Family';Suggest='Your call';Why='Parental controls app.'}
-    @{Id='*CandyCrush*';Name='Candy Crush';Suggest='Remove';Why='Promoted game installed by Windows.'}
-    @{Id='*BubbleWitch*';Name='Bubble Witch';Suggest='Remove';Why='Promoted game installed by Windows.'}
-    @{Id='*MarchofEmpires*';Name='March of Empires';Suggest='Remove';Why='Promoted game installed by Windows.'}
+    @{Id='*CandyCrush*';Own='your game progress';Name='Candy Crush';Suggest='Remove';Why='Promoted game installed by Windows.'}
+    @{Id='*BubbleWitch*';Own='your game progress';Name='Bubble Witch';Suggest='Remove';Why='Promoted game installed by Windows.'}
+    @{Id='*MarchofEmpires*';Own='your game progress';Name='March of Empires';Suggest='Remove';Why='Promoted game installed by Windows.'}
     @{Id='*Disney*';Name='Disney+';Suggest='Your call';Why='Promoted app. Keep it if you watch Disney+ in it.'}
     @{Id='*TikTok*';Name='TikTok';Suggest='Your call';Why='Promoted app.'}
     @{Id='*Instagram*';Name='Instagram';Suggest='Your call';Why='Promoted app.'}
@@ -65,34 +66,34 @@ $script:YumBloatApps=@(
     @{Id='*LinkedInforWindows*';Name='LinkedIn';Suggest='Your call';Why='Promoted app.'}
     @{Id='*Duolingo*';Name='Duolingo';Suggest='Your call';Why='Promoted app.'}
     @{Id='*AmazonPrimeVideo*';Name='Prime Video';Suggest='Your call';Why='Promoted app.'}
-    @{Id='*king.com*';Name='King games';Suggest='Remove';Why='Promoted game installed by Windows.'}
+    @{Id='*king.com*';Own='your game progress';Name='King games';Suggest='Remove';Why='Promoted game installed by Windows.'}
     # 5.18.0 research (Win11Debloat app list, WinUtil): more preinstalled and promoted apps. Paint (Microsoft.Paint),
     # Media Player, Photos, Camera and the codecs stay on the never-remove list.
     @{Id='Microsoft.BingSearch';Name='Bing Search';Suggest='Remove';Why='Bing app Windows 11 added in 2024; Start search and your browser work without it.'}
     @{Id='Microsoft.BingTranslator';Name='Translator';Suggest='Your call';Why='Bing translation app.'}
-    @{Id='Microsoft.MSPaint';Name='Paint 3D';Suggest='Remove';Why='Paint 3D (retired by Microsoft). The normal Paint app is a different app and is kept.'}
+    @{Id='Microsoft.MSPaint';Own='3D projects you made in it';Name='Paint 3D';Suggest='Remove';Why='Paint 3D (retired by Microsoft). The normal Paint app is a different app and is kept.'}
     @{Id='Microsoft.Microsoft3DViewer';Name='3D Viewer';Suggest='Remove';Why='Views 3D models (retired by Microsoft).'}
     @{Id='Microsoft.Print3D';Name='Print 3D';Suggest='Remove';Why='3D printing app (retired by Microsoft).'}
-    @{Id='Microsoft.Office.OneNote';Name='OneNote for Windows 10';Suggest='Remove';Why='The old OneNote app Microsoft retired. The OneNote in Microsoft 365 is a separate program and is not touched.'}
-    @{Id='Microsoft.Messaging';Name='Messaging';Suggest='Remove';Why='Old SMS app (retired).'}
+    @{Id='Microsoft.Office.OneNote';Own='notes that have not been synced yet';Name='OneNote for Windows 10';Suggest='Remove';Why='The old OneNote app Microsoft retired. The OneNote in Microsoft 365 is a separate program and is not touched.'}
+    @{Id='Microsoft.Messaging';Own='your messages';Name='Messaging';Suggest='Remove';Why='Old SMS app (retired).'}
     @{Id='Microsoft.OneConnect';Name='Mobile Plans';Suggest='Remove';Why='Sells mobile data plans; only for PCs with a SIM card.'}
-    @{Id='Microsoft.Wallet';Name='Microsoft Pay / Wallet';Suggest='Remove';Why='Old payment app (retired).'}
-    @{Id='Microsoft.Whiteboard';Name='Whiteboard';Suggest='Your call';Why='Drawing board for meetings and touch screens.'}
-    @{Id='Microsoft.WindowsAlarms';Name='Clock';Suggest='Your call';Why='Alarms, timers and focus sessions. Keep it if you use alarms.'}
+    @{Id='Microsoft.Wallet';Own='cards and passes you saved in it';Name='Microsoft Pay / Wallet';Suggest='Remove';Why='Old payment app (retired).'}
+    @{Id='Microsoft.Whiteboard';Own='boards that are not synced';Name='Whiteboard';Suggest='Your call';Why='Drawing board for meetings and touch screens.'}
+    @{Id='Microsoft.WindowsAlarms';Own='your alarms and timers';Name='Clock';Suggest='Your call';Why='Alarms, timers and focus sessions. Keep it if you use alarms.'}
     @{Id='Microsoft.Windows.Ai.Copilot.Provider';Name='Copilot provider';Suggest='Your call';Why='Part of Copilot. Remove it together with the Copilot app if you do not use Copilot.'}
     @{Id='MicrosoftWindows.CrossDevice';Name='Cross Device Experience Host';Suggest='Your call';Why='Links an Android phone to File Explorer and Start. Keep it if you use Phone Link.'}
     @{Id='Microsoft.MicrosoftPCManager';Name='Microsoft PC Manager';Suggest='Your call';Why='Microsoft''s own cleaner - YUMRAM does the same jobs.'}
-    @{Id='*AdobePhotoshopExpress*';Name='Photoshop Express';Suggest='Your call';Why='Promoted app.'}
+    @{Id='*AdobePhotoshopExpress*';Own='pictures you have not exported yet';Name='Photoshop Express';Suggest='Your call';Why='Promoted app.'}
     @{Id='*SpotifyAB.SpotifyMusic*';Name='Spotify';Suggest='Your call';Why='Promoted app. Keep it if you listen to Spotify in it.'}
     @{Id='*Netflix*';Name='Netflix';Suggest='Your call';Why='Promoted app.'}
     @{Id='*Hulu*';Name='Hulu';Suggest='Your call';Why='Promoted app.'}
     @{Id='*PandoraMedia*';Name='Pandora';Suggest='Your call';Why='Promoted app.'}
     @{Id='*Shazam*';Name='Shazam';Suggest='Your call';Why='Promoted app.'}
     @{Id='*Flipboard*';Name='Flipboard';Suggest='Remove';Why='Promoted news app.'}
-    @{Id='*Asphalt*';Name='Asphalt (game)';Suggest='Remove';Why='Promoted game installed by Windows.'}
-    @{Id='*RoyalRevolt*';Name='Royal Revolt (game)';Suggest='Remove';Why='Promoted game installed by Windows.'}
-    @{Id='*HiddenCity*';Name='Hidden City (game)';Suggest='Remove';Why='Promoted game installed by Windows.'}
-    @{Id='*FarmVille*';Name='FarmVille (game)';Suggest='Remove';Why='Promoted game installed by Windows.'}
+    @{Id='*Asphalt*';Own='your game progress';Name='Asphalt (game)';Suggest='Remove';Why='Promoted game installed by Windows.'}
+    @{Id='*RoyalRevolt*';Own='your game progress';Name='Royal Revolt (game)';Suggest='Remove';Why='Promoted game installed by Windows.'}
+    @{Id='*HiddenCity*';Own='your game progress';Name='Hidden City (game)';Suggest='Remove';Why='Promoted game installed by Windows.'}
+    @{Id='*FarmVille*';Own='your game progress';Name='FarmVille (game)';Suggest='Remove';Why='Promoted game installed by Windows.'}
     @{Id='*SlingTV*';Name='Sling TV';Suggest='Your call';Why='Promoted app.'}
     @{Id='*ACGMediaPlayer*';Name='ACG Media Player';Suggest='Remove';Why='Promoted app installed by Windows.'}
     @{Id='*ActiproSoftware*';Name='Actipro promo app';Suggest='Remove';Why='Promoted app installed by Windows.'}
@@ -259,9 +260,32 @@ function Find-YumBloatCatalogEntry {
     return $null
 }
 
+function Get-YumBloatAppData {
+    # What an app has saved in its own folder (5.29.3, Q-058): Windows deletes it when the app is removed. Unread = it could
+    # not be looked at, or only in part.
+    param([string]$PackageFamilyName,[string]$Root=(Join-Path $env:LOCALAPPDATA 'Packages'))
+    $n=0; $b=[long]0; $unread=$false
+    if($PackageFamilyName -notmatch '^[\w\.\-]+$'){ return [pscustomobject]@{Files=0;Bytes=[long]0;Unread=$true} }
+    foreach($sub in 'LocalState','RoamingState','LocalCache','SystemAppData\wgs'){   # wgs: saved games of Xbox-type games
+        $d=Join-Path (Join-Path $Root $PackageFamilyName) $sub
+        if(-not [IO.Directory]::Exists($d)){ continue }
+        try{ foreach($f in (New-Object IO.DirectoryInfo($d)).EnumerateFiles('*',[IO.SearchOption]::AllDirectories)){ $n++; $b+=$f.Length; if($n -ge 20000){ $unread=$true; break } } }catch{ $unread=$true }
+    }
+    return [pscustomobject]@{Files=$n;Bytes=$b;Unread=$unread}
+}
+
+function Get-YumBloatOwnText {
+    # What is lost with these apps, in one text for the question: '' = none of them keeps anything of yours.
+    param($Apps)
+    $lines=@(@($Apps) | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Own'] -and [string]$_.Own } | ForEach-Object { '  •  {0}: {1}' -f $_.Name,$_.Own })
+    if(-not $lines.Count){ return '' }
+    return ('NOT coming back: what was saved inside the app. Windows deletes that together with the app. It can be:'+[Environment]::NewLine+($lines -join [Environment]::NewLine)+[Environment]::NewLine+'Save or export it first if you want to keep it.')
+}
+
 function ConvertTo-YumBloatAppRows {
     # Packages (Get-AppxPackage objects, or test objects with the same properties) -> rows for known bloat only.
-    param([object[]]$Packages,[object[]]$Provisioned=@(),[object[]]$Catalog=$script:YumBloatApps)
+    # Only an app in which nothing saved was found is 'Remove' (5.29.3, Q-058): a used one, or one that couldn't be looked at, never is. -DataReader: for tests.
+    param([object[]]$Packages,[object[]]$Provisioned=@(),[object[]]$Catalog=$script:YumBloatApps,[scriptblock]$DataReader={ param($pfn) Get-YumBloatAppData -PackageFamilyName $pfn })
     $rows=New-Object System.Collections.Generic.List[object]
     $seen=@{}
     foreach($p in @($Packages)){
@@ -272,18 +296,47 @@ function ConvertTo-YumBloatAppRows {
             $e=Find-YumBloatCatalogEntry -Name $name -Catalog $Catalog; if($null -eq $e){continue}
             $prov=@($Provisioned | Where-Object { [string]$_.DisplayName -eq $name })
             $seen[$name]=$true
-            [void]$rows.Add([pscustomobject]@{Kind='App';Key=('app|'+$name);Name=[string]$e.Name;PackageName=$name;PackageFullName=[string]$p.PackageFullName;PackageFamilyName=[string]$p.PackageFamilyName;Version=[string]$p.Version;Publisher=$(if([string]$p.Publisher -match 'CN=([^,]+)'){$Matches[1]}else{[string]$p.Publisher});Suggest=[string]$e.Suggest;Why=[string]$e.Why;Provisioned=($prov.Count -gt 0);ProvisionedName=$(if($prov.Count){[string]$prov[0].PackageName}else{''});State='Installed'})
+            $own=$(if($e.ContainsKey('Own')){[string]$e.Own}else{''}); $suggest=[string]$e.Suggest; $why=[string]$e.Why
+            $data=[pscustomobject]@{Files=0;Bytes=[long]0;Unread=$true}; try{ $data=& $DataReader ([string]$p.PackageFamilyName) }catch{}
+            if($suggest -eq 'Remove' -and ($data.Files -gt 0 -or $data.Unread)){ $suggest='Your call'; $why+=$(if($data.Files -gt 0){' It has saved something on this PC, so look inside it before you remove it.'}else{' YUMRAM couldn''t check whether it has saved something, so look inside it before you remove it.'}) }
+            [void]$rows.Add([pscustomobject]@{Kind='App';Key=('app|'+$name);Name=[string]$e.Name;PackageName=$name;PackageFullName=[string]$p.PackageFullName;PackageFamilyName=[string]$p.PackageFamilyName;Version=[string]$p.Version;Publisher=$(if([string]$p.Publisher -match 'CN=([^,]+)'){$Matches[1]}else{[string]$p.Publisher});Suggest=$suggest;Why=$why;Own=$own;DataFiles=[int]$data.Files;DataBytes=[long]$data.Bytes;Provisioned=($prov.Count -gt 0);ProvisionedName=$(if($prov.Count){[string]$prov[0].PackageName}else{''});State='Installed'})
         }catch{}
     }
     return @($rows | Sort-Object @{Expression={if($_.Suggest -eq 'Remove'){0}else{1}}},Name)
 }
 
-function Get-YumWindowsBloatApps {
-    # Real scan. Provisioned packages are only readable as administrator.
-    $pk=@();try{ $pk=@(Get-AppxPackage -ErrorAction Stop) }catch{ try{Write-YumLog ('Windows bloat: app list unavailable: {0}' -f $_.Exception.Message)}catch{} }
-    $prov=@();try{ if(Test-YumIsElevated){ $prov=@(Get-AppxProvisionedPackage -Online -ErrorAction Stop) } }catch{}
-    return @(ConvertTo-YumBloatAppRows -Packages $pk -Provisioned $prov)
+function Select-YumBloatBulkApps {
+    # 5.29.3 (Q-058): the list was read when the page was loaded, and an app may have saved something since. So at the click
+    # every app about to be offered together is looked at again: one that has saved something by now, or that can't be
+    # looked at, leaves the offer and its row says why. -DataReader: for tests.
+    param([object[]]$Apps,[scriptblock]$DataReader={ param($pfn) Get-YumBloatAppData -PackageFamilyName $pfn })
+    $go=New-Object System.Collections.Generic.List[object]; $left=New-Object System.Collections.Generic.List[object]
+    foreach($a in @($Apps | Where-Object { $null -ne $_ -and $_.Suggest -eq 'Remove' })){
+        $d=[pscustomobject]@{Files=0;Bytes=[long]0;Unread=$true}; try{ $d=& $DataReader ([string]$a.PackageFamilyName) }catch{ $d=[pscustomobject]@{Files=0;Bytes=[long]0;Unread=$true} }
+        if($null -eq $d -or $d.Files -gt 0 -or $d.Unread){
+            $why=$(if($null -ne $d -and $d.Files -gt 0){'It has saved something on this PC, so look inside it before you remove it.'}else{'YUMRAM couldn''t check whether it has saved something, so look inside it before you remove it.'})
+            $a.Suggest='Your call'; if(([string]$a.Why).IndexOf($why) -lt 0){ $a.Why=(([string]$a.Why)+' '+$why).Trim() }
+            [void]$left.Add([pscustomobject]@{App=$a;Why=$why})
+        } else { [void]$go.Add($a) }
+    }
+    return [pscustomobject]@{Apps=$go.ToArray();Left=$left.ToArray()}
 }
+function Get-YumBloatLeftText {
+    # One line per app that left the offer at the click: its name and why.
+    param([object[]]$Left)
+    return ((@($Left | Where-Object { $null -ne $_ }) | ForEach-Object { '{0}: {1}' -f $_.App.Name,$_.Why }) -join [Environment]::NewLine)
+}
+
+function Get-YumWindowsBloatList {
+    # Real scan: @{Read;Apps}. Provisioned packages are only readable as administrator.
+    # 5.29.3 (Q-064): Read=$false when Windows gave no app list (an error, or not one app: Windows itself always has some), so
+    # nobody takes an empty list for "nothing left".
+    $pk=@();try{ $pk=@(Get-AppxPackage -ErrorAction Stop | Where-Object { $null -ne $_ }) }catch{ try{Write-YumLog ('Windows bloat: app list unavailable: {0}' -f $_.Exception.Message)}catch{} }
+    $prov=@();try{ if(Test-YumIsElevated){ $prov=@(Get-AppxProvisionedPackage -Online -ErrorAction Stop) } }catch{}
+    return [pscustomobject]@{Read=($pk.Count -gt 0);Apps=@(ConvertTo-YumBloatAppRows -Packages $pk -Provisioned $prov)}
+}
+
+function Get-YumWindowsBloatApps { return @((Get-YumWindowsBloatList).Apps) }
 
 function Add-YumBloatHistory {
     param([object]$Entry)
@@ -313,7 +366,7 @@ function Remove-YumWindowsBloatApp {
         }
         Add-YumBloatHistory -Entry ([pscustomobject]@{Time=(Get-Date).ToString('s');Name=[string]$App.Name;PackageName=[string]$App.PackageName;PackageFamilyName=[string]$App.PackageFamilyName;Version=[string]$App.Version;ForNewUsers=$dep})
         try{Write-YumLog ('Windows bloat: removed {0} ({1}){2}.' -f $App.Name,$App.PackageName,$(if($dep){', also for new users'}else{''}))}catch{}
-        return [pscustomobject]@{Success=$true;Reason=('{0} removed{1}. Get it back any time from the Microsoft Store.{2}' -f $App.Name,$(if($dep){' (also for new user accounts)'}else{''}),$depNote)}
+        return [pscustomobject]@{Success=$true;Reason=('{0} removed{1}. You can install it again from the Microsoft Store.{2}' -f $App.Name,$(if($dep){' (also for new user accounts)'}else{''}),$depNote)}
     }catch{
         try{Write-YumLogException -Context ('Windows bloat: removing {0} failed' -f $App.PackageName) -Exception $_.Exception}catch{}
         return [pscustomobject]@{Success=$false;Reason=('{0} could not be removed: {1}' -f $App.Name,$_.Exception.Message)}
@@ -395,7 +448,8 @@ function Set-YumBloatTweak {
             $undoAll.Remove($Tweak.Id)
             ConvertTo-Json -InputObject $undoAll -Depth 5 | Set-Content -LiteralPath (Get-YumBloatUndoPath) -Encoding UTF8
             try{Write-YumLog ('Windows bloat: undid "{0}" (original values restored).' -f $Tweak.Name)}catch{}
-            return [pscustomobject]@{Success=$true;Reason=('Undone: {0} is back to how it was. Takes effect: {1}.' -f $Tweak.Name,$Tweak.When)}
+            # Q-152: a service that was turned off here may have stopped already, so nothing about it still running.
+            return [pscustomobject]@{Success=$true;Reason=('Undone: {0} is back to how it was. Takes effect: {1}.' -f $Tweak.Name,([string]$Tweak.When).Replace(' (it keeps running until then)',''))}
         }
     }catch{
         try{Write-YumLogException -Context ('Windows bloat setting "{0}" failed' -f $Tweak.Name) -Exception $_.Exception}catch{}
@@ -424,36 +478,60 @@ function Get-YumWindowsBloatTweakRows {
 # (Manual = Windows still starts it the moment something asks for it), with the original value saved for exact Undo.
 # (2) Background programs with no window that sit idle (almost no CPU since they started) but hold memory.
 function Get-YumPresentDeviceClasses {
-    $c=@{}; try{ foreach($d in @(Get-CimInstance Win32_PnPEntity -ErrorAction Stop)){ $k=[string]$d.PNPClass; if($k){ $c[$k]=1+[int]$c[$k] } } }catch{}
+    # 5.29.3 (D-041): $null when Windows gave no list. An empty one read as "no Bluetooth, no card reader" on every PC.
+    $c=@{}; try{ foreach($d in @(Get-CimInstance Win32_PnPEntity -ErrorAction Stop)){ $k=[string]$d.PNPClass; if($k){ $c[$k]=1+[int]$c[$k] } } }catch{ return $null }
+    if(-not $c.Count){ return $null }
     return $c
+}
+function Test-YumServiceStartsItself {
+    # 5.29.3 (Q-148, D-047 addendum 7): does Windows itself start this service when something needs it? Only then may the page offer
+    # "Start only when needed". Windows keeps that as a start trigger with the service (TriggerInfo, Action 1 = start), and not every
+    # Windows has one for each service: without it, the print service stayed off and printing failed.
+    param([string]$Service)
+    $yes=$false
+    try{
+        $k=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\'+$Service+'\TriggerInfo')
+        if($null -ne $k){ try{ foreach($n in $k.GetSubKeyNames()){ $t=$k.OpenSubKey($n); if($null -ne $t){ try{ if([int]$t.GetValue('Action',0) -eq 1){ $yes=$true } }finally{ $t.Close() } } } }finally{ $k.Close() } }
+    }catch{ $yes=$false }
+    return $yes
 }
 function Get-YumIdleServiceTweaks {
     param([hashtable]$Classes=$null)
     if($null -eq $Classes){ $Classes=Get-YumPresentDeviceClasses }
-    $realPrinters=@(); try{ $realPrinters=@(Get-CimInstance Win32_Printer -ErrorAction Stop | Where-Object { [string]$_.Name -notmatch '(?i)Print to PDF|XPS Document Writer|OneNote|^Fax$|Send To|Snagit|Adobe PDF|PDF' }) }catch{}
+    $known=($null -ne $Classes); if(-not $known){ $Classes=@{} }   # no list: nothing is called missing
+    $printersRead=$false; $realPrinters=@(); try{ $realPrinters=@(Get-CimInstance Win32_Printer -ErrorAction Stop | Where-Object { [string]$_.Name -notmatch '(?i)Print to PDF|XPS Document Writer|OneNote|^Fax$|Send To|Snagit|Adobe PDF|PDF' }); $printersRead=$true }catch{}
     $locationOff=$false; try{ $locationOff=([string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location' -ErrorAction Stop).Value -eq 'Deny') }catch{}
     $catalog=@(
-        @{Svc='Spooler';Name='Print Spooler - no printer connected';Need=($realPrinters.Count -eq 0);Suggest='Your call';Why='Print Spooler runs all the time for printing, but no real printer is set up on this PC (only Print to PDF / XPS). Set to start only when needed, it still starts by itself when you print - also to PDF.'}
-        @{Svc='Fax';Name='Fax service - no fax modem';Need=(-not $Classes.ContainsKey('Modem'));Suggest='Recommended';Why='Sends and receives faxes through a fax modem; this PC has none.'}
-        @{Svc='bthserv';Name='Bluetooth service - no Bluetooth on this PC';Need=(-not $Classes.ContainsKey('Bluetooth'));Suggest='Recommended';Why='Looks after Bluetooth devices; this PC has no Bluetooth radio.'}
-        @{Svc='SCardSvr';Name='Smart card service - no card reader';Need=(-not $Classes.ContainsKey('SmartCardReader'));Suggest='Recommended';Why='Reads smart cards (work or ID cards) through a card reader; none is connected.'}
-        @{Svc='ScDeviceEnum';Name='Smart card device enumeration - no card reader';Need=(-not $Classes.ContainsKey('SmartCardReader'));Suggest='Recommended';Why='Finds smart-card readers; none is connected.'}
-        @{Svc='WbioSrvc';Name='Biometric service - no fingerprint reader or face camera';Need=(-not $Classes.ContainsKey('Biometric'));Suggest='Your call';Why='Runs fingerprint readers and Windows Hello face cameras; this PC has neither.'}
-        @{Svc='SensrSvc';Name='Sensor monitoring - no sensors';Need=(-not $Classes.ContainsKey('Sensor'));Suggest='Your call';Why='Reads light and motion sensors (auto-brightness, rotation); this PC reports none.'}
-        @{Svc='lfsvc';Name='Geolocation service - location is turned off';Need=$locationOff;Suggest='Recommended';Why='Gives apps your location, but location is turned off in Windows settings.'}
-        @{Svc='WMPNetworkSvc';Name='Windows Media Player network sharing';Need=$true;Suggest='Recommended';Why='Shares your Windows Media Player library with other devices on the network - rarely used.'}
-        @{Svc='RemoteRegistry';Name='Remote Registry';Need=$true;Suggest='Recommended';Why='Lets other computers on the network change this PC''s settings. Not needed at home, and safer off.'}
-        @{Svc='MapsBroker';Name='Downloaded Maps Manager';Need=$true;Suggest='Recommended';Why='Keeps offline maps for the Maps app up to date. Starts with Windows even if you never use offline maps.'}
+        @{Svc='Spooler';Name='Print Spooler - no printer connected';Need=($printersRead -and $realPrinters.Count -eq 0);Suggest='Your call';Why='The print service runs all the time, but no real printer is set up on this PC. If you print or save as PDF, or want to add a printer, keep it as it is.'}
+        @{Svc='Fax';Name='Fax service - no fax modem';Need=($known -and -not $Classes.ContainsKey('Modem'));Suggest='Your call';Why='Sends and receives faxes through a fax modem; this PC has none.'}
+        @{Svc='bthserv';Name='Bluetooth service - no Bluetooth on this PC';Need=($known -and -not $Classes.ContainsKey('Bluetooth'));Suggest='Your call';Why='Looks after Bluetooth devices; this PC has no Bluetooth radio.'}
+        @{Svc='SCardSvr';Name='Smart card service - no card reader';Need=($known -and -not $Classes.ContainsKey('SmartCardReader'));Suggest='Your call';Why='Reads smart cards (work or ID cards) through a card reader; none is connected.'}
+        @{Svc='ScDeviceEnum';Name='Smart card device enumeration - no card reader';Need=($known -and -not $Classes.ContainsKey('SmartCardReader'));Suggest='Your call';Why='Finds smart-card readers; none is connected.'}
+        @{Svc='WbioSrvc';Name='Biometric service - no fingerprint reader or face camera';Need=($known -and -not $Classes.ContainsKey('Biometric'));Suggest='Your call';Why='Runs fingerprint readers and Windows Hello face cameras; this PC has neither.'}
+        @{Svc='SensrSvc';Name='Sensor monitoring - no sensors';Need=($known -and -not $Classes.ContainsKey('Sensor'));Suggest='Your call';Why='Reads light and motion sensors (auto-brightness, rotation); this PC reports none.'}
+        @{Svc='lfsvc';Name='Geolocation service - location is turned off';Need=$locationOff;Suggest='Your call';Why='Gives apps your location, but location is turned off in Windows settings.'}
+        @{Svc='WMPNetworkSvc';Name='Windows Media Player network sharing';Need=$true;Suggest='Your call';Why='Shares your Windows Media Player library with other devices on the network - rarely used.'}
+        @{Svc='RemoteRegistry';Name='Remote Registry';Need=$false;Suggest='Your call';Why='Lets other computers on the network change this PC''s settings.'}
+        @{Svc='MapsBroker';Name='Downloaded Maps Manager';Need=$true;Suggest='Your call';Why='Keeps offline maps for the Maps app up to date. Starts with Windows even if you never use offline maps.'}
     )
     $out=@()
     foreach($c in $catalog){
-        if(-not $c.Need){ continue }
         $path='SYSTEM\CurrentControlSet\Services\'+$c.Svc
         $start=$null; try{ $k=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($path); if($null -eq $k){ continue }; try{ $start=$k.GetValue('Start',$null) }finally{ $k.Close() } }catch{ continue }
         $id='Svc'+$c.Svc
         $tw=@{Id=$id;Name=$c.Name;Scope='Machine';Suggest=$c.Suggest;When='Next restart (it keeps running until then)';Why=($c.Why+' Nothing is removed; Undo puts it back.');Values=@(@{Path=$path;Name='Start';Value=3})}
-        # Listed while it starts with Windows (Automatic), or when YUMRAM changed it (so Undo stays available).
-        if([int]$start -eq 2 -or (Test-YumBloatTweakUndoable -Tweak $tw)){ $out+=$tw }
+        # Offered while it starts with Windows (Automatic) and Windows has its own rule for starting it when it's needed (Q-148).
+        # What YUMRAM changed stays listed until it's undone, whatever hardware is found; the name then claims nothing about that.
+        $itself=Test-YumServiceStartsItself -Service $c.Svc
+        if(Test-YumBloatTweakUndoable -Tweak $tw){
+            if(-not $c.Need){ $tw.Name=($c.Name -replace ' - .*$','') }
+            if([int]$start -eq 3 -and -not $itself){
+                $tw.Stuck=$true; $tw.Suggest='Press Undo'; $tw.Name=($c.Name -replace ' - .*$','')
+                $tw.Why=$(if($c.Svc -eq 'Spooler'){'An earlier version of YUMRAM set the print service to start only when needed. This Windows doesn''t start it by itself, so printing, saving as PDF and adding a printer may not work. Press "Undo", then restart the PC.'}else{'An earlier version of YUMRAM set this service to start only when needed. This Windows doesn''t start it by itself, so what needs it may not work. Press "Undo", then restart the PC.'})
+            }
+            $out+=$tw
+        }
+        elseif($c.Need -and [int]$start -eq 2 -and $itself){ $out+=$tw }
     }
     return $out
 }
@@ -465,9 +543,9 @@ function Get-YumIdleProcesses {
     foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){
         try{
             if($p.Id -le 4 -or $p.ProcessName -match $skip){ continue }
-            $path=[string]$p.Path; if(-not $path -or $path.StartsWith($env:windir,[StringComparison]::OrdinalIgnoreCase)){ continue }
+            $path=[string][YumRamProcActivity]::ImagePath($p.Id); if(-not $path -or $path.StartsWith($env:windir,[StringComparison]::OrdinalIgnoreCase)){ continue }
             $n=$p.ProcessName.ToLowerInvariant()
-            if(-not $groups.ContainsKey($n)){ $groups[$n]=@{Name=$p.ProcessName;Path=$path;Company=$(try{[string]$p.Company}catch{''});Window=$false;Cpu=0.0;Age=0.0;Bytes=[int64]0;Count=0} }
+            if(-not $groups.ContainsKey($n)){ $groups[$n]=@{Name=$p.ProcessName;Path=$path;Company=$(try{[string][Diagnostics.FileVersionInfo]::GetVersionInfo($path).CompanyName}catch{''});Window=$false;Cpu=0.0;Age=0.0;Bytes=[int64]0;Count=0} }
             $g=$groups[$n]; $g.Count++
             if($p.MainWindowHandle -ne [IntPtr]::Zero){ $g.Window=$true }
             $g.Bytes+=[int64]$p.WorkingSet64; $g.Cpu+=$p.TotalProcessorTime.TotalSeconds; $g.Age=[math]::Max($g.Age,($now-$p.StartTime).TotalSeconds)

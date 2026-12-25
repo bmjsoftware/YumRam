@@ -52,7 +52,7 @@ if($mainPs -notmatch 'TargetShortfallGB|StopReason'){Add-CheckError 'Main window
 if($scanner -match '\[switch\]\$Research'){Add-CheckError 'Scanner still exposes a research execution switch; research must be manual-only.'}
 
 foreach($fn in @('Ensure-YumIntelligenceRecordSchema','Get-YumStableIntelligenceKey','Save-YumIntelligenceItems','Apply-YumManualOrganizations')){if($intel -notmatch "function $fn\b"){Add-CheckError "Intelligence function missing: $fn"}}
-foreach($fn in @('Get-YumInstalledSoftwareResearch','Get-YumWinGetResearch','Get-YumOnlineResearch','Get-YumResearchPlacement','Test-YumResearchTerminalResult','Invoke-YumResearch','Write-YumResearchLiveSnapshot')){if($research -notmatch "function $fn\b"){Add-CheckError "Research function missing: $fn"}}
+foreach($fn in @('Get-YumInstalledSoftwareResearch','Get-YumOnlineResearch','Get-YumResearchPlacement','Test-YumResearchTerminalResult','Invoke-YumResearch','Write-YumResearchLiveSnapshot')){if($research -notmatch "function $fn\b"){Add-CheckError "Research function missing: $fn"}}
 
 # Empty-safe array APIs: no mandatory object[] parameters anywhere in Intelligence/Research/UI.
 foreach($ps in @(Get-ChildItem -LiteralPath (Join-Path $root 'Core') -Filter *.ps1; Get-ChildItem -LiteralPath (Join-Path $root 'UI') -Filter *.ps1)){

@@ -32,6 +32,17 @@ try{
         Assert-That ([IO.File]::Exists($longFile) -and $longMsg -match 'path is too long') ('A 260+ character path is left alone: {0}' -f $longMsg)
     }
     Assert-That (-not [YumRecycle]::IsSubst('C:\')) 'A real drive is not a subst drive.'
+    # 5.29.3 (QA, promises): a real drive letter that points to a folder is recognised, and a file on it is left alone.
+    $free=@('R','Q','P','O','N' | Where-Object { -not [IO.Directory]::Exists($_+':\') } | Select-Object -First 1)
+    if($free.Count){
+        $sdir=Join-Path $base 'subst'; [void][IO.Directory]::CreateDirectory($sdir); [IO.File]::WriteAllText((Join-Path $sdir 'keep.txt'),'x'); $sl=$free[0]+':'
+        [void](& "$env:SystemRoot\System32\subst.exe" $sl $sdir)
+        try{
+            Assert-That ([YumRecycle]::IsSubst($sl+'\')) 'A letter that points to a folder is recognised.'
+            $sMsg=''; try{ [void](Move-YumToRecycleBin -Path ($sl+'\keep.txt')) }catch{ $sMsg=[string]$_.Exception.Message }
+            Assert-That ([IO.File]::Exists((Join-Path $sdir 'keep.txt')) -and $sMsg -match 'this drive letter points to a folder') ('A file on such a letter is left alone: {0}' -f $sMsg)
+        }finally{ [void](& "$env:SystemRoot\System32\subst.exe" $sl /d) }
+    }else{ Write-Output 'RecycleNoDialogTest: no free drive letter; the subst part was not checked.' }
     Move-YumToRecycleBin -Path $a   # already gone: nothing to do, no error
 
     # 1a2. GitHub #46: what cannot go to the Recycle Bin (too big, or a drive without one) is refused, never deleted

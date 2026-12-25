@@ -23,7 +23,8 @@ function ConvertTo-YumStartupRow {
     $App | Add-Member -NotePropertyName ImpactText -NotePropertyValue $(if($im){[string]$im.Level}elseif($null -eq $Impact){'Not measured'}else{'—'}) -Force
     $App | Add-Member -NotePropertyName ImpactTip -NotePropertyValue $(if($im){'{0:N1} s of processor time and {1:N1} MB read and written in the first 90 seconds after sign-in (average of {2} of the last {3} sign-ins).' -f ([double]$im.CpuMs/1000),[double]$im.IoMB,[int]$im.Seen,[int]$im.Of}elseif($null -eq $Impact){'Measured about 90 seconds after you sign in, when YUMRAM starts with Windows. Restart your PC to see it.'}else{'Did not run in the first 90 seconds of the last sign-ins.'}) -Force
     # 5.15.2: say plainly what to do (user report: hard to tell recommended / your call / keep).
-    $label=switch([string]$App.Suggestion){'Turn off'{'Turn off (recommended)'};'Keep'{'Keep on (required)'};'Careful'{'Keep on (device)'};default{'Your call'}}
+    # 5.29.3 (Q-145): the names of programs decide much of it, so no answer recommends turning one off.
+    $label=switch([string]$App.Suggestion){'Keep'{'Keep on (required)'};'Careful'{'Careful'};default{'Your call'}}
     $App | Add-Member -NotePropertyName AdviceLabel -NotePropertyValue $label -Force
     return $App
 }
@@ -32,7 +33,9 @@ function Update-YumStartupList {
     param([hashtable]$State,[string]$KeepName='')
     $ui=$State.Ui
     # 5.15: Run keys + Startup folders at once; Store apps and sign-in tasks come from a background read.
-    $all=@(Get-YumStartupApps -SkipExtras)+@($State['Extras'] | Where-Object { $null -ne $_ })
+    $no=New-Object Collections.Generic.List[string]   # 5.29.3 (D-041): what Windows did not let YUMRAM read is said, not left out
+    $all=@(Get-YumStartupApps -SkipExtras -Unread $no)+@($State['Extras'] | Where-Object { $null -ne $_ })
+    foreach($x in @($State['ExtrasUnread'])){ if($x){ $no.Add([string]$x) } }
     $impactMap=$null; try{ $impactMap=Get-YumStartupImpactMap }catch{}
     $apps=@($all | Sort-Object @{Expression={[int](-not $_.Enabled)}},@{Expression={-[double]$_.MemoryMB}},Friendly | ForEach-Object { ConvertTo-YumStartupRow -App $_ -Impact $impactMap })
     $State.Apps=$apps
@@ -43,9 +46,10 @@ function Update-YumStartupList {
     $ui.SumOff.Text=[string]@($apps|Where-Object{-not $_.Enabled}).Count
     $ramMB=Get-YumSum -Items $on -Property MemoryMB
     $ui.SumRam.Text=if($ramMB -ge 1024){'{0:N1} GB' -f ($ramMB/1024)}else{'{0:N0} MB' -f $ramMB}
-    $ui.SumSuggest.Text=[string]@($on|Where-Object{$_.Suggestion -eq 'Turn off'}).Count
+    $ui.SumSuggest.Text=[string]@($on|Where-Object{$_.AdviceLabel -eq 'Your call'}).Count
     $ready=$null; try{ $ready=Get-YumReadySummary }catch{}
     $ui.Details.Text=('{0} startup apps found • same list and on/off switch as Task Manager{2} • checked {1:T}' -f $apps.Count,(Get-Date),$(if($ready -and $ready.Text){' • '+$ready.Text}else{''}))
+    if($no.Count){ $ui.Details.Text=('Not checked: {0}. Press Check again. • {1}' -f ((@($no) | Select-Object -Unique) -join ', '),[string]$ui.Details.Text) }
     if($KeepName){ foreach($a in $apps){ if(('{0}|{1}|{2}' -f $a.HiveName,$a.ApprovedKey,$a.Name) -eq $KeepName){ $ui.Items.SelectedItem=$a; break } } }
     Update-YumStartupExplanation -State $State
 }
@@ -60,16 +64,19 @@ function Start-YumStartupExtras {
         foreach($m in 'Core\Logging.ps1','Core\Native.ps1','Core\Startup.ps1'){ . (Join-Path $Root $m) }
         $script:Yum=$Shared
         $byPath=@{}
-        foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){ $path=$null;try{$path=$p.Path}catch{}; if([string]::IsNullOrWhiteSpace($path)){continue}; $k=$path.ToLowerInvariant(); if(-not $byPath.ContainsKey($k)){$byPath[$k]=[pscustomobject]@{Bytes=[int64]0;Count=0}}; $byPath[$k].Bytes+=[int64]$p.WorkingSet64;$byPath[$k].Count++ }
-        @(Get-YumStoreStartupTasks -ByPath $byPath)+@(Get-YumSignInTasks -ByPath $byPath)
+        foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){ $path='';try{$path=[string][YumRamProcActivity]::ImagePath($p.Id)}catch{}; if([string]::IsNullOrWhiteSpace($path)){continue}; $k=$path.ToLowerInvariant(); if(-not $byPath.ContainsKey($k)){$byPath[$k]=[pscustomobject]@{Bytes=[int64]0;Count=0}}; $byPath[$k].Bytes+=[int64]$p.WorkingSet64;$byPath[$k].Count++ }
+        $no=New-Object Collections.Generic.List[string]; $a=@(); $b=@()
+        try{ $a=@(Get-YumStoreStartupTasks -ByPath $byPath) }catch{ $no.Add('Store apps') }
+        try{ $b=@(Get-YumSignInTasks -ByPath $byPath -Unread $no) }catch{ $no.Add('scheduled tasks') }
+        [pscustomobject]@{Rows=@($a+$b);Unread=@($no)}
     }.ToString()).AddArgument($script:Yum).AddArgument([string]$script:Yum.Root)
     $State['ExtrasPs']=$ps;$State['ExtrasHandle']=$ps.BeginInvoke();$State['ExtrasKeep']=$KeepName
     $State.Ui.Details.Text='Also checking Store apps and tasks that run when you sign in…'
     $t=New-Object System.Windows.Threading.DispatcherTimer;$t.Interval=[TimeSpan]::FromMilliseconds(300);$t.Tag=$State
     $t.Add_Tick({param($s,$e)
-        $st=$s.Tag; if(-not $st['ExtrasHandle'].IsCompleted){return}
+        $st=$s.Tag; if(-not $st['ExtrasHandle'].IsCompleted -or (Test-YumNameProofBusy)){return}   # 5.29.3 (Q-113): the list below shows who signed what
         $s.Stop()
-        try{ $st['Extras']=@($st['ExtrasPs'].EndInvoke($st['ExtrasHandle'])) }catch{ $st['Extras']=@(); try{Write-YumLogException -Context 'Startup extras failed' -Exception $_.Exception}catch{} }
+        try{ $x=@($st['ExtrasPs'].EndInvoke($st['ExtrasHandle']))[-1]; $st['Extras']=@($x.Rows); $st['ExtrasUnread']=@($x.Unread) }catch{ $st['Extras']=@(); $st['ExtrasUnread']=@('Store apps and tasks that run when you sign in'); try{Write-YumLogException -Context 'Startup extras failed' -Exception $_.Exception}catch{} }
         try{$st['ExtrasPs'].Dispose()}catch{}; $st['ExtrasPs']=$null
         try{ Update-YumStartupList -State $st -KeepName ([string]$st['ExtrasKeep']) }catch{}
     })
@@ -79,22 +86,23 @@ function Start-YumStartupExtras {
 function Update-YumStartupExplanation {
     param([hashtable]$State)
     $ui=$State.Ui;$a=$ui.Items.SelectedItem
-    if($null -eq $a){ $ui.ExplainTitle.Text='Click a program';$ui.ExplainSub.Text='';$ui.ExplainAdvice.Text='Pick a program to see what it is, what it is for, how much RAM it uses right now, and whether it is safe to stop it from starting with Windows.';$ui.ExplainBody.Visibility='Collapsed';return }   # 5.15.2: no leftover text from the last selection
+    if($null -eq $a){ $ui.ExplainTitle.Text='Click a program';$ui.ExplainSub.Text='';$ui.ExplainAdvice.Text='Pick a program to see what it is, what it is for, how much RAM it uses right now, and what happens if it no longer starts with Windows.';$ui.ExplainBody.Visibility='Collapsed';return }   # 5.15.2: no leftover text from the last selection
     $ui.ExplainBody.Visibility='Visible'
     $ui.ExplainTitle.Text=[string]$a.Friendly
     $ui.ExplainSub.Text=('{0}  •  {1}' -f $a.Publisher,$(if($a.Enabled){'starts with Windows'}else{'does not start with Windows'}))
     $ui.ExplainAdvice.Text=[string]$a.Advice
     # 5.15.2: what it is for (which device / feature), so the advice makes sense.
-    try{ $pp=Get-YumPurpose -Name ([string]$a.Name) -Path ([string]$a.ExePath) -Publisher ([string]$a.Publisher) -DisplayName ([string]$a.Friendly); if($pp.Text){ $ui.ExplainAdvice.Text=('{0}{1}{1}{2}' -f $pp.Text,[Environment]::NewLine,[string]$a.Advice) } }catch{}
+    try{ $pp=Get-YumPurpose -Name ([string]$a.Name) -Path ([string]$a.ExePath) -Publisher ([string]$a.Publisher) -DisplayName ([string]$a.Friendly) -PartOfWindows:(Test-YumStartupAppOfWindows -App $a); if($pp.Text){ $ui.ExplainAdvice.Text=('{0}{1}{1}{2}' -f $pp.Text,[Environment]::NewLine,[string]$a.Advice) } }catch{}
     $ui.ExplainNow.Text=if($a.Running){('Running and using {0} of RAM ({1} process{2}).' -f $a.MemoryText,$a.ProcessCount,$(if([int]$a.ProcessCount -eq 1){''}else{'es'}))}else{'Not running right now, so it is not using any RAM.'}
     if([string]$a.ImpactLevel){ $ui.ExplainNow.Text+=(' Startup impact: {0} - {1}' -f $a.ImpactLevel,[string]$a.ImpactTip) }
-    $ui.ExplainEffect.Text=if($a.Enabled){'It will not open by itself next time you sign in, so it will not use RAM in the background. It stays installed - open it from the Start menu whenever you want. It keeps running until then if it is open now.'}else{'It is already off. Turning it back on makes it start by itself next time you sign in.'}
+    $ui.ExplainEffect.Text=if($a.Enabled){Get-YumStartupEffectText -App $a}else{'It is already off. Turning it back on makes it start by itself next time you sign in.'}
     $ui.ExplainPath.Text=if($a.ExePath){[string]$a.ExePath}else{[string]$a.Command}
     $ui.OpenLocation.IsEnabled=($a.FileExists -eq $true)
     if($a.Enabled){
-        $ui.Toggle.Content='Turn off at startup'
+        $task=([string]$a.ApprovedKey -eq 'ScheduledTask')   # 5.29.3 (Q-072): the button says what it does
+        $ui.Toggle.Content=$(if($task){'Turn the whole task off'}else{'Turn off at startup'})
         $ui.Toggle.IsEnabled=-not [bool]$a.Locked
-        $ui.Toggle.ToolTip=if($a.Locked){'YUMRAM keeps security and anti-cheat software starting with Windows.'}else{'Uses the same switch as Task Manager. Nothing is deleted.'}
+        $ui.Toggle.ToolTip=if($a.Locked){'YUMRAM keeps security and anti-cheat software starting with Windows.'}elseif($task){'Switches the task off in Windows'' Task Scheduler. Nothing is deleted.'}else{'Uses the same switch as Task Manager. Nothing is deleted.'}
     } else {
         $ui.Toggle.Content='Turn back on'
         $ui.Toggle.IsEnabled=$true

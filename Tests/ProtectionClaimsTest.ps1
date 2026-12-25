@@ -38,7 +38,7 @@ Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot 'README.md')).Contains(
 Assert-That (-not ([IO.File]::ReadAllText((Join-Path $repoRoot 'README.md')) -match '(?i)ClamAV virus scanner\*\* \(open source')) 'The README no longer describes ClamAV as built in.'
 # 5.28.9 (QA claim check): the hosts block uses ad and tracker lists (Peter Lowe's, AdAway) - it is never called a malware
 # block. (The 1.1.1.2 / Quad9 DNS choices and the free VPN's DNS really do block malware; those texts are not about it.)
-$adTexts=@(@('UI\Xaml\Vpn.xaml','ToolTip="Blocks about 10,000 known ad and tracking sites in every browser'),
+$adTexts=@(@('UI\Xaml\Vpn.xaml','ToolTip="Blocks about 10,000 known ad and tracking sites (Windows'),
     @('UI\SecurityPage.ps1',"(Peter Lowe's and AdAway - about 10,000 known ad and tracking sites)"),
     @('Core\Dns.ps1',"How it works: YUMRAM adds about 10,000 known ad and tracking sites to Windows'' hosts file"))
 foreach($a in $adTexts){ Assert-That ([IO.File]::ReadAllText((Join-Path $repoRoot $a[0])).Contains($a[1])) ('{0} says: {1}' -f $a[0],$a[1]) }

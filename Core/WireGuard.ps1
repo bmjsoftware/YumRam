@@ -63,10 +63,15 @@ function ConvertFrom-YumWireGuardConfig {
     # rule as YUMRAM's own engine (VpnTunnel.cs HasAllowed). WireGuard's own app turns its kill switch on only for an exact
     # /0 and one peer, so that case keeps its own rule.
     $zero=(@($allowed | Where-Object { $_ -in '0.0.0.0/0','::/0' }).Count -gt 0)
-    $full=((Test-YumAllowedIpsFull -Allowed $allowed -Family 4) -or (Test-YumAllowedIpsFull -Allowed $allowed -Family 6))
+    $full4=[bool](Test-YumAllowedIpsFull -Allowed $allowed -Family 4); $full6=[bool](Test-YumAllowedIpsFull -Allowed $allowed -Family 6)
+    $full=($full4 -or $full6)
     $server=($endpoint -replace ':\d+$','')
     $provider=if($server -match '(?i)cloudflareclient\.com' -or $Text -match '(?im)^#.*\bCloudflare WARP'){'YUMRAM free VPN (Cloudflare WARP)'}elseif($server -match '(?i)protonvpn|proton\.me'){'Proton VPN'}elseif($server -match '(?i)mullvad'){'Mullvad'}elseif($Text -match '(?im)^#.*\bProton'){'Proton VPN'}elseif($Text -match '(?im)^#.*\bMullvad'){'Mullvad'}else{''}
-    return [pscustomobject]@{Valid=($problems.Count -eq 0);Problems=@($problems);Endpoint=$endpoint;Server=$server;Address=[string]$iface['address'];Dns=[string]$iface['dns'];FullTunnel=$full;KillSwitch=$(if((Get-Command Get-YumVpnEngine -ErrorAction SilentlyContinue) -and (Get-YumVpnEngine) -eq 'YUMRAM'){$full}else{($zero -and $peers -eq 1)});Peers=$peers;Provider=$provider}
+    $o=[pscustomobject]@{Valid=($problems.Count -eq 0);Problems=@($problems);Endpoint=$endpoint;Server=$server;Address=[string]$iface['address'];Dns=[string]$iface['dns'];FullTunnel=$full;KillSwitch=$(if((Get-Command Get-YumVpnEngine -ErrorAction SilentlyContinue) -and (Get-YumVpnEngine) -eq 'YUMRAM'){$full}else{($zero -and $peers -eq 1)});Peers=$peers;Provider=$provider}
+    # 5.29.3 (line 251): does it carry all traffic? All of IPv4, and IPv6 is carried too or blocked beside it (the block is on).
+    Add-Member -InputObject $o -NotePropertyName Carries -NotePropertyValue $(if($full4 -and ($full6 -or [bool]$o.KillSwitch)){'All'}else{'Part'})
+    Add-Member -InputObject $o -NotePropertyName Full4 -NotePropertyValue $full4; Add-Member -InputObject $o -NotePropertyName Full6 -NotePropertyValue $full6
+    return $o
 }
 
 function Test-YumWgConfigText {
@@ -151,22 +156,121 @@ function Add-YumSddlAce {
 }
 
 function Get-YumWireGuardStorePath { Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM\WireGuard' }
+function Get-YumVpnEntryCarries {
+    # 5.29.3 (line 251). Pure (tested): what a VPN in the list carries, as saved when its file was added: 'All', 'Part', or ''
+    # when nothing was saved (added before 5.29.3). The free VPN's file is written by YUMRAM itself and names every IPv4
+    # address, so it counts as 'All' without the saved line.
+    param($Entry)
+    $c=''; try{ if($Entry.PSObject.Properties['Carries']){ $c=[string]$Entry.Carries } }catch{}
+    if($c -in 'All','Part'){ return $c }
+    $p=''; try{ if($Entry.PSObject.Properties['Provider']){ $p=[string]$Entry.Provider } }catch{}
+    if($p -like 'YUMRAM free VPN*'){ return 'All' }
+    return ''
+}
+
+function Get-YumVpnStoredCarries {
+    # 5.29.3 (line 251). Pure (tested): what a stored VPN file carries, from its text and the block saved with its entry.
+    # Only the one word leaves this function: 'All', 'Part', or '' when the text can't be read as a VPN file.
+    param([string]$Text,[bool]$KillSwitch)
+    try{
+        $i=ConvertFrom-YumWireGuardConfig -Text $Text
+        if($null -eq $i -or -not [bool]$i.Valid){ return '' }
+        if([bool]$i.Full4 -and ([bool]$i.Full6 -or $KillSwitch)){ return 'All' }
+        return 'Part'
+    }catch{ return '' }
+}
+function Get-YumVpnStoredFilePath {
+    # 5.29.3 (line 251). Pure (tested): where the administrator part keeps this entry's file, or '' when the entry's name is
+    # not one YUMRAM gives (a name never becomes a path).
+    param($Entry)
+    $n=''; try{ $n=[string]$Entry.Name }catch{}
+    if($n -notmatch '\A[A-Za-z0-9_=+.-]{1,32}\z' -or $n -match '\.\.'){ return '' }
+    $own=$false; try{ $own=($Entry.PSObject.Properties['Engine'] -and [string]$Entry.Engine -eq 'YUMRAM') }catch{}
+    return (Join-Path (Join-Path (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM') $(if($own){'Vpn'}else{'WireGuard'})) ($n+'.conf'))
+}
+$script:YumVpnCarriesLooked=$false   # set once per start by Complete-YumVpnCarries
+function Complete-YumVpnCarries {
+    # 5.29.3 (line 251): a VPN added before 5.29.3 has no saved word on what it carries, so YUMRAM would not connect it by
+    # itself. Once per start, and only when YUMRAM runs as administrator (only administrators can read the stored files),
+    # YUMRAM reads each such file itself and saves the one word. Nothing else of the file is kept, shown or logged.
+    # Returns how many entries got their word. -Read and -Exists are for tests.
+    param([scriptblock]$Read={ param($p) [IO.File]::ReadAllText($p) },[scriptblock]$Exists={ param($p) ([IO.File]::Exists($p) -and (((New-Object IO.FileInfo $p).Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)) },[switch]$Again)
+    if($script:YumVpnCarriesLooked -and -not $Again){ return 0 }
+    $script:YumVpnCarriesLooked=$true
+    $n=0
+    try{
+        if(-not (Test-YumIsElevated)){ return 0 }
+        $items=@(Get-YumWireGuardList)
+        foreach($e in $items){
+            if(Get-YumVpnEntryCarries -Entry $e){ continue }
+            $p=Get-YumVpnStoredFilePath -Entry $e; if(-not $p){ continue }
+            $c=''
+            try{ if(-not [bool](& $Exists $p)){ continue }; $ks=$false; try{ $ks=[bool]$e.KillSwitch }catch{}; $c=Get-YumVpnStoredCarries -Text ([string](& $Read $p)) -KillSwitch $ks }catch{ continue }
+            if(-not $c){ continue }
+            if($e.PSObject.Properties['Carries']){ $e.Carries=$c }else{ Add-Member -InputObject $e -NotePropertyName Carries -NotePropertyValue $c }
+            $n++
+        }
+        if($n){ Save-YumWireGuardList -Items $items; try{ Write-YumLog ('VPN: read once what {0} VPN file(s) from before this version carry, and saved only that.' -f $n) }catch{} }
+    }catch{ try{ Write-YumLogException -Context 'VPN: reading what the stored files carry' -Exception $_.Exception }catch{} }
+    return $n
+}
+function Get-YumVpnAutoChoice {
+    # 5.29.3 (line 251). Pure (tested): the VPN that connects by itself on open Wi-Fi is the first one that carries all traffic,
+    # not the first in the list. Why (when there is none): 'One' / 'Several' = only VPNs that carry part; 'Unknown' = YUMRAM
+    # can't tell for at least one of them; '' = there is no VPN at all.
+    param([object[]]$Tunnels)
+    $list=@(@($Tunnels) | Where-Object { $null -ne $_ })
+    $kind={ param($t) $k=''; try{ if($t.PSObject.Properties['AutoCarries']){ $k=[string]$t.AutoCarries } }catch{}; $k }
+    $full=@($list | Where-Object { (& $kind $_) -eq 'All' } | Select-Object -First 1)
+    if($full.Count){ return [pscustomobject]@{Tunnel=$full[0];Why='';Label=''} }
+    if(-not $list.Count){ return [pscustomobject]@{Tunnel=$null;Why='';Label=''} }
+    if(@($list | Where-Object { (& $kind $_) -eq '' }).Count){ return [pscustomobject]@{Tunnel=$null;Why='Unknown';Label=''} }
+    if($list.Count -eq 1){ return [pscustomobject]@{Tunnel=$null;Why='One';Label=[string]$list[0].Label} }
+    return [pscustomobject]@{Tunnel=$null;Why='Several';Label=''}
+}
+
+function Get-YumOpenWifiNoFullText {
+    # 5.29.3 (line 251). Pure (tested): the notice on open Wi-Fi when no VPN was connected because none carries all traffic.
+    param([string]$Wifi,[string]$Why,[string]$Label='')
+    $mid=switch($Why){
+        'One'{ 'Your VPN ({0}) carries only part of your traffic, so YUMRAM didn''t connect it.' -f $Label }
+        'Several'{ 'Your VPNs carry only part of your traffic, so YUMRAM didn''t connect one.' }
+        'Unknown'{ 'YUMRAM can''t tell whether your VPN carries all of your traffic, so it didn''t connect it.' }
+        default{ '' }
+    }
+    if(-not $mid){ return '' }
+    return ('"{0}" is an open Wi-Fi (no password), and no VPN is on. {1} Anyone nearby can read what is not encrypted. Click to open the VPN page.' -f $Wifi,$mid)
+}
+
 function Get-YumWireGuardListPath { Join-Path $script:Yum.ConfigDirectory 'wireguard-tunnels.json' }
 function Get-YumWireGuardList { try{ $p=Get-YumWireGuardListPath; if([IO.File]::Exists($p)){ return @((Get-Content -LiteralPath $p -Raw | ConvertFrom-Json) | Where-Object { $null -ne $_ }) } }catch{}; return @() }
 function Save-YumWireGuardList { param([object[]]$Items) try{ ConvertTo-Json -InputObject @($Items) -Depth 3 | Set-Content -LiteralPath (Get-YumWireGuardListPath) -Encoding UTF8 }catch{} }
 
+function Get-YumEngineKillSwitch {
+    # 5.29.3 (Q-044, QA): is the block on, as YUMRAM's engine itself says ($true/$false), instead of what was saved when the file
+    # was added (that rule changed in 5.28.8). $null = it doesn't say: while it starts, "off" only means "not yet". Pure (tested).
+    param($Status)
+    try{
+        if($null -eq $Status -or -not $Status.PSObject.Properties['KillSwitch'] -or [string]$Status.State -notin 'Connected','Connecting'){ return $null }
+        if([bool]$Status.KillSwitch){ return $true }
+        if([string]$Status.State -eq 'Connected'){ return $false }
+    }catch{}
+    return $null
+}
+
 function Get-YumWireGuardTunnels {
     # YUMRAM's tunnels: the details kept here plus whether Windows has the service and it is connected.
+    try{ [void](Complete-YumVpnCarries) }catch{}   # 5.29.3 (line 251): once per start, see there
     $out=@()
     foreach($t in @(Get-YumWireGuardList)){
         # 5.27.6: a tunnel runs on YUMRAM's own engine (service YumTunnel$<name>) or on the WireGuard app.
         $engine=if($t.PSObject.Properties['Engine'] -and [string]$t.Engine){[string]$t.Engine}else{'WireGuard'}
         $svc=$null; try{ $svc=Get-Service -Name (Get-YumTunnelServiceName $t) -ErrorAction Stop }catch{}
-        $running=($null -ne $svc -and [string]$svc.Status -eq 'Running'); $err=''; $hs=$null; $own=''; $started=$null
-        if($engine -eq 'YUMRAM'){ $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($st){ if([string]$st.State -eq 'Failed'){ $err=[string]$st.Error }; try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{}; $own=[string]$st.State; try{ if($st.PSObject.Properties['Started'] -and [string]$st.Started){ $started=[datetime]::Parse([string]$st.Started).ToLocalTime() } }catch{}; try{ if($st.PSObject.Properties['RxBytes']){ Add-YumTunnelTrafficSample -Name ([string]$t.Name) -Rx ([long]$st.RxBytes) -Tx ([long]$st.TxBytes) } }catch{} } }
+        $running=($null -ne $svc -and [string]$svc.Status -eq 'Running'); $err=''; $hs=$null; $own=''; $started=$null; $block=$null
+        if($engine -eq 'YUMRAM'){ $st=Get-YumOwnTunnelStatus -Name ([string]$t.Name); if($st){ $block=Get-YumEngineKillSwitch -Status $st; if([string]$st.State -eq 'Failed'){ $err=[string]$st.Error }; try{ if([string]$st.LastHandshake){ $hs=[datetime]::Parse([string]$st.LastHandshake).ToLocalTime() } }catch{}; $own=[string]$st.State; try{ if($st.PSObject.Properties['Started'] -and [string]$st.Started){ $started=[datetime]::Parse([string]$st.Started).ToLocalTime() } }catch{}; try{ if($st.PSObject.Properties['RxBytes']){ Add-YumTunnelTrafficSample -Name ([string]$t.Name) -Rx ([long]$st.RxBytes) -Tx ([long]$st.TxBytes) } }catch{} } }
         # 5.28.9 (GitHub #61): the engine is gone but its kill switch still blocks - shown as "VPN not working" with Disconnect.
         $blocked=$false; if($engine -eq 'YUMRAM'){ $blocked=[bool](Test-YumTunnelBlockedByStoppedEngine -Name ([string]$t.Name)) }
-        $out+=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=[bool]$t.KillSwitch;Engine=$engine;Installed=($null -ne $svc);Running=($running -and -not $err);Status=$(if($svc){[string]$svc.Status}else{'Missing'});Error=$err;LastHandshake=$hs;EngineState=$own;Started=$started;Blocked=$blocked}
+        $out+=[pscustomobject]@{Name=[string]$t.Name;Label=[string]$t.Label;Server=[string]$t.Server;Provider=[string]$t.Provider;KillSwitch=$(if($null -ne $block){$block}else{[bool]$t.KillSwitch});Carries=$(if($block){'All'}elseif($null -ne $block -and -not [bool]$t.KillSwitch){'Part'}else{''});Engine=$engine;Installed=($null -ne $svc);Running=($running -and -not $err);Status=$(if($svc){[string]$svc.Status}else{'Missing'});Error=$err;LastHandshake=$hs;EngineState=$own;Started=$started;Blocked=$blocked;AutoCarries=(Get-YumVpnEntryCarries -Entry $t)}
     }
     return $out
 }
@@ -246,6 +350,30 @@ function ConvertTo-YumVpnErrorText {
     return 'The VPN could not start. Press Connect to try again; if it keeps happening, restart the PC.'
 }
 
+function Get-YumTunnelReach {
+    # 5.29.3 (Q-044): how much of this PC's traffic a tunnel carries. The VPN page said "You're protected. Everything this PC
+    # sends is encrypted" for a work or home file that carries one network only. YUMRAM's engine has the kill switch on exactly
+    # when the tunnel takes everything, so its own word counts (Carries, Get-YumWireGuardTunnels). The WireGuard app also leaves it
+    # off for some tunnels that take everything, so there "off" is unknown.
+    # Pure (tested): 'All', 'Part' or 'Unknown'.
+    param($Tunnel)
+    try{
+        if([string]$Tunnel.Engine -eq 'YUMRAM'){ if($Tunnel.PSObject.Properties['Carries'] -and [string]$Tunnel.Carries){ return [string]$Tunnel.Carries }; return 'Unknown' }
+        if([bool]$Tunnel.KillSwitch){ return 'All' }
+    }catch{}
+    return 'Unknown'
+}
+
+function Get-YumTunnelReachText {
+    # The sentence under "connected" on the VPN page, for each answer of Get-YumTunnelReach.
+    param([string]$Reach)
+    switch($Reach){
+        'All' { 'New connections to the internet go through this VPN and are encrypted. Websites see the VPN''s address, not yours.' }
+        'Part' { 'Only traffic to this VPN''s own network (for example work or home) goes through it. Everything else, usually websites too, uses your normal connection.' }
+        default { 'What goes through this VPN is encrypted. YUMRAM can''t tell whether everything does, so some traffic may go around it.' }
+    }
+}
+
 function Get-YumTunnelLiveness {
     # 5.28.4 (GitHub #11): "Connected" only while the server really answers. WireGuard renews its handshake at least
     # every 2 minutes while the tunnel is used (YUMRAM's engine writes the time every 3 s), so no answer for 5 minutes,
@@ -255,10 +383,10 @@ function Get-YumTunnelLiveness {
     # anything is sent, makes a new one every 2 - so 3 minutes without one while bytes go out and none come back means the
     # server stopped answering. Said then, not after 5 minutes. -Samples is for tests (else the ones kept for the tunnel).
     param($Tunnel,[datetime]$Now=(Get-Date),[object[]]$Samples)
-    $ks=if($Tunnel.KillSwitch){'kill switch on (nothing leaks if the tunnel drops)'}else{'kill switch off (only some traffic goes through it)'}
+    $ks=if($Tunnel.KillSwitch){'kill switch on (if the tunnel drops, programs can''t open new connections around it)'}else{'kill switch off (only some traffic goes through it)'}
     # 5.28.9 (GitHub #61): the engine stopped unexpectedly and its kill switch still blocks (Test-YumTunnelBlockedByStoppedEngine).
     $blocked=$false; try{ if($Tunnel.PSObject.Properties['Blocked']){ $blocked=[bool]$Tunnel.Blocked } }catch{}
-    if($blocked){ return [pscustomobject]@{Level='Warning';StateText='Blocked';Text='The VPN stopped unexpectedly. Your internet stays blocked, so nothing goes around the VPN. Press Reconnect, or turn the VPN off for internet without it.'} }
+    if($blocked){ return [pscustomobject]@{Level='Warning';StateText='Blocked';Text='The VPN stopped unexpectedly. Your internet stays blocked, so programs can''t open new connections around the VPN. Press Reconnect, or turn the VPN off for internet without it.'} }
     if($Tunnel.Error){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Did not connect. {0}' -f (ConvertTo-YumVpnErrorText -Text ([string]$Tunnel.Error)))} }
     if(-not $Tunnel.Running){ return [pscustomobject]@{Level='Info';StateText='Off';Text=('Not connected - {0}.' -f $ks)} }
     $hs=$null; try{ if($Tunnel.LastHandshake){ $hs=[datetime]$Tunnel.LastHandshake } }catch{}
@@ -318,7 +446,7 @@ function New-YumVpnStaging {
 
 function Start-YumVpnAdmin {
     # Starts the VPN helper as administrator (Windows asks). Returns @{Proc;ResultFile;Staging}; throws when refused.
-    param([ValidateSet('Add','AddWireGuard','Remove','UpdateEngine','UpdateEngineKeep','RepairFreeVpn')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
+    param([ValidateSet('Add','AddWireGuard','Remove','UpdateEngine','UpdateEngineKeep','RepairFreeVpn','RemoveLeftBlock')][string]$Action,[hashtable]$Parameters=@{},[string]$Staging='')
     $id=[guid]::NewGuid().ToString('N')
     $p=@{Action=$Action;ResultId=$id}; foreach($k in @($Parameters.Keys)){ $p[[string]$k]=[string]$Parameters[$k] }
     $proc=Start-YumVerifiedAdminScript -Name 'VpnAdmin.ps1' -Parameters $p
@@ -386,7 +514,9 @@ function Add-YumWireGuardListItem {
     param([string]$Name,[string]$Label,$Info)
     $items=@(Get-YumWireGuardList | Where-Object { [string]$_.Name -ne $Name })
     $engine='WireGuard'; try{ if($Info.PSObject.Properties['Engine'] -and [string]$Info.Engine){ $engine=[string]$Info.Engine } }catch{}
-    $items+=[pscustomobject]@{Name=$Name;Label=$Label;Server=[string]$Info.Server;Provider=[string]$Info.Provider;KillSwitch=[bool]$Info.KillSwitch;Engine=$engine;Added=(Get-Date).ToString('o')}
+    # 5.29.3 (line 251): what it carries is saved with it, so YUMRAM knows before it connects one by itself.
+    $carries=''; try{ if($Info.PSObject.Properties['Carries'] -and [string]$Info.Carries -in 'All','Part'){ $carries=[string]$Info.Carries } }catch{}
+    $items+=[pscustomobject]@{Name=$Name;Label=$Label;Server=[string]$Info.Server;Provider=[string]$Info.Provider;KillSwitch=[bool]$Info.KillSwitch;Engine=$engine;Added=(Get-Date).ToString('o');Carries=$carries}
     Save-YumWireGuardList -Items $items
 }
 function Remove-YumWireGuardListItem { param([string]$Name) Save-YumWireGuardList -Items @(Get-YumWireGuardList | Where-Object { [string]$_.Name -ne $Name }) }
@@ -471,6 +601,101 @@ function Invoke-YumVpnUnblockStopped {
     }catch{ try{ Write-YumLog ('VPN: the unblock service could not run: {0}' -f $_.Exception.Message) }catch{}; return $false }
 }
 
+function Get-YumVpnLeftoverBlocks {
+    # The tunnels whose internet block (kill switch) was left behind: Name, Listed. 5.29.3 (Q-048, QA): not only those in this
+    # account's list. Up to 5.29.2 a removed tunnel left the list even when its block stayed; only "<name>.session" is left.
+    # A tunnel with a service, or in the list: only a marker from an EARLIER Windows start, with the engine stopped (a crash
+    # restart may be on its way). No service and not in the list: nothing can start it again, so any marker counts.
+    param([long]$Now)
+    $listed=@(Get-YumWireGuardList | ForEach-Object { [string]$_.Name }); $names=@($listed)
+    try{ $names+=@([IO.Directory]::GetFiles((Get-YumVpnStatusFolder),'*.session') | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { $_ -cmatch '^[A-Za-z0-9_=+.-]{1,32}$' }) }catch{}
+    foreach($n in @($names | Sort-Object -Unique)){
+        if(-not (Test-YumTunnelSessionMarker -Name $n)){ continue }
+        $in=($listed -contains $n); $svc=$null; try{ $svc=Get-Service -Name ('YumTunnel$'+$n) -ErrorAction Stop }catch{}
+        if($svc -and [string]$svc.Status -ne 'Stopped'){ continue }
+        if($in -or $svc){ $b=Get-YumTunnelSessionBootId -Name $n; if($Now -lt 0 -or $b -lt 0 -or $b -eq $Now){ continue } }
+        [pscustomobject]@{Name=$n;Listed=$in}
+    }
+}
+
+function Get-YumVpnFilterOwnerState {
+    # 5.29.3 (Q-048, QA): does Windows still hold anything under the name YUMRAM's VPN gives its internet block (the provider
+    # KillSwitch.Provider in Core\VpnTunnel.cs)? 'There', 'None', or 'Unknown'. It only asks and changes nothing. Without
+    # administrator rights Windows answers "access denied" for one that is there and "not found" for one that isn't.
+    try{
+        if(-not ('YumWfpLook' -as [type])){
+            $src=@'
+using System;
+using System.Runtime.InteropServices;
+public static class YumWfpLook
+{
+    [DllImport("fwpuclnt.dll")] static extern uint FwpmEngineOpen0([MarshalAs(UnmanagedType.LPWStr)] string server, uint authn, IntPtr identity, IntPtr session, out IntPtr engine);
+    [DllImport("fwpuclnt.dll")] static extern uint FwpmEngineClose0(IntPtr engine);
+    [DllImport("fwpuclnt.dll")] static extern uint FwpmProviderGetByKey0(IntPtr engine, ref Guid key, out IntPtr provider);
+    [DllImport("fwpuclnt.dll")] static extern void FwpmFreeMemory0(ref IntPtr p);
+    // Windows' answer for one provider; 0xFFFFFFFF when the question could not be asked.
+    public static uint Provider(Guid key)
+    {
+        IntPtr e; if (FwpmEngineOpen0(null, 10, IntPtr.Zero, IntPtr.Zero, out e) != 0) return 0xFFFFFFFF;
+        try { IntPtr p; uint r = FwpmProviderGetByKey0(e, ref key, out p); if (r == 0) FwpmFreeMemory0(ref p); return r; }
+        finally { FwpmEngineClose0(e); }
+    }
+}
+'@
+            if(Get-Command Add-YumCompiledType -ErrorAction SilentlyContinue){ Add-YumCompiledType -TypeName 'YumWfpLook' -Source $src }else{ Add-Type -TypeDefinition $src }
+        }
+        return (ConvertTo-YumVpnFilterOwnerState -Code ([YumWfpLook]::Provider([guid]'e5d5446e-3811-49a0-a680-3d2a6d9918f5')))
+    }catch{ try{ Write-YumLog ('VPN: Windows could not be asked about a left-over internet block: {0}' -f $_.Exception.Message) }catch{}; return 'Unknown' }
+}
+
+function ConvertTo-YumVpnFilterOwnerState {
+    # 0 = read, 5 = access denied (it is there), 0x80320005 = no such provider. Anything else is not an answer.
+    param([uint32]$Code)
+    switch($Code){ 0{ return 'There' }; 5{ return 'There' }; 2150760453{ return 'None' } }
+    return 'Unknown'
+}
+
+function Get-YumVpnLeftBlockState {
+    # 5.29.3 (Q-048, QA): an internet block with nothing left that names it: the uninstall of 5.29.2 and older took the tunnel,
+    # the engine and the marker, but could leave the block. 'There' only when every YUMRAM tunnel on this PC is stopped (one that
+    # runs has the same owner) and no marker is left (Get-YumVpnLeftoverBlocks has those). A stopped tunnel without a marker has no
+    # block of its own, so it doesn't hide an old one (QA: installed again, another VPN file added). 'None', or 'Unknown'.
+    try{
+        $svc=@(Get-Service -Name 'YumTunnel$*' -ErrorAction Stop)
+        if(@($svc | Where-Object { [string]$_.Status -ne 'Stopped' }).Count){ return 'None' }
+        $dir=Get-YumVpnStatusFolder; if([IO.Directory]::Exists($dir) -and @([IO.Directory]::GetFiles($dir,'*.session')).Count){ return 'None' }
+    }catch{ return 'Unknown' }
+    return (Get-YumVpnFilterOwnerState)
+}
+
+function Start-YumVpnLeftBlockRemoval {
+    # "Remove the block" for a block without a tunnel (one Windows prompt). The engine this YUMRAM ships goes along: after an
+    # uninstall there is none on the PC.
+    $ef=Join-Path ([string]$script:Yum.Root) 'Core\YumTunnel.exe'
+    if(-not [IO.File]::Exists($ef)){ throw 'YUMRAM''s VPN engine (Core\YumTunnel.exe) is missing. Reinstall YUMRAM.' }
+    return (Start-YumVpnAdmin -Action RemoveLeftBlock -Parameters @{Name='left-block';EngineFile=$ef;EngineHash=(Get-FileHash -LiteralPath $ef -Algorithm SHA256).Hash;UserSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value})
+}
+
+function Complete-YumVpnLeftBlockRemoval {
+    # Whatever the administrator step reported: Windows is asked again, and only its "not there" counts as removed.
+    param($Result)
+    if($null -eq $Result){ return 'Not removed: Windows'' administrator permission was not given.' }
+    $why=(@($Result.Errors | Where-Object { $_ }) -join ' ')
+    if($Result.PSObject.Properties['NotRun']){ return ('Not removed: '+$why) }
+    $now=Get-YumVpnLeftBlockState; $script:Yum['VpnLeftBlock']=($now -eq 'There')
+    if($now -eq 'None'){ return 'The internet block is removed. Websites should load again.' }
+    if($now -eq 'There'){ return ('The internet block is still there. '+$(if($why){$why+' '}else{''})+'Restart the PC and press Remove the block again.') }
+    return ('YUMRAM could not check whether the internet block is gone. '+$(if($why){$why+' '}else{''})+'If websites still don''t load, restart the PC and open the VPN page again.')
+}
+
+function Start-YumVpnBootCleanup {
+    # 5.29.3: that look in the background; the unblock service can take 25 seconds and used to hold up the window meanwhile.
+    if($script:Yum['VpnBootCleanupDone'] -or $null -ne $script:Yum['VpnBootCleanupJob']){ return }
+    $ps=[powershell]::Create()
+    [void]$ps.AddScript({ param([string]$Root,$Y) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\YumVpn.ps1','Core\WireGuard.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Invoke-YumVpnBootCleanupFallback }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum)
+    $script:Yum['VpnBootCleanupJob']=@{Ps=$ps;Handle=$ps.BeginInvoke()}
+}
+
 function Invoke-YumVpnBootCleanupFallback {
     # 5.28.9 (CEO, GitHub #61): once per YUMRAM start - a tunnel whose session marker is from an EARLIER Windows start and
     # whose engine is stopped still blocks the internet (a power loss mid-update, an engine that did not start at boot):
@@ -478,18 +703,20 @@ function Invoke-YumVpnBootCleanupFallback {
     # be on its way), never without a marker.
     if($script:Yum['VpnBootCleanupDone']){ return }; $script:Yum['VpnBootCleanupDone']=$true
     try{
-        $now=Get-YumWindowsBootId; if($now -lt 0){ return }
-        $hit=@()
-        foreach($t in @(Get-YumWireGuardList)){
-            $n=[string]$t.Name; if(-not (Test-YumTunnelSessionMarker -Name $n)){ continue }
-            $b=Get-YumTunnelSessionBootId -Name $n; if($b -lt 0 -or $b -eq $now){ continue }
-            $svc=$null; try{ $svc=Get-Service -Name ('YumTunnel$'+$n) -ErrorAction Stop }catch{}
-            if($svc -and [string]$svc.Status -ne 'Stopped'){ continue }
-            $hit+=$n
+        $hit=@(Get-YumVpnLeftoverBlocks -Now (Get-YumWindowsBootId))
+        if(-not $hit.Count){
+            # 5.29.3 (Q-048, QA): and a block without a marker. With the unblock service still here it goes without a question;
+            # otherwise the VPN page and a message show it, with the button that removes it as administrator.
+            if((Get-YumVpnLeftBlockState) -ne 'There'){ return }
+            try{ Write-YumLog 'VPN: an internet block from a YUMRAM VPN that isn''t running is still there.' }catch{}
+            if(Get-Service -Name 'YumTunnelUnblock' -ErrorAction SilentlyContinue){ [void](Invoke-YumVpnUnblockStopped) }
+            $script:Yum['VpnLeftBlock']=((Get-YumVpnLeftBlockState) -eq 'There')
+            return
         }
-        if(-not $hit.Count){ return }
-        try{ Write-YumLog ('VPN: boot cleanup - a block from an earlier Windows start is still there ({0}).' -f ($hit -join ', ')) }catch{}
+        try{ Write-YumLog ('VPN: boot cleanup - a block that was left behind is still there ({0}).' -f (@($hit | ForEach-Object { $_.Name }) -join ', ')) }catch{}
         [void](Invoke-YumVpnUnblockStopped)
+        # Still there: the VPN page must show it, with the button that removes it as administrator.
+        foreach($h in $hit){ if(-not $h.Listed -and (Test-YumTunnelSessionMarker -Name $h.Name)){ Add-YumWireGuardListItem -Name $h.Name -Label $h.Name -Info ([pscustomobject]@{Server='';Provider='';KillSwitch=$true;Engine='YUMRAM'}) } }
     }catch{ try{ Write-YumLog ('VPN: boot cleanup failed: {0}' -f $_.Exception.Message) }catch{} }
 }
 
@@ -559,12 +786,13 @@ function Wait-YumWireGuardTraffic {
 }
 
 function Invoke-YumWireGuardAutoConnect {
-    # Open Wi-Fi and no VPN up: connect the first YUMRAM tunnel (no prompt; nothing happens if Windows refuses).
+    # Open Wi-Fi and no VPN up: connect the first YUMRAM tunnel that carries all traffic (no prompt; nothing happens if
+    # Windows refuses). 5.29.3 (line 251): a VPN that carries only part is never connected by itself.
     if($script:Yum.Config['VpnAutoConnectOpenWifi'] -eq $false){ return $null }
     # 5.27.6: never while a game runs - a new IP mid-match drops online games (lobby kicks, desyncs). The open-Wi-Fi
     # notice still shows; the user decides.
     if(Test-YumVpnGameRunning){ return $null }
-    $t=@(Get-YumWireGuardTunnels | Where-Object { $_.Installed }) | Select-Object -First 1
+    $t=(Get-YumVpnAutoChoice -Tunnels @(Get-YumWireGuardTunnels | Where-Object { $_.Installed })).Tunnel
     if($null -eq $t -or $t.Running){ return $null }
     if(Set-YumWireGuardTunnelState -Name $t.Name -Connect $true){ return $t }
     return $null
@@ -629,14 +857,23 @@ function New-YumWireGuardRows {
     # Security > Network lines for the VPN manager.
     $rows=@()
     $exe=Find-YumWireGuard
-    $why='YUMRAM''s own VPN engine runs it with WireGuard''s signed driver - no VPN app to install - with a kill switch (nothing leaks if the tunnel drops), DNS leak blocking, and your home network (printers, TV) still reachable. The free VPN needs no file. For another country or your own server, add a WireGuard config file (.conf) from any VPN provider: one administrator prompt to add it, then one click to connect - and by itself on open Wi-Fi.'
+    $why='YUMRAM''s own VPN engine runs it with WireGuard''s signed driver - no VPN app to install - with a kill switch (if the tunnel drops, programs can''t open new connections around it), DNS leak blocking, and your home network (printers, TV) still reachable. The free VPN needs no file. For another country or your own server, add a WireGuard config file (.conf) from any VPN provider: one administrator prompt to add it, then one click to connect - and by itself on open Wi-Fi.'
     # 5.27.6: no VPN app needed - YUMRAM's own engine runs WireGuard's signed driver itself (5.28.8: always, for new tunnels).
     $own=((Get-YumVpnEngine) -eq 'YUMRAM')
     # 5.27.7: the free VPN first, then the countries A-Z, each under its display name.
+    # 5.29.3 (Q-048, QA): a block whose tunnel is gone altogether (YUMRAM was uninstalled with the VPN on, then installed again).
+    if((Get-YumVpnLeftBlockState) -eq 'There'){
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Internet block left by a VPN' -State 'Warning' -Text 'A YUMRAM VPN that isn''t running left its internet block on. Websites may not load.' -Advice 'Press Remove the block. Windows asks for administrator permission, and your normal internet comes back.' -Action 'wgunblock' -ActionText 'Remove the block' -StateText 'Block left'
+    }
     $tunnels=@(Get-YumWireGuardTunnels | Sort-Object @{e={ try{ -not (Test-YumWarpTunnel $_) }catch{ $true } }},@{e={ Get-YumVpnTunnelDisplayLabel $_ }})
     foreach($t in $tunnels){
         $shown=Get-YumVpnTunnelDisplayLabel $t
-        $ks=if($t.KillSwitch){'kill switch on (nothing leaks if the tunnel drops)'}else{'kill switch off (only some traffic goes through it)'}
+        $ks=if($t.KillSwitch){'kill switch on (if the tunnel drops, programs can''t open new connections around it)'}else{'kill switch off (only some traffic goes through it)'}
+        if(-not $t.Installed -and (Test-YumTunnelSessionMarker -Name ([string]$t.Name))){
+            # 5.29.3 (Q-048)
+            $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $shown) -State 'Warning' -Text 'This tunnel is gone, but its internet block may still be on. Then websites do not load.' -Advice 'Press Remove the block. Windows asks for administrator permission, and your normal internet comes back.' -Action 'wgforget' -ActionText 'Remove the block' -Data $t -StateText 'Block left'
+            continue
+        }
         if(-not $t.Installed){
             $rows+=New-YumSecurityRow -Area 'Network' -Name ('VPN tunnel: {0}' -f $shown) -State 'Warning' -Text 'This tunnel was removed outside YUMRAM. Add the config again.' -Advice $why -Action 'wgforget' -ActionText 'Remove from the list' -Data $t -StateText 'Missing'
             continue
@@ -652,13 +889,13 @@ function New-YumWireGuardRows {
     } }catch{}
     # 5.27.6: the free built-in VPN - one click, no account, no file (Cloudflare WARP through YUMRAM's own engine).
     if($own -and -not @($tunnels | Where-Object { Test-YumWarpTunnel $_ }).Count){
-        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Free VPN (built into YUMRAM)' -State $(if($tunnels.Count){'Info'}else{'Warning'}) -Text 'One click: encrypts everything this PC sends, so the Wi-Fi owner and your internet provider cannot see what you do. Free, no account, no data limit.' -Advice ('Runs on Cloudflare WARP, a free service from Cloudflare, through YUMRAM''s own VPN engine with the kill switch and DNS leak blocking. YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent. Websites still see roughly your country; to appear in another country, add a WireGuard config from a VPN provider below.'+"`n`n"+'Turning it on asks you to accept Cloudflare''s terms once, then Windows asks for administrator permission once. After that: one click to connect or disconnect.') -Action 'warpon' -ActionText 'Turn on free VPN' -StateText $(if($tunnels.Count){'Off'}else{'Not set up'})
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Free VPN (built into YUMRAM)' -State $(if($tunnels.Count){'Info'}else{'Warning'}) -Text 'One click: encrypts what this PC sends to the internet, so the Wi-Fi owner and your internet provider can''t read it. Free, with no account.' -Advice ('Runs on Cloudflare WARP, a free service from Cloudflare, through YUMRAM''s own VPN engine with the kill switch and DNS leak blocking. YUMRAM makes the keys on this PC and registers it with Cloudflare once - no name, email or hardware ID is sent. Websites still see roughly your country; to appear in another country, add a WireGuard config from a VPN provider below.'+"`n`n"+'Turning it on asks you to accept Cloudflare''s terms once, then Windows asks for administrator permission once. After that: one click to connect or disconnect.') -Action 'warpon' -ActionText 'Turn on free VPN' -StateText $(if($tunnels.Count){'Off'}else{'Not set up'})
     }
     $rows+=New-YumSecurityRow -Area 'Network' -Name $(if($tunnels.Count){'Add another VPN tunnel'}else{'Your own VPN tunnel (WireGuard)'}) -State 'Info' -Text $(if($tunnels.Count){'Have a WireGuard file (.conf) from any VPN provider or your own server? Add it here.'}else{ if($own){'Add a WireGuard config file (.conf) and YUMRAM connects it with its own VPN engine - no VPN app needed.'}else{'WireGuard is installed. Add a config file (.conf) and YUMRAM connects it for you.'} }) -Advice $why -Action 'wgadd' -ActionText 'Add a WireGuard config…' -StateText $(if($tunnels.Count){'Info'}else{'Not set up'})
     # Settings last.
     if($tunnels.Count){
         $auto=($script:Yum.Config['VpnAutoConnectOpenWifi'] -ne $false)
-        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Connect on open Wi-Fi' -State 'Info' -Text $(if($auto){'On: when you join a Wi-Fi without a password, YUMRAM connects your tunnel by itself.'}else{'Off: YUMRAM only warns on open Wi-Fi.'}) -Advice 'Cafés, hotels and airports: anyone nearby can read what is not encrypted on an open Wi-Fi.' -Action 'wgauto' -ActionText $(if($auto){'Turn off'}else{'Turn on'}) -StateText $(if($auto){'On'}else{'Off'})
+        $rows+=New-YumSecurityRow -Area 'Network' -Name 'Connect on open Wi-Fi' -State 'Info' -Text $(if($auto){ $pick=Get-YumVpnAutoChoice -Tunnels @($tunnels | Where-Object { $_.Installed }); if($pick.Why -in 'One','Several'){'On, but no VPN here carries all of your traffic. So on open Wi-Fi it warns you and doesn''t connect by itself.'}elseif($pick.Why -eq 'Unknown'){'On, but YUMRAM can''t tell whether your VPN carries all of your traffic. So on open Wi-Fi it warns you and doesn''t connect by itself.'}else{'On: when you join a Wi-Fi without a password, YUMRAM connects your tunnel by itself.'} }else{'Off: YUMRAM only warns on open Wi-Fi.'}) -Advice 'Cafés, hotels and airports: anyone nearby can read what is not encrypted on an open Wi-Fi.' -Action 'wgauto' -ActionText $(if($auto){'Turn off'}else{'Turn on'}) -StateText $(if($auto){'On'}else{'Off'})
     }
     return $rows
 }

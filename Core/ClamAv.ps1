@@ -26,7 +26,7 @@ function Remove-YumOldClamAv {
     # can still be restored or deleted on the Security page.
     $info=Get-YumOldClamAvInfo
     if($null -eq $info){ return [pscustomobject]@{Success=$true;Message='ClamAV is already removed.'} }
-    $busy=@(Get-Process -Name clamscan,freshclam,clamd -ErrorAction SilentlyContinue | Where-Object { try{ $_.Path -and $_.Path.StartsWith($script:Yum.ConfigDirectory,[StringComparison]::OrdinalIgnoreCase) }catch{ $false } })
+    $busy=@(Get-Process -Name clamscan,freshclam,clamd -ErrorAction SilentlyContinue | Where-Object { try{ ([string][YumRamProcActivity]::ImagePath($_.Id)).StartsWith($script:Yum.ConfigDirectory,[StringComparison]::OrdinalIgnoreCase) }catch{ $false } })
     if($busy.Count){ return [pscustomobject]@{Success=$false;Message='ClamAV is still running a scan or an update - try again in a minute.'} }
     foreach($p in $info.Folders){ Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
     # state.json stays: it also records the threat database's updates.
@@ -225,25 +225,95 @@ function Test-YumBadExtensionListText {
     return $n
 }
 
+function Test-YumListFileIs {
+    # Tested. True only when the file is there and holds exactly what that SHA-256 says. An emptied or damaged copy is not
+    # "the list we have": it is downloaded again.
+    param([string]$Path,[string]$Sha)
+    if(-not $Sha -or -not [IO.File]::Exists($Path)){ return $false }
+    try{ return ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Sha) }catch{ return $false }
+}
+
 function Update-YumBadExtensionList {
     # 5.27.8: the known-malicious browser extension list (MalExt Sentry, CC BY 4.0), published next to the threat database.
     # Downloaded only when it changed, after GitHub's SHA-256 matches; must hold only extension IDs.
     param($Release)
-    $a=@($Release.assets | Where-Object { [string]$_.name -eq 'yumram-extensions.txt' })[0]
+    $a=$Release.assets | Where-Object { [string]$_.name -eq 'yumram-extensions.txt' } | Select-Object -First 1
     if($null -eq $a -or [long]$a.size -gt 5MB){ return $false }
     $sha=''; if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }; if(-not $sha){ return $false }
     $dest=Join-Path (Get-YumThreatDbFolder) 'extensions.txt'
     $st=Get-YumClamAvState; $have=''; try{ if($st -and $st.PSObject.Properties['ExtListSha']){ $have=[string]$st.ExtListSha } }catch{}
-    if($have -eq $sha -and [IO.File]::Exists($dest)){ return $false }
+    if($have -eq $sha -and (Test-YumListFileIs -Path $dest -Sha $sha)){ return $false }
     $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-PC-care'; $wc.Encoding=[Text.Encoding]::UTF8
     $data=$null; try{ $data=$wc.DownloadData([string]$a.browser_download_url) } finally { $wc.Dispose() }
     $got=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($data)) -replace '-','').ToLowerInvariant()
     if($got -ne $sha){ throw 'The extension list does not match its published SHA-256.' }
     $text=[Text.Encoding]::UTF8.GetString($data)
     if((Test-YumBadExtensionListText -Text $text) -lt 100){ throw 'The extension list is not in the expected format.' }
-    [IO.File]::WriteAllText($dest,$text,(New-Object Text.UTF8Encoding $false))
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dest)); [IO.File]::WriteAllBytes($dest,$data)   # the bytes as published, so the copy can be checked against that SHA-256 later
     Set-YumClamAvState -Values @{ExtListSha=$sha}
     return $true
+}
+
+function Test-YumExtensionReasonText {
+    # Only comment lines and "<extension id> <reason>" - anything else and the file is refused.
+    param([string]$Text)
+    $n=0
+    foreach($l in ($Text -split "`r?`n")){ $t=$l.Trim(); if(-not $t -or $t.StartsWith('#')){ continue }; if($t -cnotmatch '^[a-p]{32} [a-z-]{3,20}$'){ return 0 }; $n++ }
+    return $n
+}
+
+function Update-YumExtensionReasons {
+    # 5.29.3 (Q-013): why each extension is on that list. A file of its own, because YUMRAM 5.29.2 and older refuse the ID
+    # list when it holds anything but IDs. Same rules: only when it changed, only after GitHub's SHA-256 matches.
+    param($Release)
+    $a=$Release.assets | Where-Object { [string]$_.name -eq 'yumram-extension-reasons.txt' } | Select-Object -First 1
+    if($null -eq $a -or [long]$a.size -gt 5MB){ return $false }
+    $sha=''; if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }; if(-not $sha){ return $false }
+    $dest=Join-Path (Get-YumThreatDbFolder) 'extension-reasons.txt'
+    $st=Get-YumClamAvState; $have=''; try{ if($st -and $st.PSObject.Properties['ExtReasonSha']){ $have=[string]$st.ExtReasonSha } }catch{}
+    if($have -eq $sha -and (Test-YumListFileIs -Path $dest -Sha $sha)){ return $false }
+    $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-PC-care'
+    $data=$null; try{ $data=$wc.DownloadData([string]$a.browser_download_url) } finally { $wc.Dispose() }
+    $got=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($data)) -replace '-','').ToLowerInvariant()
+    if($got -ne $sha){ throw 'The list of reasons does not match its published SHA-256.' }
+    $text=[Text.Encoding]::UTF8.GetString($data)
+    if((Test-YumExtensionReasonText -Text $text) -lt 100){ throw 'The list of reasons is not in the expected format.' }
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dest)); [IO.File]::WriteAllBytes($dest,$data)
+    Set-YumClamAvState -Values @{ExtReasonSha=$sha}
+    return $true
+}
+
+function ConvertFrom-YumListChecksums {
+    # 5.29.3 (Q-108): the published checksum file ("<sha256>  <file>" lines) as a release like the API gives it, so both ways
+    # run the same checks. Only the files YUMRAM knows.
+    param([string]$Text,[string]$Base)
+    $as=New-Object System.Collections.Generic.List[object]
+    foreach($m in [regex]::Matches([string]$Text,'(?m)^([0-9a-fA-F]{64})\s+\*?(yumram-threat-db\.zip|yumram-extensions\.txt|yumram-extension-reasons\.txt)\s*$')){
+        $as.Add([pscustomobject]@{name=$m.Groups[2].Value;size=0;digest=('sha256:'+$m.Groups[1].Value.ToLowerInvariant());browser_download_url=($Base+'/'+$m.Groups[2].Value)})
+    }
+    return [pscustomobject]@{assets=$as.ToArray()}
+}
+
+function Update-YumExtensionLists {
+    # 5.29.3 (Q-108): both extension lists. Returns '' when the list of harmful extensions is the newest one, else why not, and
+    # remembers since when (ExtListFailed), so the Security page can say that the list is an old one.
+    param($Release)
+    $why=''
+    $a=@($Release.assets | Where-Object { [string]$_.name -eq 'yumram-extensions.txt' -and [string]$_.digest -match '^sha256:[0-9a-fA-F]{64}$' })
+    if(-not $a.Count){ $why='GitHub gave no checksum for it.' }
+    else{ try{ [void](Update-YumBadExtensionList -Release $Release) }catch{ $why=ConvertTo-YumPlainError $_ } }
+    try{ [void](Update-YumExtensionReasons -Release $Release) }catch{}   # without it YUMRAM says that it has no reason yet
+    $since=''; try{ $since=[string](Get-YumClamAvState).ExtListFailed }catch{}
+    if(-not $why){ if($since){ Set-YumClamAvState -Values @{ExtListFailed=''} } }
+    elseif(-not $since){ Set-YumClamAvState -Values @{ExtListFailed=(Get-Date).ToString('o')} }
+    return $why
+}
+
+function Get-YumExtListFailedHours {
+    # For how many hours the list of harmful extensions could not be brought up to date (0 = it is).
+    param([datetime]$Now=(Get-Date))
+    try{ $f=[string](Get-YumClamAvState).ExtListFailed; if($f){ return [math]::Max(0.01,($Now-[datetime]$f).TotalHours) } }catch{}
+    return 0
 }
 
 function ConvertTo-YumPlainError {
@@ -282,10 +352,10 @@ function Update-YumThreatDb {
     $dest=Get-YumThreatDbFolder
     try{
         [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        $r=$null; $a=$null; $sha=''
+        $r=$null; $a=$null; $sha=''; $ext=''
         try{ $r=Invoke-RestMethod -Uri $script:YumThreatDbApi -Headers @{'User-Agent'='YUMRAM-PC-care';'Accept'='application/vnd.github+json'} -TimeoutSec 30 }catch{ $r=$null }
         if($null -ne $r){
-            try{ [void](Update-YumBadExtensionList -Release $r) }catch{}   # 5.27.8: same release, its own small file
+            $ext=Update-YumExtensionLists -Release $r   # 5.27.8: same release, its own small files
             $a=$r.assets | Where-Object { [string]$_.name -eq 'yumram-threat-db.zip' } | Select-Object -First 1
             if($null -eq $a){ return [pscustomobject]@{Success=$false;Changed=$false;Message='The YUMRAM threat database is not published yet.'} }
             if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }
@@ -298,11 +368,13 @@ function Update-YumThreatDb {
             try{ $sumText=$wc.DownloadString($base+'/yumram-threat-db.sha256') } finally { $wc.Dispose() }
             if([string]$sumText -match '(?m)^([0-9a-fA-F]{64})\s+\*?yumram-threat-db\.zip\s*$'){ $sha=$Matches[1].ToLowerInvariant() }
             $a=[pscustomobject]@{browser_download_url=($base+'/yumram-threat-db.zip')}
+            $ext=Update-YumExtensionLists -Release (ConvertFrom-YumListChecksums -Text $sumText -Base $base)   # 5.29.3 (Q-108): this way too
         }
+        $extNote=$(if($ext){' The list of harmful browser extensions was not updated: '+$ext}else{''})
         if(-not $sha){ return [pscustomobject]@{Success=$false;Changed=$false;Message='GitHub gave no SHA-256 for the threat database, so it was not installed.'} }
         $st=Get-YumClamAvState; $have=''; try{ if($st -and $st.PSObject.Properties['ThreatDbSha']){ $have=[string]$st.ThreatDbSha } }catch{}
         $info=Get-YumThreatDbInfo
-        if($have -eq $sha -and $null -ne $info){ return [pscustomobject]@{Success=$true;Changed=$false;Message=('YUMRAM threat database is current ({0} rule files).' -f $info.RuleFiles)} }
+        if($have -eq $sha -and $null -ne $info){ return [pscustomobject]@{Success=$true;Changed=$false;Message=('YUMRAM threat database is current ({0} rule files).' -f $info.RuleFiles)+$extNote} }
         $tmp=Join-Path $env:TEMP ('yum-tdb-'+[guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $tmp | Out-Null
         try{
             $zip=Join-Path $tmp 'db.zip'
@@ -318,7 +390,7 @@ function Update-YumThreatDb {
         Set-YumClamAvState -Values @{ThreatDbSha=$sha;ThreatDbChecked=(Get-Date).ToString('o')}
         if($pol.Signed){ Set-YumClamAvState -Values @{ThreatDbBuilt=$pol.Built.ToString('o')} }
         $info=Get-YumThreatDbInfo
-        return [pscustomobject]@{Success=$true;Changed=$true;Message=('YUMRAM threat database {0}: {1} rule files{2}.' -f $info.Version,$info.RuleFiles,$(if([int]$info.Hashes){', {0:N0} malware hashes' -f [int]$info.Hashes}else{''}))}
+        return [pscustomobject]@{Success=$true;Changed=$true;Message=('YUMRAM threat database {0}: {1} rule files{2}.' -f $info.Version,$info.RuleFiles,$(if([int]$info.Hashes){', {0:N0} malware hashes' -f [int]$info.Hashes}else{''}))+$extNote}
     }catch{ return [pscustomobject]@{Success=$false;Changed=$false;Message=('YUMRAM threat database not updated. {0}' -f (ConvertTo-YumPlainError $_))} }   # 5.28.6 (#38): plain words
 }
 function Get-YumCommandFile {
@@ -356,7 +428,7 @@ function Get-YumAutorunFiles {
     foreach($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run','HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce','HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce'){
         try{ foreach($pr in @((Get-ItemProperty -LiteralPath $k -ErrorAction Stop).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' })){ & $put (Get-YumCommandFile ([string]$pr.Value)) } }catch{}
     }
-    try{ foreach($pp in @([Diagnostics.Process]::GetProcesses())){ try{ & $put $pp.MainModule.FileName }catch{} finally{ $pp.Dispose() } } }catch{}
+    try{ foreach($pp in @([Diagnostics.Process]::GetProcesses())){ try{ & $put ([string][YumRamProcActivity]::ImagePath($pp.Id)) }catch{} finally{ $pp.Dispose() } } }catch{}
     try{
         $svc=New-Object -ComObject Schedule.Service; $svc.Connect()
         $folders=New-Object System.Collections.Generic.Queue[object]; $folders.Enqueue($svc.GetFolder('\'))
@@ -434,13 +506,39 @@ function Initialize-YumFileVault {
     Add-YumCompiledType -TypeName 'YumScan.Engine' -Source ([IO.File]::ReadAllText((Get-YumScanEngineSource))) -ReferencedAssemblies @('System.IO.Compression')
 }
 
+# 5.29.3 (line 225): one at a time for everybody who writes the list. The file check, the ransomware guard and the page each have
+# their own thread; two at once wrote over each other's list, and a look at the page took a file that was still being moved for a
+# broken-off one. The file stayed in quarantine, but its name and place were gone.
+$script:YumQuarantineBusy=$false   # the last look at the list could not wait for a move that was going on
+$script:YumQuarantineBusyText='YUMRAM is still moving another file. Nothing was changed. Please try again in a moment.'
+
+function Enter-YumQuarantineLock {
+    # Waits so many seconds at most. Returns the lock, for Exit-YumQuarantineLock on the same thread, or $null.
+    param([double]$Seconds=0)
+    try{
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try{ $id=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(([string](Get-YumClamAvPaths).Quarantine).ToLowerInvariant())),0,8).Replace('-','') }finally{ $sha.Dispose() }
+        # The person's own account may use it, also when a YUMRAM with administrator rights made it.
+        $rule=New-Object Security.AccessControl.MutexSecurity
+        $rule.AddAccessRule((New-Object Security.AccessControl.MutexAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,'FullControl','Allow')))
+        $new=$false; $m=New-Object Threading.Mutex($false,('Local\YUMRAM-quarantine-'+$id),[ref]$new,$rule)
+    }catch{ try{ Write-YumLog ('Quarantine: the lock could not be made ({0}).' -f $_.Exception.Message) }catch{}; return $null }
+    $got=$false
+    try{ $got=$m.WaitOne([int]($Seconds*1000)) }catch{ $e=$_.Exception; while($null -ne $e.InnerException){ $e=$e.InnerException }; $got=($e -is [Threading.AbandonedMutexException]) }   # whoever had it is gone: it is ours now
+    if($got){ return $m }
+    $m.Dispose(); return $null
+}
+function Exit-YumQuarantineLock { param($Lock) if($null -ne $Lock){ try{ $Lock.ReleaseMutex() }catch{}; $Lock.Dispose() } }
+
 function Read-YumQuarantineIndexFile {
+    # $null: no such file. A file that is empty or damaged throws. Reading never keeps somebody else from replacing the file.
     param([string]$File)
     if(-not [IO.File]::Exists($File)){ return $null }
-    $raw=[IO.File]::ReadAllText($File)
-    if([string]::IsNullOrWhiteSpace($raw)){ return @() }
+    $fs=New-Object IO.FileStream($File,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]'ReadWrite, Delete'))
+    try{ $raw=(New-Object IO.StreamReader($fs)).ReadToEnd() }finally{ $fs.Dispose() }
+    if([string]::IsNullOrWhiteSpace($raw)){ throw 'the file is empty' }
     $j=ConvertFrom-Json -InputObject $raw
-    return @(@($j) | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Id'] -and ([string]$_.Id) -match '^[0-9a-f]{32}$' })
+    return ,@(@($j) | Where-Object { $null -ne $_ -and $_.PSObject.Properties['Id'] -and ([string]$_.Id) -match '^[0-9a-f]{32}$' })
 }
 
 function Get-YumQuarantineIndex {
@@ -468,8 +566,42 @@ function Set-YumQuarantineItemState {
     foreach($x in $Items){ if([string]$x.Id -eq $Id){ if($x.PSObject.Properties['State']){ $x.State=$State } else { $x | Add-Member -NotePropertyName State -NotePropertyValue $State } } }
 }
 
+function Find-YumQuarantinePlace {
+    # 5.29.3 (line 225): where a file without its record was: first the copy of the list, then YUMRAM's log, by the exact SHA-256.
+    # Only when the log names one single place. Returns an object with Original, Threat, Date and PlaceFrom ('list' or 'log'), or $null.
+    param([string]$Id,[string]$Sha256)
+    $p=Get-YumClamAvPaths
+    try{ $list=Read-YumQuarantineIndexFile -File ($p.QuarantineIndex+'.bak'); foreach($x in $list){
+        if($null -ne $x -and [string]$x.Id -eq $Id -and [string]$x.Original -and (-not [string]$x.Sha256 -or -not $Sha256 -or [string]$x.Sha256 -eq $Sha256)){ return [pscustomobject]@{Original=[string]$x.Original;Threat=[string]$x.Threat;Date=[string]$x.Date;PlaceFrom='list'} }
+    } }catch{}
+    if($Sha256 -notmatch '^[0-9A-Fa-f]{64}$'){ return $null }
+    $log=Get-YumLogPath; if(-not $log){ return $null }
+    $found=@{}; $last=$null
+    foreach($f in [IO.Path]::ChangeExtension($log,'.old.log'),$log){
+        if(-not [IO.File]::Exists($f)){ continue }
+        try{
+            $r=New-Object IO.StreamReader((New-Object IO.FileStream($f,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]'ReadWrite, Delete'))))
+            try{
+                while($null -ne ($line=$r.ReadLine())){
+                    if($line.IndexOf($Sha256,[StringComparison]::OrdinalIgnoreCase) -lt 0){ continue }
+                    if($line -notmatch '^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[^\]]*\] Quarantine: moved ([A-Za-z]:\\.+), SHA-256 [0-9A-Fa-f]{64}\) to quarantine'){ continue }
+                    $when=$Matches[1]; $text=$Matches[2]
+                    # "path (why": a path can have " (" in it as well, so every way to read it counts.
+                    $ways=@(for($k=$text.IndexOf(' (');$k -gt 0;$k=$text.IndexOf(' (',$k+1)){ [pscustomobject]@{Path=$text.Substring(0,$k);Why=$text.Substring($k+2)} })
+                    if($ways.Count -gt 1){ $ways=@($ways | Where-Object { $_.Path -match '\.[A-Za-z0-9]{1,8}$' }) }
+                    if($ways.Count -ne 1){ return $null }
+                    $found[$ways[0].Path.ToLowerInvariant()]=$true; $last=[pscustomobject]@{Original=$ways[0].Path;Threat=$ways[0].Why;Date=([datetime]$when).ToString('o');PlaceFrom='log'}
+                }
+            }finally{ $r.Dispose() }
+        }catch{ return $null }
+    }
+    if($found.Count -eq 1){ return $last }
+    return $null
+}
+
 function Repair-YumQuarantine {
     # Settles interrupted quarantine / restore / delete steps and lists payloads that lost their index entry.
+    # Only for a caller that has the lock (Enter-YumQuarantineLock): otherwise a move that is going on looks broken off.
     $p=Get-YumClamAvPaths; $items=@(Get-YumQuarantineIndex); $changed=$false
     $keep=New-Object System.Collections.Generic.List[object]
     foreach($x in $items){
@@ -484,31 +616,49 @@ function Repair-YumQuarantine {
         try{ [IO.File]::Delete($payload+'.partial') }catch{}
     }
     $known=@{}; foreach($x in $keep){ $known[[string]$x.Id]=$true }
+    # A row an older version left without a place: looked for once.
+    for($i=0;$i -lt $keep.Count;$i++){
+        $x=$keep[$i]; if([string]$x.Original -or $x.PSObject.Properties['Searched']){ continue }
+        $at=Find-YumQuarantinePlace -Id ([string]$x.Id) -Sha256 ([string]$x.Sha256); $changed=$true
+        if($at){ $keep[$i]=[pscustomobject]@{Id=[string]$x.Id;Original=$at.Original;Threat=$at.Threat;Size=[long]$x.Size;Sha256=[string]$x.Sha256;Date=$at.Date;State='Done';PlaceFrom=$at.PlaceFrom} }
+        else{ $x | Add-Member -NotePropertyName Searched -NotePropertyValue $true }
+    }
     foreach($f in @([IO.Directory]::GetFiles($p.Quarantine,'*.quarantine'))){
         $id=[IO.Path]::GetFileNameWithoutExtension($f)
         if($id -notmatch '^[0-9a-f]{32}$' -or $known.ContainsKey($id)){ continue }
         $hash=''; try{ Initialize-YumFileVault; $hash=[string][YumScan.FileVault]::HashOf($f) }catch{}
-        $keep.Add([pscustomobject]@{Id=$id;Original='';Threat='Recovered after an interrupted quarantine';Size=[long](New-Object IO.FileInfo $f).Length;Sha256=$hash;Date=(Get-Date).ToString('o');State='Done';Recovered=$true}); $changed=$true
+        $size=[long](New-Object IO.FileInfo $f).Length; $at=Find-YumQuarantinePlace -Id $id -Sha256 $hash; $changed=$true
+        if($at){ $keep.Add([pscustomobject]@{Id=$id;Original=$at.Original;Threat=$at.Threat;Size=$size;Sha256=$hash;Date=$at.Date;State='Done';PlaceFrom=$at.PlaceFrom}); try{ Write-YumLog ('Quarantine: the place of {0} was found again.' -f $id) }catch{} }
+        else{ $keep.Add([pscustomobject]@{Id=$id;Original='';Threat='Recovered after an interrupted quarantine';Size=$size;Sha256=$hash;Date=(Get-Date).ToString('o');State='Done';Recovered=$true;Searched=$true}) }
     }
-    if($changed){ try{ Save-YumQuarantineIndex -Items $keep.ToArray() }catch{} }
+    if($changed){ try{ Save-YumQuarantineIndex -Items $keep.ToArray() }catch{ try{ Write-YumLog ('Quarantine: the list could not be saved ({0}).' -f $_.Exception.Message) }catch{} } }
     return $keep.ToArray()
 }
 
 function Get-YumQuarantine {
-    try{ return @(Repair-YumQuarantine) }catch{ return @() }
+    # For looking only. While a file is being moved nothing is settled or saved: the list as it stands, without that file.
+    $lock=Enter-YumQuarantineLock -Seconds 0.3; $script:YumQuarantineBusy=($null -eq $lock)
+    try{
+        if($null -ne $lock){ return @(Repair-YumQuarantine) }
+        $p=Get-YumClamAvPaths; return @(Get-YumQuarantineIndex | Where-Object { [IO.File]::Exists((Join-Path $p.Quarantine ([string]$_.Id+'.quarantine'))) })
+    }catch{ try{ Write-YumLog ('Quarantine: the list could not be read ({0}).' -f $_.Exception.Message) }catch{}; return @() }
+    finally{ Exit-YumQuarantineLock $lock }
 }
 
 function Move-YumToQuarantine {
     # Moves the file into YUMRAM's quarantine with a harmless name. Restorable. With -Sha256 / -FileId (from the scan),
     # only that exact file is moved: if it changed or was replaced since the scan, nothing is moved.
-    param([Parameter(Mandatory=$true)][string]$Path,[string]$Threat='',[string]$Sha256='',[string]$FileId='')
+    # -WaitSeconds: how long it waits for another move. A big file from another drive takes its time.
+    param([Parameter(Mandatory=$true)][string]$Path,[string]$Threat='',[string]$Sha256='',[string]$FileId='',[double]$WaitSeconds=120)
+    $lock=$null
     try{
         Initialize-YumFileVault
         # 5.28.4 (#15): a hidden data stream ("file.txt:name") is checked through its own handle.
         $there=$(if([YumScan.FileVault]::IsStreamPath($Path)){ $null -ne [YumScan.FileVault]::IdentityOf($Path) }else{ [IO.File]::Exists($Path) })
         if(-not $there){ return [pscustomobject]@{Success=$false;Message='The file is not there any more.'} }
+        $lock=Enter-YumQuarantineLock -Seconds $WaitSeconds; if($null -eq $lock){ return [pscustomobject]@{Success=$false;Message=$script:YumQuarantineBusyText} }
         $p=Get-YumClamAvPaths
-        $items=@(Get-YumQuarantine)
+        $items=@(Repair-YumQuarantine)   # a list that can't be read stops the move: it is never saved without the others
         $id=[guid]::NewGuid().ToString('N'); $dest=Join-Path $p.Quarantine ($id+'.quarantine')
         $entry=[pscustomobject]@{Id=$id;Original=$Path;Threat=$Threat;Size=[long]0;Sha256=$Sha256;FileId=$FileId;Date=(Get-Date).ToString('o');State='Prepared'}
         Save-YumQuarantineIndex -Items (@($items)+@($entry))
@@ -525,6 +675,7 @@ function Move-YumToQuarantine {
     }catch [UnauthorizedAccessException]{
         return [pscustomobject]@{Success=$false;Message='Windows did not allow it (the file is in a protected folder or in use). Run YUMRAM as administrator, or close the program using it.'}
     }catch{ return [pscustomobject]@{Success=$false;Message=$_.Exception.Message} }
+    finally{ Exit-YumQuarantineLock $lock }
 }
 
 function Protect-YumQuarantinePayload {
@@ -557,7 +708,12 @@ function Reset-YumRestoredPermissions {
 
 function Restore-YumFromQuarantine {
     param([Parameter(Mandatory=$true)][string]$Id)
-    $p=Get-YumClamAvPaths; $items=@(Get-YumQuarantine); $it=$items | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    $lock=Enter-YumQuarantineLock -Seconds 1; if($null -eq $lock){ return [pscustomobject]@{Success=$false;Message=$script:YumQuarantineBusyText} }
+    try{ return (Restore-YumFromQuarantineLocked -Id $Id) }catch{ return [pscustomobject]@{Success=$false;Message=$_.Exception.Message} }finally{ Exit-YumQuarantineLock $lock }
+}
+function Restore-YumFromQuarantineLocked {
+    param([Parameter(Mandatory=$true)][string]$Id)
+    $p=Get-YumClamAvPaths; $items=@(Repair-YumQuarantine); $it=$items | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
     if($null -eq $it){ return [pscustomobject]@{Success=$false;Message='Not in quarantine.'} }
     if([string]::IsNullOrEmpty([string]$it.Original)){ return [pscustomobject]@{Success=$false;Message='Where this file came from is not known (it was recovered after an interrupted quarantine), so it cannot be put back. You can delete it for good.'} }
     try{
@@ -580,9 +736,45 @@ function Restore-YumFromQuarantine {
     }catch{ return [pscustomobject]@{Success=$false;Message=$_.Exception.Message} }
 }
 
+function Save-YumQuarantineCopy {
+    # 5.29.3 (line 225): a copy of a file whose name and place are not known, without an ending. Never over a file that is there,
+    # and only when what was written is what lies in quarantine, which stays as it is.
+    param([Parameter(Mandatory=$true)][string]$Id,[Parameter(Mandatory=$true)][string]$Folder)
+    $lock=Enter-YumQuarantineLock -Seconds 30; if($null -eq $lock){ return [pscustomobject]@{Success=$false;Message=$script:YumQuarantineBusyText} }
+    $to=$null
+    try{
+        Initialize-YumFileVault; $p=Get-YumClamAvPaths; $it=@(Repair-YumQuarantine | Where-Object { [string]$_.Id -eq $Id })
+        if($it.Count -ne 1){ throw 'it is not in quarantine any more' }
+        $from=Join-Path $p.Quarantine ($Id+'.quarantine'); $want=$(if([string]$it[0].Sha256){ [string]$it[0].Sha256 }else{ [string][YumScan.FileVault]::HashOf($from) })
+        $name=Get-YumQuarantineCopyName -Item $it[0]; $out=$null
+        $in=New-Object IO.FileStream($from,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        try{
+            for($n=1;$null -eq $out;$n++){
+                $path=Join-Path $Folder $(if($n -gt 1){ '{0} ({1})' -f $name,$n }else{ $name })
+                if($n -lt 1000 -and ([IO.File]::Exists($path) -or [IO.Directory]::Exists($path))){ continue }
+                $out=New-Object IO.FileStream($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None); $to=$path
+            }
+            try{ $in.CopyTo($out) }finally{ $out.Dispose() }
+        }finally{ $in.Dispose() }
+        if([string][YumScan.FileVault]::HashOf($to) -ne $want){ throw 'the copy is not the same as the file in quarantine' }
+        try{ Write-YumLog ('Quarantine: a copy was saved as {0} (SHA-256 {1}).' -f $to,$want) }catch{}
+        return [pscustomobject]@{Success=$true;Message=('Saved as {0}. It''s still in quarantine too.' -f $to);Path=$to}
+    }catch{
+        $e=$_.Exception; while($null -ne $e.InnerException){ $e=$e.InnerException }
+        if($to){ try{ [IO.File]::Delete($to) }catch{} }
+        return [pscustomobject]@{Success=$false;Message=('Not saved: {0}. The file is still in quarantine.' -f ([string]$e.Message).Trim().TrimEnd('.'))}
+    }finally{ Exit-YumQuarantineLock $lock }
+}
+function Get-YumQuarantineCopyName { param($Item) return ('file from quarantine '+([string]$Item.Id).Substring(0,8)) }
+
 function Remove-YumQuarantineItem {
     param([Parameter(Mandatory=$true)][string]$Id)
-    $p=Get-YumClamAvPaths; $items=@(Get-YumQuarantine); $it=$items | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
+    $lock=Enter-YumQuarantineLock -Seconds 1; if($null -eq $lock){ return [pscustomobject]@{Success=$false;Message=$script:YumQuarantineBusyText} }
+    try{ return (Remove-YumQuarantineItemLocked -Id $Id) }catch{ return [pscustomobject]@{Success=$false;Message=$_.Exception.Message} }finally{ Exit-YumQuarantineLock $lock }
+}
+function Remove-YumQuarantineItemLocked {
+    param([Parameter(Mandatory=$true)][string]$Id)
+    $p=Get-YumClamAvPaths; $items=@(Repair-YumQuarantine); $it=$items | Where-Object { $_.Id -eq $Id } | Select-Object -First 1
     if($null -eq $it){ return [pscustomobject]@{Success=$false;Message='Not in quarantine.'} }
     try{
         Initialize-YumFileVault

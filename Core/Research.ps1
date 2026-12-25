@@ -8,7 +8,8 @@ Set-StrictMode -Version Latest
 $script:YumResearchRegistryInventory=$null
 $script:YumResearchAppxInventory=$null
 $script:YumResearchServiceInventory=$null
-$script:YumResearchWinGetInventory=$null
+
+if(-not (Get-Command Get-YumPartClaim -ErrorAction SilentlyContinue)){ . (Join-Path $PSScriptRoot 'PartClaims.ps1') }   # 5.29.3 (Q-095)
 
 function Get-YumResearchSafeProperty {
     param([object]$Object,[string]$Name,[object]$Default='')
@@ -265,16 +266,17 @@ function Get-YumStartupRows {
                     $command=[string]$prop.Value
                     $name=[string]$prop.Name
                     $risk='Review';$category='Startup App';$reason='Startup command requires identity review';$confidence=60
-                    if($command -match '(?i)\\(windows|system32)\\' -or $name -match '(?i)security|defender|antivirus'){ $risk='Protected';$category='Security / System';$reason='System/security startup indicator';$confidence=90 }
-                    elseif($command -match '(?i)steam|epic|riot|ubisoft|battle\.net|ea|xbox|game'){ $risk='Protected';$category='Game / Launcher';$reason='Gaming startup indicator; protect from automatic management';$confidence=90 }
-                    [void]$rows.Add([pscustomobject]@{Source='Startup';Name=$name;Command=$command;Scope=$loc.Scope;Kind=$loc.Kind;Path=$command;Publisher='Unknown';Category=$category;Risk=$risk;Confidence=$confidence;Reason=$reason;Placement='Startup Inventory';Recommendation=if($risk -eq 'Protected'){'Protect; do not manage automatically'}else{'Review before startup changes'};LastSeen=(Get-Date).ToString('o')})
+                    # Q-143: "\Windows\" somewhere in the command, or a word like "security" or "game", said "Keep" here. A program writes those itself.
+                    $by=Get-YumStartupEntryProof -Command $command
+                    if(Test-YumStartupEntryOfWindows -Command $command -Proof $by){ $risk='Protected';$category='Security / System';$reason='Part of Windows: the file it starts is Windows'' own';$confidence=95 }
+                    [void]$rows.Add([pscustomobject]@{Source='Startup';Name=$name;Command=$command;Scope=$loc.Scope;Kind=$loc.Kind;Path=$command;StartSigned=($by.Status -eq 'Valid');Publisher='Unknown';Category=$category;Risk=$risk;Confidence=$confidence;Reason=$reason;Placement='Startup Inventory';Recommendation=if($risk -eq 'Protected'){'Protect; do not manage automatically'}else{'Review before startup changes'};LastSeen=(Get-Date).ToString('o')})
                 }
             } else {
                 if(-not(Test-Path -LiteralPath $loc.Path)){continue}
                 foreach($file in @(Get-ChildItem -LiteralPath $loc.Path -File -ErrorAction SilentlyContinue | Select-Object -First ($MaxItems-$rows.Count))){
                     $ext=$file.Extension.ToLowerInvariant();$risk=if($ext -in @('.exe','.lnk','.cmd','.bat')){'Review'}else{'Unknown'}
                     $reason=if($ext -eq '.lnk'){'Startup shortcut requires target identity review'}else{'Startup file requires identity review'}
-                    [void]$rows.Add([pscustomobject]@{Source='Startup';Name=$file.Name;Command=$file.FullName;Scope=$loc.Scope;Kind=$loc.Kind;Path=$file.FullName;Publisher='Unknown';Category='Startup App';Risk=$risk;Confidence=if($risk -eq 'Review'){55}else{30};Reason=$reason;Placement='Startup Inventory';Recommendation='Review before startup changes';LastSeen=(Get-Date).ToString('o')})
+                    [void]$rows.Add([pscustomobject]@{Source='Startup';Name=$file.Name;Command=$file.FullName;Scope=$loc.Scope;Kind=$loc.Kind;Path=$file.FullName;StartSigned=((Get-YumStartupEntryProof -Command $file.FullName).Status -eq 'Valid');Publisher='Unknown';Category='Startup App';Risk=$risk;Confidence=if($risk -eq 'Review'){55}else{30};Reason=$reason;Placement='Startup Inventory';Recommendation='Review before startup changes';LastSeen=(Get-Date).ToString('o')})
                 }
             }
         } catch { if($errors.Count -lt 15){[void]$errors.Add(('{0}: {1}' -f $loc.Kind,$_.Exception.Message))} }
@@ -450,62 +452,6 @@ function Get-YumInstalledSoftwareResearch {
     }
     @($rows|Sort-Object Score,PathMatchScore,NameOverlap -Descending|Select-Object -First 8)
 }
-function Get-YumWinGetInventory {
-    # 5.4: one 'winget list' per research run (~2.5 s for ~200 programs) instead of one winget.exe
-    # process per researched item (~3.5 s each). Parsed from the fixed-width table by header columns.
-    # Get-Variable instead of a direct read: under StrictMode an unset script variable throws, which the
-    # caller's try/catch turned into "no WinGet evidence" without any error.
-    $existing=Get-Variable -Scope Script -Name YumResearchWinGetInventory -ValueOnly -ErrorAction SilentlyContinue
-    if($null -ne $existing){return ,$existing}
-    $inv=New-Object System.Collections.Generic.List[object]
-    $script:YumResearchWinGetInventory=$inv
-    try {
-        $cmd=Get-Command winget.exe -ErrorAction SilentlyContinue
-        if($null -eq $cmd){ $cmd=Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1 | ForEach-Object { [pscustomobject]@{Source=$_.FullName} } }   # 5.28.4 (#16): the no-prompt start keeps PATH to Windows' own folders
-        if($null -eq $cmd){return ,$inv}
-        # Capture raw lines; Out-String would re-wrap the wide table to the console width and break the columns.
-        $lines=@(& $cmd.Source list --accept-source-agreements --disable-interactivity 2>$null | ForEach-Object { ([string]$_ -split "`r")[-1] })
-        $h=-1;for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match '^\s*Name\s+Id\s+Version'){$h=$i;break}}
-        if($h -lt 0){return ,$inv}
-        $header=$lines[$h] -replace '^.*?(Name\s)','$1'
-        $offset=$lines[$h].Length-$header.Length
-        $colId=$header.IndexOf('Id ');$colVer=$header.IndexOf('Version');$colSrc=$header.IndexOf('Source')
-        foreach($line in $lines[($h+2)..($lines.Count-1)]){
-            if($line.Length -lt $offset+$colVer -or $line -notmatch '\S'){continue}
-            $l=$line.Substring($offset)
-            # End position [int]::MaxValue = "to end of line" (a bare -1 argument is ambiguous in command mode).
-            $cut={param([int]$a,[int]$b) if($l.Length -le $a){''}elseif($l.Length -le $b){$l.Substring($a).Trim()}else{$l.Substring($a,[math]::Max(0,$b-$a)).Trim()}}
-            $n=(& $cut 0 $colId) -replace '…$',''
-            if([string]::IsNullOrWhiteSpace($n)){continue}
-            $idText=(& $cut $colId $colVer); [void]$inv.Add([pscustomobject]@{NameSet=(Get-YumResearchTokenSet ($n+' '+$idText));Name=$n;Truncated=((& $cut 0 $colId) -match '…$');Id=(& $cut $colId $colVer);Version=(& $cut $colVer $(if($colSrc -gt 0){$colSrc}else{[int]::MaxValue}));SourceName=$(if($colSrc -gt 0){& $cut $colSrc ([int]::MaxValue)}else{''})})
-        }
-    } catch {}
-    return ,$inv
-}
-
-function Get-YumWinGetResearch {
-    param([string]$Name,[string]$Publisher='')
-    try {
-        $safeName=($Name -replace '[\r\n\t]',' ').Trim()
-        if([string]::IsNullOrWhiteSpace($safeName)){return $null}
-        $inv=Get-YumWinGetInventory
-        if($inv.Count -eq 0){return $null}
-        $best=$null;$bestScore=-1;$exact=$false
-        $nameTok=[string[]]@(Convert-YumResearchText $safeName)
-        foreach($e in $inv.ToArray()){
-            $isExact=($e.Name -ieq $safeName) -or ($e.Truncated -and $safeName.StartsWith($e.Name,[StringComparison]::OrdinalIgnoreCase))
-            $s=if($isExact){100}elseif($null -ne $e.PSObject.Properties['NameSet']){Get-YumResearchOverlapFast $nameTok $e.NameSet}else{Get-YumResearchTokenOverlap -Left $safeName -Right ($e.Name+' '+$e.Id)}
-            if($isExact){$best=$e;$bestScore=100;$exact=$true;break}  # an exact name always wins over a token overlap of 100
-            if($s -gt $bestScore){$best=$e;$bestScore=$s}
-        }
-        if($null -eq $best -or $bestScore -lt 30){return $null}
-        $publisherScore=if([string]::IsNullOrWhiteSpace($Publisher)){0}else{Get-YumResearchTokenOverlap -Left $Publisher -Right ($best.Name+' '+$best.Id)}
-        $match=[int][math]::Round(($bestScore*0.7)+($publisherScore*0.3),0)
-        if($exact){$match=[math]::Min(100,$match+15)}
-        [pscustomobject]@{Source='WinGet Local Catalog';Text=('{0} | {1} | {2}' -f $best.Name,$best.Id,$best.Version);Name=$best.Name;Id=$best.Id;Version=$best.Version;Publisher='';SourceName=$best.SourceName;MatchScore=$match;ExactName=[bool]$exact}
-    } catch { return $null }
-}
-
 function Get-YumAppxResearch {
     param([string]$Name,[string]$Publisher='',[string]$Path='')
     if($null -eq $script:YumResearchAppxInventory){
@@ -780,7 +726,7 @@ function Get-YumPathlessProcessIdentity {
             if([string]$sig.Status -eq 'Valid' -and $null -ne $sig.SignerCertificate){
                 $subject=[string]$sig.SignerCertificate.Subject
                 $org=if($subject -match 'O="([^"]+)"'){$Matches[1]}elseif($subject -match 'O=([^,]+)'){$Matches[1].Trim()}else{''}
-                return [pscustomobject]@{Path=$c.Path;Signer=$org;Microsoft=($org -match '(?i)^Microsoft');UnderWindows=$underWindows;How=$c.How}
+                return [pscustomobject]@{Path=$c.Path;Signer=$org;Microsoft=($org -match '(?i)^Microsoft' -and -not (Test-YumDriverSigner -Signer $subject));UnderWindows=$underWindows;How=$c.How}
             }
         }catch{}
     }
@@ -801,9 +747,13 @@ function Get-YumServiceResearch {
         $nameScore=if($Name){Get-YumResearchOverlapFast $nameTok $svc.NameSet}else{0};$pathScore=0
         if($targetFull -and $exeNorm -and $targetFull -eq $exeNorm){$pathScore=100}elseif($targetFull -and $exeNorm -and [IO.Path]::GetDirectoryName($targetFull) -eq [IO.Path]::GetDirectoryName($exeNorm)){$pathScore=85}elseif($Path -and $svc.PathName -and $svc.PathName -like ('*'+$Name+'*')){$pathScore=45}
         $score=[int][math]::Max($nameScore,$pathScore)
-        if($score -ge 30){$folder=Get-YumResearchParentFolderEvidence -Path $exe;[void]$rows.Add([pscustomobject]@{Name=$svc.Name;DisplayName=$svc.DisplayName;PathName=$svc.PathName;ExecutablePath=$exe;ParentFolder=if($folder){$folder.FolderPath}else{''};ParentFolderName=if($folder){$folder.FolderName}else{''};Company=if($folder){$folder.Company}else{''};Product=if($folder){$folder.Product}else{''};Version=if($folder){$folder.Version}else{''};FileHash=if($folder){$folder.FileHash}else{''};StartMode=$svc.StartMode;State=$svc.State;Score=$score;PathMatchScore=$pathScore;ExactPathMatch=($pathScore -ge 100)})}
+        if($score -ge 30){[void]$rows.Add([pscustomobject]@{Svc=$svc;Exe=$exe;Score=$score;PathMatchScore=$pathScore})}
     }
-    @($rows|Sort-Object Score,PathMatchScore -Descending|Select-Object -First 8)
+    # 5.29.3: the eight that count are picked first. Before, the folder of every match was looked at too, and all services in svchost.exe match.
+    foreach($m in @($rows|Sort-Object Score,PathMatchScore -Descending|Select-Object -First 8)){
+        $svc=$m.Svc;$exe=$m.Exe;$folder=Get-YumResearchParentFolderEvidence -Path $exe
+        [pscustomobject]@{Name=$svc.Name;DisplayName=$svc.DisplayName;PathName=$svc.PathName;ExecutablePath=$exe;ParentFolder=if($folder){$folder.FolderPath}else{''};ParentFolderName=if($folder){$folder.FolderName}else{''};Company=if($folder){$folder.Company}else{''};Product=if($folder){$folder.Product}else{''};Version=if($folder){$folder.Version}else{''};FileHash=if($folder){$folder.FileHash}else{''};StartMode=$svc.StartMode;State=$svc.State;Score=$m.Score;PathMatchScore=$m.PathMatchScore;ExactPathMatch=($m.PathMatchScore -ge 100)}
+    }
 }
 function Get-YumResearchEvidenceFingerprint {
     param([object]$FileEvidence,[object]$SignatureEvidence,[object[]]$RegistryEvidence=@(),[object]$WingetEvidence=$null,[object[]]$AppxEvidence=@(),[object]$OnlineEvidence=$null,[object[]]$ServiceEvidence=@())
@@ -831,7 +781,13 @@ function Get-YumResearchPlacement {
     $scores=@{Protected=0;Security=0;Drivers=0;Gaming=0;Background=0;Application=0;Startup=0;System=0;Unknown=0}
     $evidence=New-Object System.Collections.Generic.List[string]
     $whyParts=New-Object System.Collections.Generic.List[string]
-    if(Test-YumKnownSystemIdentity -Name $Name){
+    # Q-095: what the program says about itself, checked against its signature and folder (Core\PartClaims.ps1).
+    $sigStatus=if($null -ne $SignatureEvidence){[string]$SignatureEvidence.Status}else{''}
+    $fileSays=if($null -ne $FileEvidence -and [string]$FileEvidence.Company){[string]$FileEvidence.Company}else{[string]$Publisher}
+    $claim=Get-YumPartClaim -Name $Name -Path $Path -Company $fileSays -Signature $sigStatus -Signer $(if($null -ne $SignatureEvidence){[string]$SignatureEvidence.Signer}else{''})
+    $sigChecked=($sigStatus -and $sigStatus -ne 'Unknown')
+    $claimUnproven=([bool]$claim.Kind -and -not $claim.Proven -and ($sigChecked -or $claim.Kind -eq 'Windows'))
+    if((Test-YumKnownSystemIdentity -Name $Name) -and -not $claimUnproven){
         [void]$evidence.Add('Known Windows system identity')
         return [pscustomobject]@{Placement='Security';ActionLane='Protect; never manage automatically';Confidence=99;ResearchReason=('Known Windows system identity: {0}' -f $Name);EvidenceSources=@('Known Windows system identity');ResearchLinks=@();Scores=$scores;OnlineMatchConfidence=0;VerifiedSourceCount=0}
     }
@@ -840,8 +796,10 @@ function Get-YumResearchPlacement {
     if($Risk -eq 'Protected'){$scores.Security+=45;[void]$evidence.Add('Existing protected classification')}
     if($Category -match '(?i)startup'){$scores.Startup+=25;[void]$evidence.Add('Startup inventory source')}
 
-    if($lower -match '(?i)\\windows\\system32\\drivers\\|\\driverstore\\|\\drivers\\'){$scores.Drivers+=45;[void]$evidence.Add('Windows driver path')}
-    if($lower -match '(?i)defender|antimalware|securityhealth|crowdstrike|sentinelone|eset|bitdefender|malwarebytes|sophos|mcafee'){$scores.Security+=45;[void]$evidence.Add('Security software identity pattern')}
+    if((Get-YumPartPlace -Path $Path).Place -eq 'Drivers'){$scores.Drivers+=45;[void]$evidence.Add('Windows driver path')}
+    # Whole words ("Reset" and "Preset" are not ESET), and for a file whose signature was checked only when it is proven.
+    $saysSecurity=($lower -match '(?i)(?<![a-z0-9])((windows)?defender|antimalware|securityhealth|crowdstrike|sentinelone|eset(?![a-z0-9])|bitdefender|malwarebytes|sophos|mcafee)')
+    if(($claim.Kind -eq 'Security' -and $claim.Proven) -or ($saysSecurity -and -not $claimUnproven -and (-not $sigChecked -or $claim.SignedBy))){$scores.Security+=45;[void]$evidence.Add('Security software identity pattern')}
     if($lower -match '(?i)steam|epic|riot|ubisoft|battle\.net|xbox|roblox|bloxstrap|fishstrap|valorant|fortnite|minecraft|apex|overwatch|warframe|gta5'){$scores.Gaming+=35;[void]$evidence.Add('Gaming software identity pattern')}
     if($lower -match '(?i)onedrive|dropbox|googledrive|icloud|megasyn|teams|slack|discord|zoom|spotify|adobe|creative cloud'){$scores.Background+=25;[void]$evidence.Add('Background application identity pattern')}
 
@@ -957,6 +915,8 @@ function Get-YumResearchPlacement {
     if($baseName -match '(?i)\bdrivers?\b|chipset|firmware|\bphysx\b' -and $Publisher -match '(?i)nvidia|advanced micro devices|\bamd\b|intel|realtek|qualcomm|mediatek|broadcom|synaptics|elan|asus|dell|hp inc|lenovo|logitech|razer|corsair|dolby|dts|conexant|cirrus|microsoft'){
         $scores.Drivers=[math]::Max($scores.Drivers,[int]$scores.Application+10);[void]$evidence.Add('Hardware maker''s driver package')
     }
+    # Security software whose signature shows that it is what it says is security, however much app-style evidence it has.
+    if($claim.Kind -eq 'Security' -and $claim.Proven -and $claim.SignedBy){$scores.Security=[math]::Max($scores.Security,[int]$scores.Application+10)}
     $ordered=@($scores.GetEnumerator()|Sort-Object Value -Descending)
     $winner=$ordered[0].Key;$top=[int]$ordered[0].Value;$second=[int]$ordered[1].Value
     $confidence=[math]::Min(99,[math]::Max(0,50+$top-$second))
@@ -989,6 +949,11 @@ function Get-YumResearchPlacement {
     elseif($strongProof){$confidence=[math]::Min(89,$confidence+4)}
     else{$confidence=[math]::Min(69,$confidence)}
     if($top -lt 35){$winner='Unknown';$confidence=[math]::Min($confidence,45)}
+    if($claimUnproven){
+        [void]$evidence.Add([string]$claim.Text)
+        if(-not $claim.SignedBy){$winner='Unknown';$confidence=[math]::Min($confidence,45)}
+        elseif($winner -in @('Security','Drivers','System')){$winner='Application';$confidence=[math]::Min($confidence,69)}
+    }
 
     switch($winner){
         'Security' {$placement='Security';$action='Protect; never manage automatically'}
@@ -1127,7 +1092,6 @@ function Invoke-YumResearch {
     $script:YumResearchRegistryInventory=$null
     $script:YumResearchAppxInventory=$null
     $script:YumResearchServiceInventory=$null
-    $script:YumResearchWinGetInventory=$null
     $script:YumResearchSignatureCache=@{}; $script:YumResearchHashCache=@{}   # per run: an updated file is re-checked
     # Research is intentionally single-item sequential. This prevents concurrent evidence lookups, UI contention, and network bursts.
     $researchConcurrency=1 # hard safety contract: one research item at a time
@@ -1278,7 +1242,7 @@ function Invoke-YumResearch {
                 # Stage 1: local evidence is always attempted first.
                 $didResearch=$true
                 try{Write-YumLog ('RESEARCH EXECUTION: item {0}/{1} -> {2}' -f $queueIndex,$totalRecords,[string]$r.Name)}catch{}
-                Set-YumResearchStatus -Key $key -Name ([string]$r.Name) -Stage 'Researching Local' -Index $queueIndex -Total $totalRecords -Message 'Collecting Registry, signature, file metadata, and WinGet evidence.'
+                Set-YumResearchStatus -Key $key -Name ([string]$r.Name) -Stage 'Researching Local' -Index $queueIndex -Total $totalRecords -Message 'Collecting Registry, signature and file metadata evidence.'
                 if($forceResearch){try{Write-YumLog ('Review research started: {0}' -f [string]$r.Name)}catch{}}
                 $parentFolderEvidence=Get-YumResearchParentFolderEvidence -Path ([string]$r.Path)
                 $effectivePublisher=[string]$r.Publisher
@@ -1296,8 +1260,7 @@ function Invoke-YumResearch {
                 $registry=@(Get-YumInstalledSoftwareResearch -Name ([string]$r.Name) -Publisher $effectivePublisher -Path ([string]$r.Path))
                 if($knownLabel -and $lookupName -ne [string]$r.Name){ $registry=@(@($registry)+@(Get-YumInstalledSoftwareResearch -Name $lookupName -Publisher $effectivePublisher -Path ([string]$r.Path)) | Sort-Object Score -Descending | Select-Object -First 8) }
                 $appx=@(Get-YumAppxResearch -Name ([string]$r.Name) -Publisher $effectivePublisher -Path ([string]$r.Path))
-                $winget=Get-YumWinGetResearch -Name ([string]$r.Name) -Publisher $effectivePublisher
-                if($knownLabel -and $lookupName -ne [string]$r.Name){ try{ $w2=Get-YumWinGetResearch -Name $lookupName -Publisher $effectivePublisher; if($null -ne $w2 -and ($null -eq $winget -or [int]$w2.MatchScore -gt [int]$winget.MatchScore)){ $winget=$w2 } }catch{} }
+                $winget=$null   # 5.29.3 (D-046): identifying programs never uses winget; it contacts Microsoft's servers when it lists programs
                 $services=@(Get-YumServiceResearch -Name ([string]$r.Name) -Path ([string]$r.Path))
                 $signature=$signatureForKey
                 $fileEvidence=$fileEvidenceForKey
@@ -1472,6 +1435,13 @@ function Invoke-YumResearch {
                 if($null -ne $cached){$placement=$cached}
                 else{$placement=Get-YumResearchPlacement -Name ([string]$r.Name) -Path ([string]$r.Path) -Publisher ([string]$r.Publisher) -Product '' -Signature '' -AppxEvidence @() -Category ([string]$r.Category) -Risk ([string]$r.Risk) -Reason ([string]$r.Reason)}
             }
+            $placement=Limit-YumOwnWordPlacement -Record $r -Placement $placement   # Q-095: an entry any program can write
+            # 5.29.3 (QA): what the scan protects stays protected, unless the program isn't what it says it is.
+            $says=if($null -ne $fileEvidenceForKey -and [string]$fileEvidenceForKey.Company){[string]$fileEvidenceForKey.Company}else{[string]$r.Publisher}
+            if(-not $manual -and (Test-YumScannedPartHolds -Record $r -Company $says -Signature $(if($null -ne $signatureForKey){[string]$signatureForKey.Status}else{''}) -Signer $(if($null -ne $signatureForKey){[string]$signatureForKey.Signer}else{''}))){
+                $placement=Get-YumScannedPartPlacement -Record $r -Placement $placement
+                if(-not $researchErrorState){ $finalResearchStatus='Organized'; $researchTerminal=$true }
+            }
 
             foreach($p in @('Placement','ActionLane','ResearchReason')){
                 if($null -ne $placement.PSObject.Properties[$p]){$r|Add-Member -NotePropertyName $p -NotePropertyValue ([string]$placement.$p) -Force}
@@ -1531,6 +1501,7 @@ function Invoke-YumResearch {
                 }
                 $r|Add-Member -NotePropertyName Category -NotePropertyValue $resolvedCategory -Force
             }
+            Set-YumMicrosoftSigned -Record $r; Limit-YumMicrosoftAdvice -Record $r   # Q-141
             # Publish the single authoritative research state to the record before persistence/UI merge.
             if($null -eq $finalResearchStatus){ $finalResearchStatus=if($null -ne $r.PSObject.Properties['ResearchStatus'] -and [string]$r.ResearchStatus){[string]$r.ResearchStatus}else{'Not Researched'}; $researchTerminal=($finalResearchStatus -in @('Organized','Unknown','Research Error')) }
             $r|Add-Member -NotePropertyName ResearchComplete -NotePropertyValue ([bool]$researchTerminal) -Force

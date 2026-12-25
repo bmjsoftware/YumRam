@@ -25,7 +25,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Updates" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="Programs, drivers and firmware with a newer version, in one list. Old versions are how most attacks get in, and new drivers fix crashes and add performance. Nothing is installed until you press a button.&#10;&#10;Update ready a newer version is waiting&#10;Recent / Up to date&#10;Check maker older - see the maker's page" ToolTipService.ShowDuration="60000"><Run Text="Programs, drivers and firmware with a newer version."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" MaxWidth="820" HorizontalAlignment="Left" ToolTip="Programs, drivers and firmware with a newer version, in one list. New versions often fix security holes, and new drivers fix crashes and add performance. None of them is installed until you press a button, unless you turn on &quot;Update automatically while I'm away&quot;.&#10;&#10;Update ready a newer version is waiting&#10;Recent / Up to date&#10;Check maker older - see the maker's page" ToolTipService.ShowDuration="60000"><Run Text="Programs, drivers and firmware with a newer version."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 
@@ -53,6 +53,7 @@
           <Button x:Name="UpdateAll" DockPanel.Dock="Right" Content="Update all programs" Style="{StaticResource GhostButton}" ToolTip="Update every program in the list, one after another, quietly (winget)."/>
           <TextBlock x:Name="ListTitle" Text="Updates waiting" Style="{StaticResource StatLabel}" VerticalAlignment="Center" TextWrapping="Wrap"/>
         </DockPanel>
+        <TextBlock x:Name="AutoNote" DockPanel.Dock="Bottom" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="14,0,14,10" Visibility="Collapsed"/>
         <!-- 5.28.4 (GitHub #19): automatic updates (off unless you turn them on) and a program list for a new PC. -->
         <WrapPanel DockPanel.Dock="Bottom" Margin="14,6,10,10">
           <CheckBox x:Name="AutoUpdate" Content="Update automatically while I'm away" VerticalAlignment="Center" Margin="0,0,16,4" ToolTip="Off unless you turn it on. Only programs you have updated with YUMRAM before, from the same source and publisher, not on hold and not open - and only while you are away from the PC, on mains power, not during a game. Anything new waits for you."/>

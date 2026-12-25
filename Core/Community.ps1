@@ -112,6 +112,20 @@ function Test-YumGamesShareListAgreed {
     return ($v -ge $script:YumGamesShareListVersion)
 }
 
+function Test-YumFirstSendNoticeWaiting {
+    # Q-019 (CEO, 22 Dec 2026): from 5.29.3 on games are noticed with Automatic care off too. Someone who said yes earlier but
+    # from whose PC no game was ever sent sees once what is sent, with "Stop sharing", before the first game goes out. A yes
+    # given in 5.29.3 or later showed all of it already (Set-YumCommunityChoice marks that).
+    try{
+        $c=$script:Yum.Config; $cfg=Get-YumCommunityConfig
+        if(-not [bool]$cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return $false }
+        $seen=$false; try{ $seen=[bool]$c['CommunityFirstSendNotice'] }catch{}
+        $sent=''; try{ $sent=[string]$c['CommunityGamesSentThrough'] }catch{}
+        $what=''; try{ $what=[string]$c['CommunityLastSharedWhat'] }catch{}
+        return (-not $seen -and [string]::IsNullOrWhiteSpace($sent) -and $what -notlike 'games*')
+    }catch{ return $true }   # not sure: no game is sent
+}
+
 function Get-YumGamesShareSince {
     # Games started at or before this are never sent: those already sent (CommunityGamesSentThrough) and - 5.28.9 - those
     # played before sharing was last turned off (CommunityShareFrom: turning it off drops what was not sent yet).
@@ -190,6 +204,7 @@ function Test-YumGameSessionShareable {
     # Local field) only when its name is a game YUMRAM knows - older copies also named games after any "Games" folder.
     param($Session)
     if($null -eq $Session){ return $false }
+    if(Test-YumNotGame -Name ([string]$Session.Name)){ return $false }   # 5.29.3: "This isn't a game"
     if(Test-YumHasField $Session 'Local'){ return (-not [bool]$Session.Local) }
     return (Test-YumKnownGameName ([string]$Session.Name))
 }
@@ -292,6 +307,50 @@ function ConvertTo-YumGamesOldList {
     }
     return $out
 }
+function Get-YumGameWaitCode {
+    # 5.29.3 (Q-014): why the newest game played on this PC has not been shared, as one word; '' when it was shared or there
+    # is nothing to say. Only reads what is on this PC. Returns @{Code;Name}. The words for it: Get-YumGameWaitText.
+    # -Session / -Now: tests.
+    param($Session=$null,[datetime]$Now=[datetime]::UtcNow)
+    $none=[pscustomobject]@{Code='';Name=''}
+    try{
+        $cfg=Get-YumCommunityConfig; if(-not [bool]$cfg.ShareResults -or $cfg.Endpoint -notmatch '^https://'){ return $none }   # the switch above says it
+        if($null -eq $Session){ $Session=Get-YumLastGameSession }
+        if($null -eq $Session){ return $none }
+        $name=[string]$Session.Name; $mk={ param($c) [pscustomobject]@{Code=$c;Name=$name} }
+        $started=[datetime]::Parse([string]$Session.Started,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+        $at={ param($k) $v=''; try{ $v=[string]$script:Yum.Config[$k] }catch{}; if($v){ try{ return [datetime]::Parse($v,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }catch{} }; return [datetime]::MinValue }
+        if($started -le (& $at 'CommunityGamesSentThrough')){ return $none }
+        if($started -le (& $at 'CommunityShareFrom')){ return (& $mk 'before') }
+        if([double]$Session.Minutes -lt 1){ return (& $mk 'short') }
+        if(-not (Test-YumGameSessionShareable $Session)){ return (& $mk 'unknown') }
+        if(Test-YumNameHasPersonal -Name $name){ return (& $mk 'personal') }
+        if(Test-YumFirstSendNoticeWaiting){ return (& $mk 'notice') }
+        $sent=0; try{ if([string]$script:Yum.Config['CommunitySendDay'] -eq $Now.ToString('yyyy-MM-dd')){ $sent=[int]$script:Yum.Config['CommunitySendCount'] } }catch{}
+        if($sent -ge $script:YumCommunityDailySends){ return (& $mk 'daily') }
+        $last=& $at 'CommunityLastGamesSendAt'
+        if($Now -lt $last.AddMinutes($script:YumCommunityMinGapMinutes) -and $Now -ge $last.AddMinutes(-1)){ return (& $mk 'gap') }
+        return (& $mk 'next')
+    }catch{ return $none }
+}
+
+function Get-YumGameWaitText {
+    # The sentence for Get-YumGameWaitCode, in plain words. '' for nothing to say. Pure.
+    param([string]$Code,[string]$Name='')
+    $g=$(if([string]::IsNullOrWhiteSpace($Name)){ 'Your last game' }else{ '"{0}"' -f $Name })
+    switch($Code){
+        'before'   { return ('{0} isn''t shared, because you played it before you turned sharing on.' -f $g) }
+        'short'    { return ('{0} isn''t shared, because it ran for less than a minute.' -f $g) }
+        'unknown'  { return ('{0} stays on this PC. YUMRAM only shares games it knows by name or finds in a game store''s library, so that a private folder name is never sent.' -f $g) }
+        'personal' { return 'Your last game stays on this PC, because its name contains your Windows or PC name.' }
+        'notice'   { return '' }   # the line above already says it
+        'next'     { return '' }   # it goes out within a minute, or the failed try is named above
+        'daily'    { return ('{0} waits, because YUMRAM sends at most {1} times a day. From tomorrow on it goes out after your next game or when YUMRAM starts.' -f $g,$script:YumCommunityDailySends) }
+        'gap'      { return ('{0} goes out by itself in a few minutes.' -f $g) }
+    }
+    return ''
+}
+
 function Select-YumGameSessionsToSend {
     # 5.29.0 (QA, #103): what one send carries - the OLDEST game sessions whose result fits the results server (at most
     # 40 games and $script:YumCommunityMaxBytes as sent). Before, a heavy player could be over the limit and refused on

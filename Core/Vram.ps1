@@ -48,7 +48,7 @@ function Start-YumVramSampler {
                         if($v -lt 20MB){continue}
                         if([string]$k -notmatch '^pid_(\d+)_(luid_0x[0-9a-f]+_0x[0-9a-f]+)'){continue}
                         $procId=[int]$Matches[1]; $luid=$Matches[2].ToLowerInvariant()
-                        if(-not $names.ContainsKey($procId)){ $n='';$p='';try{ $pr=[Diagnostics.Process]::GetProcessById($procId); $n=$pr.ProcessName; try{$p=$pr.MainModule.FileName}catch{} }catch{}; $names[$procId]=@($n,$p) }
+                        if(-not $names.ContainsKey($procId)){ $n='';$p='';try{ $pr=[Diagnostics.Process]::GetProcessById($procId); $n=$pr.ProcessName; try{$p=[string][YumRamProcActivity]::ImagePath($procId)}catch{} }catch{}; $names[$procId]=@($n,$p) }
                         [void]$rows.Add([pscustomobject]@{Pid=$procId;Name=[string]$names[$procId][0];Path=[string]$names[$procId][1];Luid=$luid;MB=[math]::Round($v/1MB)})
                     }
                     $S.Users=@($rows | Sort-Object MB -Descending); $S.Updated=Get-Date; $S.Error=''
@@ -113,6 +113,23 @@ function Get-YumGpuUndoStore {
 
 function Test-YumHybridGraphics { return (@(Get-YumGpuAdapters).Count -ge 2) }
 
+function Get-YumGpuUndoKey {
+    # Under which path did YUMRAM note this program? Until 5.29.2 that was the path it was started with, now it is where its file
+    # really lies. Through a linked folder these differ, and "Undo" would be gone. Same name, size and both times = the same file.
+    param([string]$ExePath)
+    $store=Get-YumGpuUndoStore; if(-not $store.Count -or [string]::IsNullOrWhiteSpace($ExePath)){ return '' }
+    foreach($k in $store.Keys){ if($k -ieq $ExePath){ return [string]$k } }
+    try{
+        $leaf=[IO.Path]::GetFileName($ExePath); $me=$null
+        foreach($k in $store.Keys){
+            if([IO.Path]::GetFileName([string]$k) -ine $leaf){ continue }
+            if($null -eq $me){ $me=New-Object IO.FileInfo($ExePath); if(-not $me.Exists){ return '' } }
+            $f=New-Object IO.FileInfo([string]$k)
+            if($f.Exists -and $f.Length -eq $me.Length -and $f.CreationTimeUtc -eq $me.CreationTimeUtc -and $f.LastWriteTimeUtc -eq $me.LastWriteTimeUtc){ return [string]$k }
+        }
+    }catch{}
+    return ''
+}
 function Get-YumGpuPreference {
     # Windows' per-app graphics choice for an .exe: Default / PowerSaving / HighPerformance.
     param([string]$ExePath)
@@ -126,7 +143,7 @@ function Set-YumGpuPreference {
     if([string]::IsNullOrWhiteSpace($ExePath) -or -not (Test-Path -LiteralPath $ExePath -PathType Leaf)){ return [pscustomobject]@{Success=$false;Reason='The program''s file was not found.'} }
     try{
         if(-not (Test-Path -LiteralPath $script:YumGpuPrefKey)){ New-Item -Path $script:YumGpuPrefKey -Force | Out-Null }
-        $undoStore=Get-YumGpuUndoStore
+        $undoStore=Get-YumGpuUndoStore; if($Undo){ $as=Get-YumGpuUndoKey -ExePath $ExePath; if($as){ $ExePath=$as } }
         $old=$null; try{ $old=[string](Get-ItemProperty -LiteralPath $script:YumGpuPrefKey -Name $ExePath -ErrorAction Stop).$ExePath }catch{}
         if($Undo){
             if(-not $undoStore.Contains($ExePath)){ return [pscustomobject]@{Success=$false;Reason='YUMRAM did not change this program.'} }
@@ -148,7 +165,7 @@ function Set-YumGpuPreference {
 
 function Test-YumGpuPreferenceChangedByYumram {
     param([string]$ExePath)
-    return (Get-YumGpuUndoStore).Contains($ExePath)
+    return [bool](Get-YumGpuUndoKey -ExePath $ExePath)
 }
 
 function Get-YumVramAdvice {

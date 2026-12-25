@@ -8,6 +8,16 @@ function Get-YumInstallRoot {
     if(-not $r){ try{ $r=[string]$script:Yum.Root }catch{} }
     return $r
 }
+function Test-YumOwnExeMissing {
+    # 5.29.3 (D-048, D-065): $true when YUMRAM.exe is gone from YUMRAM's own folder. The YUMRAM that is open doesn't need it
+    # (it runs through Windows PowerShell), but its icons do: once closed, it can't be opened from them. $false also when
+    # there is no answer: the folder can't be reached, or it is a copy of the source code, which has no YUMRAM.exe.
+    param([string]$Root=(Get-YumInstallRoot))
+    try{
+        if(-not $Root -or [IO.File]::Exists((Join-Path $Root 'YUMRAM.exe'))){ return $false }
+        return ([IO.File]::Exists((Join-Path $Root 'App\YUMRAM.ps1')) -and -not [IO.File]::Exists((Join-Path $Root 'Launcher\YumramLauncher.cs')))
+    }catch{ return $false }
+}
 function Get-YumLogPath {
     try {
         if ($null -eq $script:Yum) { return $null }

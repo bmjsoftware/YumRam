@@ -32,6 +32,7 @@ namespace YumScan
         public string ExePath = ""; public bool Paused; public string How = "";
         public long StartTime;                     // 5.28.4 (#18): process creation time (FILETIME) - identity with Pid
         public bool Restored;                      // 5.28.8: still paused from earlier (YUMRAM closed or the guard was off) - asked again
+        public string[] Others = new string[0];    // 5.29.3: other programs that had one of the files open and weren't paused
         public string SuspectName = "", SuspectPath = "";   // busiest writer when nobody held the file: named, NOT paused
         public string ExeSha256 = "", ExeFileId = "";   // 5.28.4 (#18): the program file as it was at the alarm - End quarantines only that file
     }
@@ -61,7 +62,12 @@ namespace YumScan
         readonly object gate = new object();
         readonly Dictionary<string, Queue<KeyValuePair<DateTime, string>>> renames = new Dictionary<string, Queue<KeyValuePair<DateTime, string>>>(StringComparer.OrdinalIgnoreCase);
         DateTime lastIncident = DateTime.MinValue;
-        int busy;
+        int busy; bool dropNoted;
+        // 5.29.3: a decoy that can't be put back yet (a paused program still has it open) stays as it was changed. The alarm about
+        // it has been raised: the same state is not a new alarm. Per decoy, what it held when its alarm was raised; and the
+        // programs an alarm named in the last 20 seconds. Both under lock (alarmed).
+        readonly Dictionary<string, string> alarmed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, DateTime> named = new Dictionary<string, DateTime>();
         Semaphore mutex; bool ownsMutex;   // a semaphore, not a mutex: a mutex lets the same thread in twice
         readonly int self = Process.GetCurrentProcess().Id;
 
@@ -115,9 +121,66 @@ namespace YumScan
                 if (!System.IO.File.Exists(p)) return;   // deleted: OnDeleted puts it back
                 int r = ReadDecoy(p);
                 if (r == 1) return;
-                if (r == 0) { Raise("changed a protected decoy file", p, null); return; }
+                if (r == 0) { if (!KnownChange(p)) Raise("changed a protected decoy file", p, null); return; }
             }
-            Raise("locked a protected decoy file", p, null);
+            if (!KnownChange(p)) Raise("locked a protected decoy file", p, null);
+        }
+
+        // What a decoy holds now: its length and a checksum, "locked" when nobody else may read it, "" when it is gone.
+        static string DecoyState(string path)
+        {
+            try
+            {
+                if (!System.IO.File.Exists(path)) return "";
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                {
+                    long len = fs.Length, left = Math.Min(len, 8L * 1024 * 1024); var buf = new byte[65536]; int n;
+                    while (left > 0 && (n = fs.Read(buf, 0, (int)Math.Min((long)buf.Length, left))) > 0) { sha.TransformBlock(buf, 0, n, null, 0); left -= n; }
+                    sha.TransformFinalBlock(buf, 0, 0);
+                    return len + ":" + BitConverter.ToString(sha.Hash);
+                }
+            }
+            catch (FileNotFoundException) { return ""; }
+            catch (IOException) { return "locked"; }
+            catch { return "?"; }
+        }
+
+        // A program that has the file open, may be paused, isn't paused yet and wasn't named by an alarm in the last 20 seconds.
+        bool Fresh(KeyValuePair<int, long> h)
+        {
+            if (!Eligible(h.Key) || HasLease(h.Key, h.Value)) return false;
+            DateTime t; lock (alarmed) { return !(named.TryGetValue(h.Key + "|" + h.Value, out t) && (DateTime.UtcNow - t).TotalSeconds < 20); }
+        }
+        bool FreshHolder(string[] files) { foreach (var h in Holders(files)) if (Fresh(h)) return true; return false; }
+
+        // True when this decoy is exactly as it was when its alarm was raised. One that can't be read counts as the same only
+        // while no program that isn't paused has it open.
+        bool KnownChange(string d)
+        {
+            string was; lock (alarmed) { if (!alarmed.TryGetValue(d, out was)) return false; }
+            string now = DecoyState(d);
+            if (now != was) return false;
+            return now.IndexOf(':') > 0 || !FreshHolder(new[] { d });
+        }
+
+        // Put back when it is free; once it is whole again, a later change is a new alarm whatever it holds.
+        void PutBack(string d)
+        {
+            PlaceDecoy(d);
+            bool any; lock (alarmed) any = alarmed.ContainsKey(d);
+            if (any && ReadDecoy(d) == 1) lock (alarmed) alarmed.Remove(d);
+        }
+
+        // After an alarm: every decoy that is still changed and has no program left to pause belongs to this alarm.
+        void NoteAlarmed()
+        {
+            foreach (string d in Decoys.ToArray())
+            {
+                string s = "";
+                if (ReadDecoy(d) != 1 && System.IO.File.Exists(d) && !FreshHolder(new[] { d })) s = DecoyState(d);
+                lock (alarmed) { if (s == "") alarmed.Remove(d); else alarmed[d] = s; }
+            }
         }
 
         // 5.28.3 (seen on the user's desktop with 'show hidden files' on): hidden AND system, so they stay out of sight unless
@@ -255,8 +318,10 @@ namespace YumScan
             foreach (string d in Decoys.ToArray())
             {
                 int r = ReadDecoy(d);
-                if (r == 0 && System.IO.File.Exists(d)) { Raise("changed a protected decoy file", d, null); return; }
-                if (r == -1) { CheckDecoy(d); return; }
+                if (r == 1) { lock (alarmed) alarmed.Remove(d); continue; }
+                // 5.29.3: still as it was when its alarm was raised (the paused program has it open): tried again, no new alarm.
+                if (r == 0 && System.IO.File.Exists(d)) { if (KnownChange(d)) { PutBack(d); continue; } Raise("changed a protected decoy file", d, null); return; }
+                if (r == -1) { if (KnownChange(d)) continue; CheckDecoy(d); return; }
                 if (r == 0)
                 {
                     string renamed = null;
@@ -299,7 +364,7 @@ namespace YumScan
         {
             if (!decoySet.Contains(e.FullPath)) return;
             string p = e.FullPath;
-            ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(3000); PlaceDecoy(p); Interlocked.Increment(ref DecoyRestores); });   // not an alarm: it comes back
+            ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(3000); PutBack(p); Interlocked.Increment(ref DecoyRestores); });   // not an alarm: it comes back
         }
 
         static bool TempLike(string path)
@@ -339,14 +404,30 @@ namespace YumScan
             try
             {
                 // One alarm per attack, not one per file; meanwhile the decoys are put back as soon as they are free.
-                if ((DateTime.UtcNow - lastIncident).TotalSeconds < 20) { foreach (string d in Decoys) PlaceDecoy(d); return; }
+                // 5.29.3: a program that has one of these files open and isn't paused yet is paused within those 20 seconds too.
+                if ((DateTime.UtcNow - lastIncident).TotalSeconds < 20 && !FreshHolder(evidence))
+                {
+                    if (!dropNoted) { dropNoted = true; Notes.Enqueue("Ransomware guard: files changed again within 20 seconds of the last alarm (something " + reason + ")."); }
+                    foreach (string d in Decoys) PutBack(d); return;
+                }
+                dropNoted = false;
                 var inc = new RansomIncident(); inc.Time = DateTime.Now; inc.Reason = reason; inc.File = file;
                 // Only a program Windows says holds one of these files is paused (Restart Manager gives its ID and start time).
-                foreach (var h in Holders(evidence))
+                // 5.29.3: one that is paused already keeps its file open and isn't the one changing it now - it is passed over. The
+                // others that had the file open are named: the one that was paused may only have been reading it.
+                var others = new List<string>();
+                var holders = Holders(evidence);
+                // One that no alarm has named in the last 20 seconds comes first, so a program that couldn't be paused doesn't
+                // stand in front of the next one.
+                foreach (var h in holders) { if (Fresh(h)) { inc.Pid = h.Key; inc.StartTime = h.Value; inc.How = "had the file open"; break; } }
+                foreach (var h in holders)
                 {
-                    if (!Eligible(h.Key)) continue;
-                    inc.Pid = h.Key; inc.StartTime = h.Value; inc.How = "had the file open"; break;
+                    if (!Eligible(h.Key) || HasLease(h.Key, h.Value) || (h.Key == inc.Pid && h.Value == inc.StartTime)) continue;
+                    if (inc.Pid == 0) { inc.Pid = h.Key; inc.StartTime = h.Value; inc.How = "had the file open"; continue; }
+                    string on = Path.GetFileName(ImagePath(h.Key)); if (string.IsNullOrEmpty(on)) on = "PID " + h.Key;
+                    if (!others.Contains(on)) others.Add(on);
                 }
+                inc.Others = others.ToArray();
                 if (inc.Pid != 0)
                 {
                     inc.ExePath = ImagePath(inc.Pid); inc.Name = Path.GetFileName(inc.ExePath);
@@ -354,16 +435,17 @@ namespace YumScan
                     inc.Paused = SuspendLeased(inc.Pid, inc.StartTime);
                     ExeIdentity(inc.ExePath, out inc.ExeSha256, out inc.ExeFileId);   // after the pause: stop it first, then record which file it is
                     if (inc.Paused) RememberLease(inc);   // so a later start can still ask, with the same file identity
+                    lock (alarmed) named[inc.Pid + "|" + inc.StartTime] = DateTime.UtcNow;
                 }
-                else
+                // The busiest writer is only a suspect (it may be a backup or a game update). With a paused program: who goes on writing.
                 {
-                    // Nobody held the files: the busiest writer is only a suspect (it may be a backup or a game update).
                     int b = BusiestWriter();
-                    if (b != 0) { inc.SuspectPath = ImagePath(b); inc.SuspectName = Path.GetFileName(inc.SuspectPath); if (string.IsNullOrEmpty(inc.SuspectName)) inc.SuspectName = "PID " + b; }
+                    if (b != 0 && b != inc.Pid) { inc.SuspectPath = ImagePath(b); inc.SuspectName = Path.GetFileName(inc.SuspectPath); if (string.IsNullOrEmpty(inc.SuspectName)) inc.SuspectName = "PID " + b; }
                 }
                 lastIncident = DateTime.UtcNow; Interlocked.Increment(ref IncidentCount);
                 Incidents.Enqueue(inc);
-                foreach (string d in Decoys) PlaceDecoy(d);   // ready for the next one
+                foreach (string d in Decoys) PutBack(d);   // ready for the next one
+                NoteAlarmed();
             }
             catch { }
             finally { Interlocked.Exchange(ref busy, 0); }

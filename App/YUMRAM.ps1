@@ -37,6 +37,9 @@ try { $entry=('[{0}] YUMRAM launcher process started.' -f (Get-Date -Format 'yyy
 try {
     Add-Content -LiteralPath $log -Value ('[{0}] Bootstrap loading.' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff')) -Encoding UTF8
     . (Join-Path $root 'App\Bootstrap.ps1')
+    # 5.29.3 (line 255): a YUMRAM that asked Windows for administrator rights starts this one with one extra word. It is read
+    # here and kept for this start only, so YUMRAM asks Windows once and not again and again.
+    try{ $script:Yum['AskedForRights']=[bool](@($args) -contains '-AskedForRights') }catch{}
     Add-Content -LiteralPath $log -Value ('[{0}] Bootstrap loaded.' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff')) -Encoding UTF8
 } catch {
     try { Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff') + ' BOOTSTRAP ERROR: ' + $_.Exception.ToString()) -Encoding UTF8 } catch {}

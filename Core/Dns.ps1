@@ -11,7 +11,7 @@ $script:YumDnsChoices=@(
     [pscustomobject]@{Name='Cloudflare (blocks malware)';Primary='1.1.1.2';Secondary='1.0.0.2';Blocks='malware';Note='Cloudflare that also refuses to look up known malware and phishing sites.'}
     [pscustomobject]@{Name='Quad9 (blocks malware)';Primary='9.9.9.9';Secondary='149.112.112.112';Blocks='malware';Note='Swiss non-profit; blocks known malware and phishing sites; does not keep your address.'}
     [pscustomobject]@{Name='Google';Primary='8.8.8.8';Secondary='8.8.4.4';Blocks='';Note='Fast and reliable; Google keeps short-term logs.'}
-    [pscustomobject]@{Name='AdGuard (blocks ads)';Primary='94.140.14.14';Secondary='94.140.15.15';Blocks='ads';Note='Blocks ads and trackers in every app and browser; some sites may break.'}
+    [pscustomobject]@{Name='AdGuard (blocks ads)';Primary='94.140.14.14';Secondary='94.140.15.15';Blocks='ads';Note='Blocks known ad and tracking sites; some ads still show, and some sites may break.'}
 )
 $script:YumDnsTestNames=@('google.com','youtube.com','microsoft.com','amazon.com','wikipedia.org','reddit.com','discord.com','steampowered.com','netflix.com','github.com')
 
@@ -28,7 +28,7 @@ function Get-YumDnsAdapter {
             $servers=@((Get-DnsClientServerAddress -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses | Where-Object { $_ })
             $static=$false
             try{ $k="HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($a.InterfaceGuid)"; $ns=[string](Get-ItemProperty -LiteralPath $k -ErrorAction Stop).NameServer; $static=-not [string]::IsNullOrWhiteSpace($ns) }catch{}
-            return [pscustomobject]@{Index=[int]$r.InterfaceIndex;Alias=[string]$a.Name;Description=[string]$a.InterfaceDescription;Servers=$servers;Static=$static}
+            return [pscustomobject]@{Index=[int]$r.InterfaceIndex;Alias=[string]$a.Name;Guid=[string]$a.InterfaceGuid;Description=[string]$a.InterfaceDescription;Servers=$servers;Static=$static}
         }
     }catch{}
     return $null
@@ -67,6 +67,7 @@ function Get-YumDnsBenchmark {
 }
 
 function Get-YumDnsUndoPath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'dns-undo.json') }
+function Get-YumDnsUndoMorePath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'dns-undo-more.json') }
 
 
 
@@ -81,23 +82,105 @@ function Start-YumDnsChange {
 
 function Save-YumDnsUndo {
     # What the adapter had before YUMRAM's first change (kept until Undo).
+    # 5.29.3 (Q-048): one record per adapter. Only the first adapter was noted before, so after a change on Wi-Fi and one on
+    # the cable, Undo put back Wi-Fi only.
     # 5.28.5: returns $true only when this call made the record, so a failed change removes only a record it made itself -
     # never the original one from an earlier change (Undo could not restore your own DNS after a declined second change).
     param($Adapter)
-    try{ $p=Get-YumDnsUndoPath; if([IO.File]::Exists($p)){ return $false }; ([pscustomobject]@{Index=$Adapter.Index;Alias=$Adapter.Alias;Static=[bool]$Adapter.Static;Servers=@($Adapter.Servers);Saved=(Get-Date).ToString('o')} | ConvertTo-Json) | Set-Content -LiteralPath $p -Encoding UTF8; return $true }catch{ return $false }
+    try{
+        if($null -ne (Get-YumDnsUndo -Adapter $Adapter -Exact)){ return $false }
+        $guid=''; if($Adapter.PSObject.Properties['Guid']){ $guid=[string]$Adapter.Guid }
+        $new=[pscustomobject]@{Index=$Adapter.Index;Alias=$Adapter.Alias;Guid=$guid;Static=[bool]$Adapter.Static;Servers=@($Adapter.Servers);Saved=(Get-Date).ToString('o')}
+        Save-YumDnsUndoList -Records @(@(Get-YumDnsUndoList)+$new)
+        return $true
+    }catch{ return $false }
 }
-function Get-YumDnsUndo { try{ $p=Get-YumDnsUndoPath; if([IO.File]::Exists($p)){ return (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json) } }catch{}; return $null }
-function Clear-YumDnsUndo { try{ Remove-Item -LiteralPath (Get-YumDnsUndoPath) -Force -ErrorAction SilentlyContinue }catch{} }
+function Save-YumDnsUndoList {
+    # The oldest record stays alone in dns-undo.json, as before 5.29.3: after "Go back to version ..." the older YUMRAM can
+    # still undo it (a list there gave it two adapter numbers, and its Undo did nothing). The others are in a file of their own,
+    # which an older YUMRAM leaves alone. Throws when a file can't be written.
+    param([object[]]$Records)
+    $all=@($Records | Where-Object { $null -ne $_ }); $first=Get-YumDnsUndoPath; $more=Get-YumDnsUndoMorePath
+    if($all.Count){ ConvertTo-Json -InputObject $all[0] -Depth 3 | Set-Content -LiteralPath $first -Encoding UTF8 -ErrorAction Stop }
+    elseif([IO.File]::Exists($first)){ [IO.File]::Delete($first) }
+    if($all.Count -gt 1){ ConvertTo-Json -InputObject @($all[1..($all.Count-1)]) -Depth 3 | Set-Content -LiteralPath $more -Encoding UTF8 -ErrorAction Stop }
+    elseif([IO.File]::Exists($more)){ [IO.File]::Delete($more) }
+}
+function Get-YumDnsUndoList {
+    # Oldest first: what an older YUMRAM noted after going back doesn't come before what was there at first.
+    $all=@()
+    foreach($p in (Get-YumDnsUndoPath),(Get-YumDnsUndoMorePath)){
+        try{ if([IO.File]::Exists($p)){ $all+=@((Get-Content -LiteralPath $p -Raw -ErrorAction Stop | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $null -ne $_ }) } }catch{}
+    }
+    return @($all | Sort-Object { $at=[datetimeoffset]::MinValue; if($_.PSObject.Properties['Saved']){ [void][datetimeoffset]::TryParse([string]$_.Saved,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$at) }; $at.UtcTicks })
+}
+function Test-YumDnsUndoFor {
+    # Is this record about this adapter? By Windows' own id for it; records from before 5.29.3 only have its name.
+    param($Record,$Adapter)
+    if($null -eq $Record -or $null -eq $Adapter){ return $false }
+    $a=''; if($Record.PSObject.Properties['Guid']){ $a=[string]$Record.Guid }; $b=''; if($Adapter.PSObject.Properties['Guid']){ $b=[string]$Adapter.Guid }
+    if($a -and $b){ return ($a -eq $b) }
+    return ([string]$Record.Alias -eq [string]$Adapter.Alias)
+}
+function Get-YumDnsUndo {
+    # The record for this adapter; without one the newest for another adapter (so every change can be undone, one after the
+    # other). -Exact: only this adapter's. $null when there is none.
+    param($Adapter=$null,[switch]$Exact)
+    $all=@(Get-YumDnsUndoList)
+    $own=@($all | Where-Object { Test-YumDnsUndoFor -Record $_ -Adapter $Adapter })
+    if($own.Count){ return $own[0] }
+    if($Exact -or -not $all.Count){ return $null }
+    return $all[-1]
+}
+function Test-YumDnsLeftByYumram {
+    # Does this adapter use exactly the two DNS servers of one of YUMRAM's choices, in that order? The choices are the same in every
+    # version so far. A server somebody set on their own is not enough (QA). -Servers is for tests (else what Windows has now).
+    param([string]$Guid,[string]$Servers)
+    try{
+        if(-not $PSBoundParameters.ContainsKey('Servers')){ $Servers=[string](Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{0}' -f $Guid) -ErrorAction Stop).NameServer }
+        $now=@($Servers -split '[,\s]+' | Where-Object { $_ }) -join ','
+        return (@($script:YumDnsChoices | Where-Object { ('{0},{1}' -f $_.Primary,$_.Secondary) -eq $now }).Count -gt 0)
+    }catch{ return $false }
+}
+function Get-YumDnsUndoIndex {
+    # The adapter's number in Windows now (it can change after a restart or when an adapter is plugged in again); 0 = not here.
+    param($Record)
+    try{
+        foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+            if(-not (Test-YumDnsUndoFor -Record $Record -Adapter ([pscustomobject]@{Guid=[string]$n.Id;Alias=[string]$n.Name}))){ continue }
+            return [int]$n.GetIPProperties().GetIPv4Properties().Index
+        }
+        # A record from before 5.29.3 has only the name and the number. After a rename the number still finds the adapter, but after a
+        # restart it can belong to another one. So it counts only while YUMRAM's own two servers are set there, and nothing else was
+        # noted for that adapter.
+        if([string]$Record.PSObject.Properties['Guid'] -eq '' -and [int]$Record.Index -gt 0){
+            foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+                $ix=0; try{ $ix=[int]$n.GetIPProperties().GetIPv4Properties().Index }catch{}
+                if($ix -ne [int]$Record.Index){ continue }
+                if($null -ne (Get-YumDnsUndo -Adapter ([pscustomobject]@{Guid=[string]$n.Id;Alias=[string]$n.Name}) -Exact)){ return 0 }
+                return $(if(Test-YumDnsLeftByYumram -Guid ([string]$n.Id)){ $ix }else{ 0 })
+            }
+        }
+    }catch{}
+    return 0
+}
+function Clear-YumDnsUndo {
+    # Forgets this adapter's record; the other adapters' stay.
+    param($Record)
+    try{
+        Save-YumDnsUndoList -Records @(Get-YumDnsUndoList | Where-Object { -not (Test-YumDnsUndoFor -Record $_ -Adapter $Record) })
+    }catch{}
+}
 
 function New-YumDnsRow {
     # The Security › Network line: before a test, after a test, and after a change.
     param($Bench=$null,$Adapter=$null)
-    $undo=Get-YumDnsUndo
     if($null -eq $Bench){
-        $ad=if($Adapter){$Adapter}else{Get-YumDnsAdapter}
+        $ad=if($Adapter){$Adapter}else{Get-YumDnsAdapter}; $undo=Get-YumDnsUndo -Adapter $ad
         $now=if($ad -and @($ad.Servers).Count){ ($ad.Servers -join ', ') }else{'unknown'}
         return New-YumSecurityRow -Area 'Network' -Name 'DNS speed: not tested yet' -State 'Info' -Text ('Your PC looks up websites with {0}{1}.' -f $now,$(if($ad -and -not $ad.Static){' (automatic, from your router)'}else{''})) -Advice 'Every new website starts with a DNS lookup. The test (about 10 seconds, nothing changes) compares your DNS with Cloudflare, Google, Quad9 and AdGuard - some of them also block malware or ads.' -Action 'dnstest' -ActionText 'Test DNS speed' -Data ([pscustomobject]@{Undo=$undo}) -StateText 'Not tested'
     }
+    $undo=$null; if($Bench.PSObject.Properties['Adapter']){ $undo=Get-YumDnsUndo -Adapter $Bench.Adapter }else{ $undo=Get-YumDnsUndo }
     $res=@($Bench.Results | Where-Object { [int]$_.Ms -ge 0 })
     $cur=$res | Where-Object { $_.Current } | Select-Object -First 1
     $best=$res | Select-Object -First 1
@@ -105,7 +188,7 @@ function New-YumDnsRow {
     $list=(@($Bench.Results | ForEach-Object { '{0} - {1}' -f $_.Name,$(if([int]$_.Ms -lt 0){'no answer'}else{'{0} ms' -f $_.Ms}) }) -join "`n")
     $vpnNote=if($Bench.Vpn){"`n`nA VPN is connected: while it is on, the VPN answers your lookups (that is good for privacy). A change here applies to {0} - used whenever the VPN is off." -f $(if($Bench.Adapter){$Bench.Adapter.Alias}else{'your network'})}else{''}
     if($null -eq $cur -or $null -eq $best){
-        return New-YumSecurityRow -Area 'Network' -Name 'DNS speed: could not test' -State 'Info' -Text 'Your DNS did not answer the test lookups (offline, or a firewall blocks direct lookups).' -Advice ($list+$vpnNote) -Action 'dnstest' -ActionText 'Test again' -Data ([pscustomobject]@{Bench=$Bench;Undo=$undo})
+        return New-YumSecurityRow -NotMade -Area 'Network' -Name 'DNS speed: could not test' -State 'Info' -Text 'Your DNS did not answer the test lookups (offline, or a firewall blocks direct lookups).' -Advice ($list+$vpnNote) -Action 'dnstest' -ActionText 'Test again' -Data ([pscustomobject]@{Bench=$Bench;Undo=$undo})
     }
     $faster=(-not $best.Current) -and ([int]$cur.Ms -ge 1.25*[int]$best.Ms) -and (([int]$cur.Ms-[int]$best.Ms) -ge 15)
     $name=if($faster){ 'DNS: {0} answers in {1} ms - {2} takes {3} ms' -f $cur.Name,$cur.Ms,$best.Name,$best.Ms }else{ 'DNS is fast: {0} answers in {1} ms' -f $cur.Name,$cur.Ms }
@@ -119,7 +202,7 @@ function New-YumDnsRow {
 
 # ------------------------------------------------------------------ 5.28.4: ad and tracker blocking (hosts file)
 # AdGuard, Wise Care 365's privacy tools and hosts-file blockers (HostsMan, StevenBlack) block ads and trackers for
-# every browser and app by sending their sites nowhere. YUMRAM uses two compact, hand-checked lists (Peter Lowe's and
+# the whole PC by sending their sites nowhere. YUMRAM uses two compact, hand-checked lists (Peter Lowe's and
 # AdAway, about 10,000 sites in ~300 KB; very large lists slow down Windows' DNS Client service). Writing the hosts
 # file needs administrator rights: Core\Admin\SystemAdmin.ps1 (Hosts) downloads and checks the lists itself.
 $script:YumHostsBlockStart='# >>> YUMRAM ad and tracker blocking - start'
@@ -153,16 +236,16 @@ function Start-YumHostsBlockChange {
 function New-YumHostsBlockRow {
     # The VPN page's Network line.
     param($Status=(Get-YumHostsBlockState))
-    $how=('How it works: YUMRAM adds about 10,000 known ad and tracking sites to Windows'' hosts file and sends them nowhere (0.0.0.0) - in every browser and app, no extension needed. ' +
+    $how=('How it works: YUMRAM adds about 10,000 known ad and tracking sites to Windows'' hosts file and sends them nowhere (0.0.0.0). ' +
         'Lists: Peter Lowe''s ad server list and AdAway (about 10,000 sites, kept small so lookups stay fast). Windows asks for administrator permission when it changes. ' +
         'If a website stops working, turn this off. Sites Windows, updates and YUMRAM''s VPN need are never blocked.')
     if(-not $Status.On){
-        return New-YumSecurityRow -Area 'Network' -Name 'Ad and tracker blocking: off' -State 'Info' -StateText 'Off' -Text 'Block ads and trackers in every browser and app - free, no extension, no account.' -Advice $how -Action 'adblockon' -ActionText 'Turn on'
+        return New-YumSecurityRow -Area 'Network' -Name 'Ad and tracker blocking: off' -State 'Info' -StateText 'Off' -Text 'Block about 10,000 known ad and tracking sites on this PC. Free, no extension, no account. Some ads still show, for example video ads on YouTube and Twitch.' -Advice $how -Action 'adblockon' -ActionText 'Turn on'
     }
     $age=$(if($Status.Added){ [int]((Get-Date).Date-$Status.Added.Date).TotalDays }else{ 0 })
     $when=$(if($Status.Added){ $Status.Added.ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture) }else{ 'an earlier day' })
     if($age -gt $script:YumHostsBlockStaleDays){
         return New-YumSecurityRow -Area 'Network' -Name ('Ad and tracker blocking: on ({0:N0} sites)' -f $Status.Count) -State 'Warning' -StateText 'Old list' -Text ('The block list is from {0} - new ad and tracking sites appear every week.' -f $when) -Advice $how -Action 'adblockupdate' -ActionText 'Update the list'
     }
-    return New-YumSecurityRow -Area 'Network' -Name ('Ad and tracker blocking: on ({0:N0} sites)' -f $Status.Count) -State 'Good' -StateText 'On' -Text ('Ads and trackers from {0:N0} known sites are blocked in every browser and app (list from {1}).' -f $Status.Count,$when) -Advice $how -Action 'adblockoff' -ActionText 'Turn off'
+    return New-YumSecurityRow -Area 'Network' -Name ('Ad and tracker blocking: on ({0:N0} sites)' -f $Status.Count) -State 'Good' -StateText 'On' -Text ('{0:N0} known ad and tracking sites are blocked on this PC (list from {1}). Some ads still show, for example video ads on YouTube and Twitch.' -f $Status.Count,$when) -Advice $how -Action 'adblockoff' -ActionText 'Turn off'
 }

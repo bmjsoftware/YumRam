@@ -66,6 +66,7 @@ static class YumramLauncher
                 }
             }
             if (mode == "--rollback") return Rollback(exeDir, Array.IndexOf(args, "--no-restart") < 0);
+            if (mode == "--close-running") return CloseForSetup(Arg(args, "--target"));   // 5.29.3 (Q-085)
             if (mode == "--uninstall") return Uninstall(exeDir, Array.IndexOf(args, "/S") >= 0);
             if (mode == "--scan") return ScanRequest(args, exeDir, "scan-request.txt");
             if (mode == "--shred") return ScanRequest(args, exeDir, "shred-request.txt");
@@ -154,13 +155,50 @@ static class YumramLauncher
         return running ? 0 : StartYumram(exeDir);
     }
 
+    // 5.29.3 (Q-088): the last update or installation stopped half-way (power cut, PC switched off). null = YUMRAM can start,
+    // otherwise what to tell the user. The version that worked before is put back from .previous; settings are not touched.
+    internal static string FinishInterruptedUpdate(string root)
+    {
+        string mark = Path.Combine(root, YumZip.ProgramCopy.MarkName);
+        if (!File.Exists(mark) || IsDevCopy(root)) return null;
+        FileStream hold = null;
+        var sw = Stopwatch.StartNew();
+        while (hold == null)
+        {
+            try { hold = new FileStream(mark, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (FileNotFoundException) { return null; }   // that update has just finished
+            catch (IOException) { if (sw.ElapsedMilliseconds > InterruptedWaitMs) return "YUMRAM is being updated right now. Please start it again in a minute."; System.Threading.Thread.Sleep(300); }
+        }
+        try
+        {
+            string previous = Path.Combine(root, ".previous");
+            if (!File.Exists(Path.Combine(previous, @"App\YUMRAM.ps1"))) { hold.Dispose(); return "The last installation of YUMRAM was interrupted, so program files may be missing.\n\nPlease run YUMRAM-Setup again. Your settings are kept."; }
+            CopyProgramFiles(previous, root, false, true, YumZip.ProgramList.Read(root, previous));
+            string v = ReadVersion(root);
+            YumZip.ProgramCopy.End(hold);
+            Log(root, "Updater: the last update was interrupted; the previous version" + (v.Length > 0 ? " (" + v + ")" : "") + " was put back.");
+            // Shown once by YUMRAM's window (Core\Config.ps1 reads this file).
+            try { string n = Path.Combine(root, "config-reset-notice.txt"); if (!File.Exists(n)) File.WriteAllText(n, "The last update was interrupted, so YUMRAM went back to version " + v + ". Your settings are unchanged. You can install the update again.", new System.Text.UTF8Encoding(false)); } catch { }
+            return null;
+        }
+        catch (Exception ex)
+        {
+            hold.Dispose();
+            return "The last update of YUMRAM was interrupted, and the version before it could not be put back:\n" + ex.Message + "\n\nPlease run YUMRAM-Setup again. Your settings are kept.";
+        }
+    }
+    internal static int InterruptedWaitMs = 90000;
+
     static int StartYumram(string root)
     {
         string script = Path.Combine(root, @"App\YUMRAM.ps1");
         string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+        string stop = FinishInterruptedUpdate(root);
+        if (stop != null) { Log(root, "Launcher: " + stop); MessageBox.Show(stop, "YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
         if (!File.Exists(script)) throw new FileNotFoundException("App\\YUMRAM.ps1 is missing next to YUMRAM.exe.", script);
         if (!File.Exists(ps)) throw new FileNotFoundException("Windows PowerShell 5.1 was not found.", ps);
-        var psi = new ProcessStartInfo(ps, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"");
+        // 5.29.3: no "-WindowStyle Hidden" - CreateNoWindow below already means there is no console window to hide.
+        var psi = new ProcessStartInfo(ps, "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\"");
         // 5.28.4 (GitHub #16): the no-prompt admin-only copy starts through its own start.cmd (clears loader variables).
         string startCmd = Path.Combine(root, "start.cmd");
         if (File.Exists(startCmd) && File.Exists(Path.Combine(root, "install-root.txt")))
@@ -204,6 +242,9 @@ static class YumramLauncher
         // and the staged files must be a complete package before anything in the install is touched.
         if (YumZip.SafeZip.HasReparsePoint(staging, Path.GetPathRoot(staging))) throw new InvalidOperationException("The update folder is behind a link; nothing was changed.");
         if (YumZip.SafeZip.HasReparsePoint(target, Path.GetPathRoot(target))) throw new InvalidOperationException("The YUMRAM folder is a link; nothing was changed.");
+        // 5.29.3 (D-048, D-065): ended from here on, the old YUMRAM says at its next start that the update didn't finish.
+        // Not earlier: a YUMRAM that is still open deletes this file (App\YUMRAM.ps1).
+        YumZip.ProgramCopy.LeaveNote(target);
         foreach (string need in new[] { "VERSION", "YUMRAM.exe", @"App\YUMRAM.ps1" }) if (!File.Exists(Path.Combine(staging, need))) throw new InvalidOperationException("The update package is incomplete (" + need + " missing); nothing was changed.");
         foreach (string d in Directory.GetDirectories(staging, "*", SearchOption.AllDirectories)) if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException("The update package contains a link (" + d + "); nothing was changed.");
         // 5.28.4 (GitHub #9): every staged file must still be the one the updater checked against the signed download -
@@ -219,26 +260,35 @@ static class YumramLauncher
 
         // 1) Back up the current program files (not user data) to .previous. 5.28.4 (#17): built as .previous-new and
         // checked first - the last good backup is only replaced once the new one is complete.
+        // 5.29.3 (Q-088): after an interrupted update the files here are a mix; the good backup from before it is kept.
         string previous = Path.Combine(target, ".previous"), fresh = Path.Combine(target, ".previous-new");
+        var ours = YumZip.ProgramList.Read(staging, target);   // 5.29.3: other people's files in these folders are never backed up or put back
         if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
-        Directory.CreateDirectory(fresh);
-        CopyProgramFiles(target, fresh, true);
-        if (!File.Exists(Path.Combine(fresh, @"App\YUMRAM.ps1"))) throw new InvalidOperationException("The backup of the current version is incomplete; nothing was changed.");
-        if (Directory.Exists(previous)) Directory.Delete(previous, true);
-        Directory.Move(fresh, previous);
+        if (!(File.Exists(Path.Combine(target, YumZip.ProgramCopy.MarkName)) && File.Exists(Path.Combine(previous, @"App\YUMRAM.ps1"))))
+        {
+            Directory.CreateDirectory(fresh);
+            CopyProgramFiles(target, fresh, true, false, ours);
+            if (!File.Exists(Path.Combine(fresh, @"App\YUMRAM.ps1"))) throw new InvalidOperationException("The backup of the current version is incomplete; nothing was changed.");
+            if (Directory.Exists(previous)) Directory.Delete(previous, true);
+            Directory.Move(fresh, previous);
+        }
 
         // 2) Copy the update in. The running YUMRAM.exe cannot be overwritten, but it can be renamed.
+        FileStream mark = YumZip.ProgramCopy.Begin(target);
         try
         {
-            CopyProgramFiles(staging, target, false);
+            CopyProgramFiles(staging, target, false, false, null);
             if (checkedFiles != null) VerifyFiles(target, checkedFiles, false, "After installing");   // 5.28.4 (#9): what landed is what was checked
         }
         catch (Exception ex)
         {
             Log(target, "Updater: copy failed, restoring the previous version: " + ex.Message);
-            CopyProgramFiles(previous, target, false);
+            try { CopyProgramFiles(previous, target, false, true, ours); } catch { mark.Dispose(); throw; }   // the mark stays: the next start tries again
+            YumZip.ProgramCopy.End(mark);
+            YumZip.ProgramCopy.LeaveNote(target);   // the version from before is back, and it says so when it opens
             throw;
         }
+        YumZip.ProgramCopy.End(mark);
         Log(target, "Updater: update applied. Previous version kept in .previous (YUMRAM.exe --rollback).");
         // 5.28.6 (GitHub #39): an install that worked is not a failed attempt, and a version installed on purpose ends
         // "went back from this version".
@@ -464,15 +514,17 @@ static class YumramLauncher
     }
 
     // True when no YUMRAM of this folder is running any more. mayAsk: Windows may ask once to end an administrator YUMRAM.
-    internal static bool CloseRunningYumram(string rootFull, bool mayAsk)
+    internal static bool CloseRunningYumram(string rootFull, bool mayAsk) { return CloseRunningYumram(rootFull, mayAsk, true, 20000); }
+    static bool CloseRunningYumram(string rootFull, bool mayAsk, bool mayEnd, int waitMs)
     {
         var pids = FindRunningYumram(rootFull);
         if (pids.Count == 0) return true;
         Log(rootFull, "Closing the running YUMRAM (process " + string.Join(", ", pids) + ").");
-        try { using (var ev = System.Threading.EventWaitHandle.OpenExisting(QuitSignal, System.Security.AccessControl.EventWaitHandleRights.Modify)) ev.Set(); }
+        bool asked = false;
+        try { using (var ev = System.Threading.EventWaitHandle.OpenExisting(QuitSignal, System.Security.AccessControl.EventWaitHandleRights.Modify)) asked = ev.Set(); }
         catch { }
-        var alive = WaitGone(pids, 20000);
-        foreach (int pid in alive) { try { using (var p = Process.GetProcessById(pid)) { p.Kill(); p.WaitForExit(5000); } } catch { } }
+        var alive = mayEnd ? WaitGone(pids, waitMs) : WaitGoneForSetup(rootFull, pids, waitMs, asked);
+        if (mayEnd) foreach (int pid in alive) { try { using (var p = Process.GetProcessById(pid)) { p.Kill(); p.WaitForExit(5000); } } catch { } }
         alive = StillRunning(alive);
         if (alive.Count > 0 && mayAsk)
         {
@@ -488,6 +540,103 @@ static class YumramLauncher
         }
         if (alive.Count > 0) Log(rootFull, "YUMRAM is still running (process " + string.Join(", ", alive) + ").");
         return alive.Count == 0;
+    }
+
+    // 5.29.3 (Q-131, D-048): a YUMRAM up to 5.29.2 reads the request with its window clock, and that clock can stand still while a
+    // help text is open under the mouse pointer. A window that appears there closes the help text, and the clock runs again. So after
+    // 10 seconds setup says there, for a few seconds, what is going on (twice at most). When YUMRAM stays open all the same, the
+    // request is taken back: otherwise it would close later, when the pointer moves, with nothing to open it again.
+    // It says that it gave up only after it has seen, a few seconds later, that YUMRAM really is still open. If it closed in that
+    // moment, the update goes on.
+    internal static int SetupWaitMs = 45000, NoteAfterMs = 10000, LookAgainMs = 4000, HeardWaitMs = 25000;
+    static bool nothingAsked;   // YUMRAM never got the request, or it was taken back
+    static List<int> WaitGoneForSetup(string rootFull, List<int> pids, int waitMs, bool asked)
+    {
+        var sw = Stopwatch.StartNew();
+        var alive = WaitGone(pids, Math.Min(NoteAfterMs, waitMs));
+        // A YUMRAM before 5.28.6 can't be asked at all: no note then (it would say that YUMRAM is closing), and no longer wait.
+        for (int i = 0; asked && alive.Count > 0 && i < 2 && sw.ElapsedMilliseconds < waitMs; i++)
+        {
+            if (PointerIsOn(alive))
+            {
+                Log(rootFull, "It is still open after " + sw.ElapsedMilliseconds / 1000 + " seconds; a small note is shown at the mouse pointer.");
+                try { ClosingNote.ShowFor(4000); } catch { }
+            }
+            alive = WaitGone(alive, (int)Math.Max(0, Math.Min(i == 0 ? 12000 : waitMs, waitMs - sw.ElapsedMilliseconds)));
+        }
+        if (alive.Count == 0) return alive;
+        nothingAsked = !asked || TakeBackQuit();
+        if (!nothingAsked) return WaitGone(alive, HeardWaitMs);   // it has heard the request and is closing
+        Log(rootFull, asked ? "YUMRAM did not answer. The request to close was taken back." : "YUMRAM could not be asked to close.");
+        alive = WaitGone(alive, LookAgainMs);
+        Log(rootFull, alive.Count == 0 ? "It has closed in the meantime, so the update goes on." : "It stays open, and nothing was changed.");
+        return alive;
+    }
+
+    // True when the request was still waiting: nobody has heard it, and now nobody will.
+    internal static bool TakeBackQuit()
+    {
+        try { using (var ev = System.Threading.EventWaitHandle.OpenExisting(QuitSignal, System.Security.AccessControl.EventWaitHandleRights.Modify | System.Security.AccessControl.EventWaitHandleRights.Synchronize)) return ev.WaitOne(0); }
+        catch { return false; }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr WindowFromPoint(System.Drawing.Point point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
+
+    // The note appears only on YUMRAM's own window, never over another program (a game, or something being typed in).
+    static bool PointerIsOn(List<int> pids)
+    {
+        try
+        {
+            IntPtr w = WindowFromPoint(Cursor.Position); int pid;
+            return w != IntPtr.Zero && GetWindowThreadProcessId(w, out pid) != 0 && pids.Contains(pid);
+        }
+        catch { return false; }   // no desktop
+    }
+
+    // It never becomes the active window, so the keyboard stays where it is; it moves and clicks nothing and goes away by itself.
+    internal sealed class ClosingNote : Form
+    {
+        internal const string Words = "YUMRAM is closing for the update";
+        internal ClosingNote()
+        {
+            FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None;
+            Text = Words; Font = new System.Drawing.Font("Segoe UI", 10.5f); BackColor = System.Drawing.Color.FromArgb(28, 20, 38); ForeColor = System.Drawing.Color.White;
+            var size = TextRenderer.MeasureText(Words, Font);
+            Controls.Add(new Label { Text = Words, Dock = DockStyle.Fill, TextAlign = System.Drawing.ContentAlignment.MiddleCenter });
+            var at = Cursor.Position; var screen = Screen.FromPoint(at).Bounds;
+            int w = size.Width + size.Height * 2, h = size.Height * 3;
+            // The pointer is always on it, also at the edge of the screen.
+            Bounds = new System.Drawing.Rectangle(Math.Max(screen.Left, Math.Min(at.X - h / 2, screen.Right - w)), Math.Max(screen.Top, Math.Min(at.Y - h / 2, screen.Bottom - h)), w, h);
+        }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x8; return p; } }   // no activation, not in Alt+Tab, on top
+        internal static void ShowFor(int ms)
+        {
+            using (var note = new ClosingNote())
+            {
+                note.Show();
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < ms) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+                note.Close();
+            }
+        }
+    }
+
+    // 5.29.3 (Q-085): YUMRAM-Setup.exe asks this before it replaces files. YUMRAM is only asked to close (it saves first), never
+    // ended. 0 = it was open and has closed, 6 = no YUMRAM of this folder is open, 4 = it is still open and never got the request, or
+    // it was taken back, 7 = it is still open, and it may have heard the request.
+    static int CloseForSetup(string target)
+    {
+        try
+        {
+            string rootFull = Path.GetFullPath(target.Trim('"')).TrimEnd('\\');
+            if (FindRunningYumram(rootFull).Count == 0) return 6;
+            return CloseRunningYumram(rootFull, false, false, SetupWaitMs) ? 0 : nothingAsked ? 4 : 7;
+        }
+        catch { return 7; }
     }
 
     // True when the process is gone (or cannot be found). Works even when the process may not be opened (e.g. an
@@ -537,7 +686,9 @@ static class YumramLauncher
             return 4;
         }
         string from = ReadVersion(rootFull), to = ReadVersion(previous);
-        CopyProgramFiles(previous, root, false);
+        FileStream mark = YumZip.ProgramCopy.Begin(root);   // 5.29.3 (Q-088): stopped half-way, the next start finishes it
+        try { CopyProgramFiles(previous, root, false, true, YumZip.ProgramList.Read(root, previous)); } catch { mark.Dispose(); throw; }
+        YumZip.ProgramCopy.End(mark);
         // 5.28.6 (GitHub #39): remember the version gone back from - the automatic update installed it again at its next
         // check - and start the attempt count afresh (the install that worked had been counted as a failed one).
         try { WriteRollbackNote(rootFull, from, to); } catch (Exception ex) { Log(root, "Updater: could not note the version gone back from (" + ex.Message + ")."); }
@@ -619,21 +770,16 @@ static class YumramLauncher
         return list;
     }
 
-    static void CopyProgramFiles(string from, string to, bool backup)
+    // only (5.29.3): the names to copy, YUMRAM's own list; null = every program file (a checked package, or no list to be found).
+    static void CopyProgramFiles(string from, string to, bool backup, bool goingBack, HashSet<string> only)
     {
-        foreach (string file in ProgramFilesIn(from))
+        foreach (string file in YumZip.ProgramCopy.Order(ProgramFilesIn(from), from, goingBack))
         {
             string rel = file.Substring(from.Length).TrimStart('\\');
-            if (!IsProgramFile(rel)) continue;
+            if (!IsProgramFile(rel) || (only != null && !only.Contains(rel))) continue;
             string dest = Path.Combine(to, rel);
             Directory.CreateDirectory(Path.GetDirectoryName(dest));
-            if (!backup && File.Exists(dest) && string.Equals(Path.GetFileName(dest), "YUMRAM.exe", StringComparison.OrdinalIgnoreCase))
-            {
-                string old = dest + ".old";
-                try { if (File.Exists(old)) File.Delete(old); } catch { }
-                File.Move(dest, old);   // works even while this exe is running
-            }
-            File.Copy(file, dest, true);
+            YumZip.ProgramCopy.Put(file, dest, !backup && string.Equals(rel, "YUMRAM.exe", StringComparison.OrdinalIgnoreCase));
         }
     }
 
@@ -668,17 +814,42 @@ static class YumramLauncher
         // wanted), but their undo record goes with YUMRAM - so say so while the user can still undo them.
         string bloatNote = "";
         try { string u = Path.Combine(root, "windows-bloat-undo.json"); if (File.Exists(u) && new FileInfo(u).Length > 10) bloatNote = "\n\nWindows settings you turned off on the Windows bloat page stay off. To turn them back on, choose No, open YUMRAM > Windows bloat and press Undo first."; } catch { }
-        if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 2;
         // 5.12.1: touch only THIS copy. Another install (or a portable copy) keeps its shortcuts, sign-in
-        // entry, task and Apps entry, and only YUMRAM's own files are deleted - never the whole folder, which
-        // could be Downloads or the Desktop when the portable zip was extracted "here".
+        // entry, task and Apps entry. 5.29.3: every single file is looked at: YUMRAM's own ones go, everything else stays, also
+        // inside folders like Tools or Config (OwnFolder.Sort). The folder could be Downloads or a tools drive.
         string rootFull = Path.GetFullPath(root).TrimEnd('\\');
+        var brought = YumZip.ProgramList.Read(rootFull, Path.Combine(rootFull, ".previous"));
+        bool alone = OwnFolder.Only(rootFull, ProgramDirs, OwnDirs, OwnFiles);
+        var own = new System.Collections.Generic.List<string>(); var other = new System.Collections.Generic.List<string>();
+        OwnFolder.Sort(rootFull, brought, UninstallKeepsake.ClamFiles(rootFull), ProgramDirs, OwnDirs, OwnFiles, alone, false, own, other);
+        string forGood = UninstallKeepsake.Note(root);   // what is deleted for good
+        if (!silent && MessageBox.Show("Remove YUMRAM and its settings from this PC?" + OwnFolder.Question(other, rootFull) + forGood + UninstallKeepsake.DnsNote(root, false) + bloatNote, "Uninstall YUMRAM", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 2;
+        // 5.29.3 (Q-087): a quiet uninstall can't ask about a program the ransomware guard has paused, so it changes nothing.
+        if (silent && PausedPrograms.CantRead(rootFull))
+        {
+            UninstallLog(PausedPrograms.CantReadText.Replace("\n\n", " "));
+            return 5;
+        }
+        if (silent && PausedPrograms.Read(rootFull).Count > 0)
+        {
+            UninstallLog("Nothing was removed: the ransomware guard has paused a program, and only you can decide about it. Open YUMRAM and answer its question, then uninstall again.");
+            return 5;
+        }
         // 5.28.6 (GitHub #39): YUMRAM is closed first - also when it runs as administrator or hidden in the tray, which the
         // old check (WMI command line + main window) could not see. While it still runs nothing is removed.
         if (!CloseRunningYumram(rootFull, true))
         {
             if (!silent) MessageBox.Show("YUMRAM is still running, so nothing was removed.\n\nClose YUMRAM (right-click its icon near the clock > Exit) and run the uninstall again.", "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 4;
+        }
+        // 5.29.3 (Q-087): decided before anything is removed - with YUMRAM gone nothing would ever wake a paused program up.
+        string pausedProblem;
+        if (!PausedPrograms.Settle(rootFull, silent ? (Func<PausedPrograms.Item, char>)(i => 'C') : AskPaused, out pausedProblem))
+        {
+            bool cantRead = pausedProblem == PausedPrograms.CantReadText;
+            UninstallLog(cantRead ? pausedProblem.Replace("\n\n", " ") : "Nothing was removed: a program the ransomware guard paused is still paused.");
+            if (!silent) MessageBox.Show(cantRead ? pausedProblem : (pausedProblem.Length > 0 ? pausedProblem + "\n\n" : "") + PausedPrograms.KeptText, "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 5;
         }
         RestoreDelayedApps(rootFull);
         string exePath = Path.Combine(rootFull, "YUMRAM.exe");
@@ -707,13 +878,32 @@ static class YumramLauncher
         foreach (var sf in new[] { Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyPictures })
             foreach (var dn in new[] { "!YUMRAM guard - do not open.docx", "!YUMRAM guard - do not open.xlsx", "!YUMRAM guard - do not open.jpg" })
             { try { string p = Path.Combine(Environment.GetFolderPath(sf), dn); if (File.Exists(p)) { File.SetAttributes(p, FileAttributes.Normal); File.Delete(p); } } catch { } }
-        foreach (var d in OwnDirs) { try { string p = Path.Combine(rootFull, d); if (Directory.Exists(p)) Directory.Delete(p, true); } catch { } }
-        foreach (var f in OwnFiles) { try { string p = Path.Combine(rootFull, f); if (File.Exists(p)) File.Delete(p); } catch { } }
-        foreach (var pat in OwnFilePatterns) { try { foreach (string p in Directory.GetFiles(rootFull, pat, SearchOption.TopDirectoryOnly)) { try { File.Delete(p); } catch { } } } catch { } }
+        // 5.29.3 (Q-083): a quiet uninstall can't say that quarantined files and backups go for good, so it leaves them.
+        string kept = silent ? UninstallKeepsake.KeptNote(rootFull) : "";
+        if (kept.Length > 0) UninstallLog(kept);
+        string dns = silent ? UninstallKeepsake.DnsNote(rootFull, true) : "";   // 5.29.3 (Q-048)
+        if (dns.Length > 0) UninstallLog(dns);
+        // 5.29.3: the program folders by YUMRAM's own list of files. Whole folders called Tools, Config, Core... used to go, with
+        // everything else in them, when YUMRAM shared its folder with other things.
+        if (brought != null) YumZip.ProgramList.Remove(rootFull, brought);
+        else if (alone) foreach (var d in ProgramDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);
+        foreach (var d in OwnDirs) UninstallKeepsake.DeleteFolder(rootFull, d, silent);
+        OwnFolder.RemoveFiles(rootFull, OwnFiles, alone);
+        // 5.29.3: what is still there decides what is said. YUMRAM.exe goes a few seconds later and doesn't count.
+        own.Clear(); other.Clear();
+        OwnFolder.Sort(rootFull, brought, UninstallKeepsake.ClamFiles(rootFull), ProgramDirs, OwnDirs, OwnFiles, alone, true, own, other);
+        if (silent) own.RemoveAll(f => f.StartsWith(@"clamav\quarantine\", StringComparison.OrdinalIgnoreCase) || f.StartsWith(@"uninstall-backups\", StringComparison.OrdinalIgnoreCase));   // kept on purpose, see above
+        if (silent || own.Count > 0) UninstallLog(OwnFolder.LogLine(own, other, rootFull));
         // This exe cannot delete itself while running: a short-lived cmd removes it, then the folder only if empty.
         try { Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 >nul & del /f /q \"" + exePath + "\" & rmdir \"" + rootFull + "\"") { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() }); } catch { }
-        if (!silent) MessageBox.Show("YUMRAM has been removed." + vpnNote, "Uninstall YUMRAM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (!silent) MessageBox.Show(OwnFolder.Ending(own, other, rootFull, Path.Combine(Path.GetTempPath(), "YUMRAM-uninstall.log")) + vpnNote, "Uninstall YUMRAM", MessageBoxButtons.OK, own.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         return 0;
+    }
+
+    static char AskPaused(PausedPrograms.Item i)
+    {
+        var a = MessageBox.Show(PausedPrograms.Question(i), "Uninstall YUMRAM", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button3);
+        return a == DialogResult.Yes ? 'E' : a == DialogResult.No ? 'R' : 'C';
     }
 
     // 5.28.6 (GitHub #39): "Scan with YUMRAM" (UI\SecurityPage.ps1 YumScanMenuKeys) and "Shred with YUMRAM"
@@ -783,6 +973,7 @@ static class YumramLauncher
                         if (File.Exists(ours) && PointsInto(ShortcutTarget(ours), rootFull)) File.Delete(ours);
                         string back = Path.Combine(desk, Path.GetFileName(b));
                         if (!File.Exists(back)) File.Copy(b, back);
+                        if (File.Exists(back)) File.Delete(b);   // 5.29.3: one that couldn't be put back stays where it is kept
                     }
                     catch { }
                 }
@@ -797,6 +988,19 @@ static class YumramLauncher
     {
         string pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         foreach (string d in new[] { @"YUMRAM\Results", @"YUMRAM\Work" }) { if (Directory.Exists(Path.Combine(pd, d))) return true; }
+        return false;
+    }
+
+    // 5.29.3 (Q-048): the internet block of a removed tunnel is still there: its "<name>.session" without its service.
+    static bool VpnBlockLeft()
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"YUMRAM\VpnStatus");
+            foreach (string f in Directory.GetFiles(dir, "*.session"))
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\YumTunnel$" + Path.GetFileNameWithoutExtension(f))) { if (k == null) return true; }
+        }
+        catch { }
         return false;
     }
 
@@ -929,13 +1133,14 @@ static class YumramLauncher
         {
             bool left = HasOwnTunnels();
             UninstallLog("VPN tunnels: " + (left ? "still there" : "removed") + " - " + PartLine(resultFile, "vpn"));
-            if (left) note += VpnLeftNote;
+            if (VpnBlockLeft()) note += VpnBlockNote; else if (left) note += VpnLeftNote;
         }
         if (hostsPart) note += HostsAfterStep(hosts, hostsResult, code, silent);
         return note;
     }
 
     internal const string TaskLeftNote = "\n\nYUMRAM's \"Start without asking\" task could not be removed. Run the uninstall again, or delete the task named YUMRAM in Task Scheduler as an administrator.";
+    internal const string VpnBlockNote = "\n\nYUMRAM's VPN is removed, but its internet block is still on, so websites may not load. Restart the PC. If websites still don't load, install YUMRAM again, open its VPN page and press \"Remove the block\".";
     internal const string VpnLeftNote = "\n\nYUMRAM's VPN tunnels could not all be removed. Restart the PC and run the uninstall again, or remove the YumTunnel services as an administrator.";
 
     // The notes when the one administrator prompt was declined (nothing ran).
@@ -998,14 +1203,24 @@ static class YumramLauncher
             "$ErrorActionPreference='SilentlyContinue'\n" +
             "$sys=[Environment]::SystemDirectory\n" +
             "$pd=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM'\n" +
-            "$names=@(Get-Service -Name 'YumTunnel$*' | ForEach-Object { $_.Name.Substring(10) }) + @(Get-ChildItem -LiteralPath (Join-Path $pd 'Vpn') -Filter '*.conf' | ForEach-Object { $_.BaseName })\n" +
+            // 5.29.3 (Q-048): also a tunnel that was removed but whose internet block stayed: only its "<name>.session" is left.
+            "$names=@(Get-Service -Name 'YumTunnel$*' | ForEach-Object { $_.Name.Substring(10) }) + @(Get-ChildItem -LiteralPath (Join-Path $pd 'Vpn') -Filter '*.conf' | ForEach-Object { $_.BaseName }) + @(Get-ChildItem -LiteralPath (Join-Path $pd 'VpnStatus') -Filter '*.session' | ForEach-Object { $_.BaseName })\n" +
             "Get-Service -Name 'YumTunnel$*' | ForEach-Object { Stop-Service -Name $_.Name -Force; & (Join-Path $sys 'sc.exe') delete $_.Name | Out-Null }\n" +
             // 5.28.9 (GitHub #61): a crashed engine's kill switch outlives its service; the engine removes each tunnel's.
             // 5.28.9.2 (probe65): the start-up safety task's top-level name, and the old \YUMRAM\ one in case it was ever made.
-            "$eng=Join-Path $pd 'Vpn\\YumTunnel.exe'\n" +
-            "foreach($n in ($names | Where-Object { $_ -cmatch '^[A-Za-z0-9_=+.-]{1,32}$' } | Sort-Object -Unique)){ if([IO.File]::Exists($eng)){ & $eng --unblock $n | Out-Null }; foreach($tn in ('\\YUMRAM VPN boot cleanup '+$n),('\\YUMRAM\\VPN boot cleanup '+$n)){ & (Join-Path $sys 'schtasks.exe') /Delete /TN $tn /F 2>&1 | Out-Null } }\n" +
+            // 5.29.3 (Q-048, QA): its answer counts. A block that stays (busy, or no engine) used to lose the engine, the service and
+            // its marker, and with them every way to remove it. Now the engine and the marker stay and a one-time task tries again
+            // at the next Windows start (the same task the VPN update uses; it deletes itself).
+            "$eng=@('YumTunnel.exe','YumUnblock.exe' | ForEach-Object { Join-Path $pd ('Vpn\\'+$_) } | Where-Object { [IO.File]::Exists($_) }); $stuck=@()\n" +
+            "foreach($n in ($names | Where-Object { $_ -cmatch '^[A-Za-z0-9_=+.-]{1,32}$' } | Sort-Object -Unique)){ $ses=Join-Path $pd ('VpnStatus\\'+$n+'.session'); $ok=($eng.Count -eq 0 -and -not [IO.File]::Exists($ses))\n" +
+            "foreach($try in 1,2){ foreach($e in $eng){ if($ok){ break }; $global:LASTEXITCODE=-1; try{ & $e --unblock $n | Out-Null }catch{}; $ok=($LASTEXITCODE -eq 0 -or ($LASTEXITCODE -eq 2 -and -not [IO.File]::Exists($ses))) }; if($ok -or $eng.Count -eq 0){ break }; if($try -eq 1){ Start-Sleep -Seconds 3 } }\n" +
+            "foreach($tn in ('\\YUMRAM VPN boot cleanup '+$n),('\\YUMRAM\\VPN boot cleanup '+$n)){ & (Join-Path $sys 'schtasks.exe') /Delete /TN $tn /F 2>&1 | Out-Null }\n" +
+            "if(-not $ok){ $stuck+=$n; if($eng.Count){ if(-not [IO.File]::Exists($ses)){ try{ [IO.File]::WriteAllText($ses,'bootid=0') }catch{} }; & (Join-Path $sys 'schtasks.exe') /Create /F /TN ('\\YUMRAM VPN boot cleanup '+$n) /SC ONSTART /RU SYSTEM /RL HIGHEST /TR ('\\\"'+$eng[-1]+'\\\" --boot-cleanup '+$n) 2>&1 | Out-Null } } }\n" +
             "if(Get-Service -Name 'YumTunnelUnblock'){ Stop-Service -Name 'YumTunnelUnblock' -Force; & (Join-Path $sys 'sc.exe') delete 'YumTunnelUnblock' | Out-Null }\n" +
-            "foreach($d in 'Vpn','VpnStatus','WireGuard','Results','Work'){ $p=Join-Path $pd $d; if([IO.Directory]::Exists($p)){ & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$p\" } }\n" +
+            "foreach($d in 'Vpn','VpnStatus','WireGuard','Results','Work'){ $p=Join-Path $pd $d; if(-not [IO.Directory]::Exists($p)){ continue }\n" +
+            "if($stuck.Count -and $d -like 'Vpn*'){ foreach($f in [IO.Directory]::GetFiles($p)){ $k=[IO.Path]::GetFileName($f); if($k -notin 'YumTunnel.exe','YumUnblock.exe' -and $k -notin @($stuck | ForEach-Object { $_+'.session' })){ try{ [IO.File]::Delete($f) }catch{} } } }\n" +
+            "else{ & (Join-Path $sys 'cmd.exe') /d /c rd /s /q \"$p\" } }\n" +
+            "if($stuck.Count){ throw ('The internet block is still there: '+($stuck -join ', ')) }\n" +
             "if([IO.Directory]::Exists($pd) -and -not [IO.Directory]::EnumerateFileSystemEntries($pd).GetEnumerator().MoveNext()){ [IO.Directory]::Delete($pd,$false) }\n" +
             "$left=@(@(Get-Service -Name 'YumTunnel$*' | ForEach-Object { $_.Name }) + @('Vpn','VpnStatus','WireGuard','Results','Work' | Where-Object { [IO.Directory]::Exists((Join-Path $pd $_)) }))\n" +
             "if($left.Count){ throw ('Still there: '+($left -join ', ')) }\n";
@@ -1212,7 +1427,7 @@ static class YumramLauncher
         {
             string text;
             try { string f = Path.Combine(root, name); if (!File.Exists(f)) continue; text = File.ReadAllText(f); } catch { continue; }
-            var objs = System.Text.RegularExpressions.Regex.Matches(text, @"\{[^{}]*\}");
+            var objs = JsonText.Objects(text);   // 5.29.3: also when a command or name holds a brace
             if (objs.Count == 0 && text.Trim().Length > 2) continue;   // unreadable: try the backup
             foreach (System.Text.RegularExpressions.Match o in objs)
             {
@@ -1249,15 +1464,16 @@ static class YumramLauncher
     // 5.28.6 (GitHub #39): + threat-db.previous / threat-db.new (Core\ClamAv.ps1 builds them as $d+'.previous'), kept damaged
     // settings (config.damaged-<time>.json), unfinished saves (*.tmp), CPU profile tests, the rollback note and the
     // damaged-settings notice - the YUMRAM folder was never removed because of them.
-    static readonly string[] OwnDirs = { "App", "Config", "Core", "UI", "Launcher", "Tools", "Runtime", ".previous", "cpu-bench",
-        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", "dist", ".previous-new", "diagnostics", "threat-db.previous", "threat-db.new",
+    // 5.29.3: only folders whose name nobody else would use go whole. The program folders go by Launcher\program-files.txt, and
+    // Runtime, diagnostics and *.tmp by the names YUMRAM gives its files there (OwnFolder below).
+    static readonly string[] OwnDirs = { ".previous", "cpu-bench",
+        "threat-db", "clamav", "uninstall-backups", "scan-quarantine", ".previous-new", "threat-db.previous", "threat-db.new",
         "Game shortcuts" };   // 5.28.7: kept originals of swapped game shortcuts - put back by RemoveGameShortcuts first
-    static readonly string[] OwnFilePatterns = { "icon-*.ico", "config.damaged-*.json", "*.tmp", "cpu-profile-test-*.json" };
-    static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old", "update-rollback.json", "config-reset-notice.txt", "cli-request.json", "cli-result.json", "cli-result.json.tmp", "app-update-holds.json", "app-update-known.json", "app-update-history.json", "app-update-auto.json",
+    static readonly string[] OwnFiles = { "VERSION", "README.md", "CHANGELOG.md", "LICENSE", "YUMRAM.exe.old", "YUMRAM.exe.new", "update-unfinished.txt", "update-rollback.json", "config-reset-notice.txt", "cli-request.json", "cli-result.json", "cli-result.json.tmp", "app-update-holds.json", "app-update-known.json", "app-update-history.json", "app-update-auto.json",
         "warp-device.dat", "warp-forget.dat", "wireguard-tunnels.json", "vpn-state.json", "uninstall-history.txt", "uninstall-last.txt",
         "disk-cleanup-last.txt", "disk-usage-last.json", "health-known.json", "health-last.json", "last-yumram-scan.txt", "update-attempts.json", "update-trusted.json", "virustotal-cache.json",
         "last-scan.txt", "last-update.txt", "scan-list.txt", "scan-request.txt", "shred-request.txt", "play-request.txt", "game-launches.json", "program-info-cache.json",
-        "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "game-sessions.json", "game-power.json", "game-cpu-profiles.json", "game-cpu-state.json", "install-choices.json",
+        "defender-boost-undo.json", "delayed-start.json", "dns-undo.json", "dns-undo-more.json", "game-sessions.json", "game-session-running.json", "game-power.json", "game-cpu-profiles.json", "game-cpu-state.json", "install-choices.json",
         "ready-after-signin.json", "startup-impact.json", "delayed-start.json.tmp", "delayed-start.json.bak", "delayed-start-session.txt", "scan-clean.bin", "scan-clean.bin.tmp", "ransom-paused.txt", "ransom-paused.txt.tmp",
         "config.json", "state.json", "stats.json", "history.json", "cpu-balance.json", "reclaim-learning.json", "intelligence-db.json",
         "manual-organizations.json", "research-cache.json", "research-history.json", "research-status.json",
@@ -1281,5 +1497,370 @@ static class YumramLauncher
     static void Log(string root, string line)
     {
         try { File.AppendAllText(Path.Combine(root, "YUMRAM.log"), "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "] " + line + Environment.NewLine); } catch { }
+    }
+}
+
+// 5.29.3: which files next to YUMRAM.exe are YUMRAM's own, for a folder that also holds other things (Downloads, a tools drive).
+// Tests\UninstallSharedFolderTest.ps1 compiles this class by itself.
+internal static class OwnFolder
+{
+    static readonly string[] OwnFilePatterns = { "icon-*.ico", "config.damaged-*.json", "cpu-profile-test-*.json", "research-live-results*.tmp" };
+    static readonly string[] Parts = { @"diagnostics\diag-*", @"Runtime\research-queue-*.json", @"Runtime\research-config-*.json", @"Runtime\Research-Diagnostics.log", @"Runtime\TypeCache\Yum*-????????????????.dll", @"Runtime\TypeCache\Yum*-????????????????.dll.*.tmp" };
+    const string UpdateFolders = @"Runtime\Updates";   // YUMRAM-update-<version>... inside
+
+    // Names that other programs use as well, and what always stands in YUMRAM's file of that name.
+    static readonly string[][] Marks = { new[] { "config.json", "\"UIRefreshIntervalSeconds\"" }, new[] { "stats.json", "\"TodayGB\"" }, new[] { "history.json", "{\"T\":\"20" }, new[] { "state.json", "\"Services\"" } };
+    static bool Mine(string root, string name, bool alone)
+    {
+        if (name.EndsWith(".md", StringComparison.Ordinal)) return Says(Path.Combine(root, name), "YUMRAM");
+        if (!alone) foreach (string[] m in Marks) if (m[0] == name) return !File.Exists(Path.Combine(root, name)) || Says(Path.Combine(root, name), m[1]);
+        return true;
+    }
+
+    // alone: nothing but YUMRAM's things are next to YUMRAM.exe (Only), so its settings go also when they are damaged.
+    internal static void RemoveFiles(string root, string[] files, bool alone)
+    {
+        foreach (string f in files)
+        {
+            if (f == "LICENSE" || !Mine(root, f, alone)) continue;
+            Delete(Path.Combine(root, f)); Delete(Path.Combine(root, f + ".tmp"));
+            DeleteAll(root, f + "~RF*.TMP");   // Windows' own name for a save that was cut off
+        }
+        foreach (string p in OwnFilePatterns) DeleteAll(root, p);
+        foreach (string p in Parts) { string d = Path.Combine(root, Path.GetDirectoryName(p)); if (!IsLink(d) && !IsLink(Path.Combine(root, p.Substring(0, p.IndexOf('\\'))))) DeleteAll(d, Path.GetFileName(p)); }
+        string updates = Path.Combine(root, UpdateFolders);
+        if (!IsLink(Path.GetDirectoryName(updates)) && !IsLink(updates))
+        {
+            try { foreach (string d in Directory.GetDirectories(updates, "YUMRAM-update-*")) { try { Directory.Delete(d, true); } catch { } } } catch { }
+            DeleteAll(updates, "YUMRAM-*");
+        }
+        foreach (string d in new[] { updates, Path.Combine(root, @"Runtime\TypeCache"), Path.Combine(root, "Runtime"), Path.Combine(root, "diagnostics") }) { try { if (!IsLink(d)) Directory.Delete(d, false); } catch { } }   // only an empty one goes
+        // The licence text names no program, so it could be another one's. It goes when nothing but YUMRAM.exe is left beside it.
+        try { if (Array.TrueForAll(Directory.GetFileSystemEntries(root), p => Is(p, "LICENSE") || Is(p, "YUMRAM.exe"))) Delete(Path.Combine(root, "LICENSE")); } catch { }
+    }
+
+    // Every file in YUMRAM's folder is one of two kinds: YUMRAM's own, or somebody else's. A folder that isn't YUMRAM's counts as
+    // one and isn't looked into. In neither list: YUMRAM.exe, which goes last, and the licence text (see RemoveFiles).
+    // clam: YUMRAM's files in the folder "clamav". after: the kept game shortcuts are back on the desktop; what is still there
+    // couldn't be put back and stays.
+    internal static void Sort(string root, HashSet<string> brought, ICollection<string> clam, string[] programDirs, string[] ownDirs, string[] files, bool alone, bool after, List<string> own, List<string> other)
+    {
+        string[] all; try { all = Directory.GetFileSystemEntries(root); } catch { return; }
+        var clamSet = new HashSet<string>(clam, StringComparer.OrdinalIgnoreCase);
+        foreach (string p in all)
+        {
+            string name = Path.GetFileName(p);
+            if (!Directory.Exists(p))
+            {
+                if (Is(p, "YUMRAM.exe") || Is(p, "LICENSE")) continue;
+                (TopFile(root, name, files, alone) ? own : other).Add(name);
+            }
+            else if (IsLink(p)) other.Add(name);
+            else if (Has(programDirs, name)) Walk(root, name, f => brought == null || brought.Contains(f), own, other);
+            else if (Is(p, "Runtime") || Is(p, "diagnostics")) Walk(root, name, IsPart, own, other);
+            else if (Is(p, "clamav")) Walk(root, name, f => clamSet.Contains(f), own, other);
+            else if (Is(p, "Game shortcuts")) Walk(root, name, f => !after, own, other);
+            else if (Has(ownDirs, name)) Walk(root, name, f => true, own, other);
+            else other.Add(name);
+        }
+    }
+    static void Walk(string root, string dir, Func<string, bool> mine, List<string> own, List<string> other)
+    {
+        try
+        {
+            string full = Path.Combine(root, dir);
+            foreach (string f in Directory.GetFiles(full)) { string rel = Path.Combine(dir, Path.GetFileName(f)); (mine(rel) ? own : other).Add(rel); }
+            foreach (string d in Directory.GetDirectories(full)) { string rel = Path.Combine(dir, Path.GetFileName(d)); if (IsLink(d)) other.Add(rel); else Walk(root, rel, mine, own, other); }
+        }
+        catch { other.Add(dir); }   // can't be looked into: nothing in it is deleted by its name, so it stays
+    }
+    static bool TopFile(string root, string name, string[] files, bool alone)
+    {
+        foreach (string f in files)
+            if (string.Equals(name, f, StringComparison.OrdinalIgnoreCase) || string.Equals(name, f + ".tmp", StringComparison.OrdinalIgnoreCase) || Like(name, f + "~RF*.TMP")) return Mine(root, f, alone);
+        return Array.Exists(OwnFilePatterns, p => Like(name, p));
+    }
+    static bool IsPart(string rel)
+    {
+        foreach (string p in Parts) if (string.Equals(Path.GetDirectoryName(rel), Path.GetDirectoryName(p), StringComparison.OrdinalIgnoreCase) && Like(Path.GetFileName(rel), Path.GetFileName(p))) return true;
+        return Like(rel, UpdateFolders + @"\YUMRAM-update-*\*") || (string.Equals(Path.GetDirectoryName(rel), UpdateFolders, StringComparison.OrdinalIgnoreCase) && Like(Path.GetFileName(rel), "YUMRAM-*"));
+    }
+    static bool Like(string name, string pattern)
+    {
+        return System.Text.RegularExpressions.Regex.IsMatch(name, @"\A" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace(@"\*", ".*").Replace(@"\?", ".") + @"\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
+    }
+    static bool Has(string[] names, string name) { return Array.Exists(names, n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)); }
+
+    // What the uninstaller says (WORDS-LOST-FILES-QA).
+    internal static string Question(List<string> other, string folder) { return other.Count == 0 ? "" : "\n\nOther files in this folder stay: " + folder; }
+    internal static string Ending(List<string> own, List<string> other, string folder, string log)
+    {
+        if (own.Count > 0)
+        {
+            string names = string.Join("\n", own.GetRange(0, Math.Min(5, own.Count)).ToArray()) + (own.Count > 5 ? "\nand " + (own.Count - 5) + " more" : "");
+            return "YUMRAM isn't fully removed. These files couldn't be deleted:\n" + names + "\n\nThey're in " + folder + ". Restart your PC, then you can delete these files yourself. The full list is in " + log + ".";
+        }
+        return "YUMRAM has been removed." + (other.Count > 0 ? " Other files were in its folder, and YUMRAM left them there:\n" + folder : "");
+    }
+    internal static string LogLine(List<string> own, List<string> other, string folder)
+    {
+        if (own.Count > 0) return "YUMRAM isn't fully removed. Still there: " + string.Join("; ", own.ConvertAll(f => Path.Combine(folder, f)).ToArray());
+        return "YUMRAM was removed." + (other.Count > 0 ? " Other files were left in " + folder + "." : "");
+    }
+
+    // True when everything next to YUMRAM.exe is YUMRAM's.
+    internal static bool Only(string root, string[] programDirs, string[] ownDirs, string[] files)
+    {
+        try
+        {
+            var known = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase) { "YUMRAM.exe", "Runtime", "diagnostics", "dist" };
+            known.UnionWith(programDirs); known.UnionWith(ownDirs);
+            foreach (string f in files)
+            {
+                known.Add(f + ".tmp");
+                foreach (string t in Directory.GetFiles(root, f + "~RF*.TMP")) known.Add(Path.GetFileName(t));   // 5.29.3: what a cut-off save of one of them leaves, as RemoveFiles and Sort know it
+            }
+            foreach (string p in OwnFilePatterns) foreach (string f in Directory.GetFiles(root, p)) known.Add(Path.GetFileName(f));
+            return Array.TrueForAll(Directory.GetFileSystemEntries(root), p => known.Contains(Path.GetFileName(p)));
+        }
+        catch { return false; }
+    }
+
+    static bool Is(string path, string name) { return string.Equals(Path.GetFileName(path), name, StringComparison.OrdinalIgnoreCase); }
+    static bool IsLink(string dir) { try { return (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0; } catch { return false; } }
+    static bool Says(string file, string what) { try { return File.ReadAllText(file).IndexOf(what, StringComparison.Ordinal) >= 0; } catch { return false; } }
+    static void Delete(string file) { try { if (File.Exists(file)) File.Delete(file); } catch { } }
+    static void DeleteAll(string dir, string pattern) { try { foreach (string f in Directory.GetFiles(dir, pattern)) Delete(f); } catch { } }
+}
+
+// 5.29.3 (Q-087): programs the ransomware guard has paused (Core\RansomGuard.cs writes ransom-paused.txt, one line each:
+// "pid|starttime|0|sha256|fileid|how|reason|file|exepath"). Uninstalling used to delete that note and leave the program frozen.
+// Tests\UninstallPausedTest.ps1 compiles this class by itself.
+internal static class PausedPrograms
+{
+    internal sealed class Item { public int Pid; public long Start; public string Path = "", Line = ""; }
+
+    internal const string KeptText = "Nothing was removed, and the program is still paused.\n\nOpen YUMRAM again: it asks about the program. Or restart the PC, which closes the program. Then run the uninstall again.";
+
+    internal const string CantReadText = "Nothing was removed. YUMRAM's note about programs the ransomware guard has paused can't be read, so the uninstaller can't tell whether a program is still paused.\n\nRestart the PC (choose Restart, not Shut down) and run the uninstall again. A restart closes every paused program.";
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h, uint code);
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr h);
+
+    static string FileOf(string root) { return System.IO.Path.Combine(root, "ransom-paused.txt"); }
+
+    // Acts only when the number still belongs to the same program (same start time), on that same handle.
+    static bool OnSame(Item i, int access, Func<IntPtr, bool> act)
+    {
+        if (i.Pid <= 4 || i.Start == 0) return false;
+        IntPtr h = OpenProcess(access | 0x1000, false, i.Pid);
+        if (h == IntPtr.Zero) return false;
+        try { long c, e, k, u; return GetProcessTimes(h, out c, out e, out k, out u) && c == i.Start && act(h); }
+        finally { CloseHandle(h); }
+    }
+
+    // A note that is there but can't be read is not "nothing paused" (QA). One written before Windows started is: a restart ended
+    // every program in it, so nobody is kept from uninstalling for good.
+    internal static bool CantRead(string root)
+    {
+        for (int t = 0; ; t++)
+        {
+            try { File.ReadAllLines(FileOf(root)); return false; }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            catch { if (t < 4) { System.Threading.Thread.Sleep(250); continue; } }   // YUMRAM may be writing it
+            try { DateTime w = File.GetLastWriteTimeUtc(FileOf(root)); return w.Year < 2000 || w > DateTime.UtcNow.AddMilliseconds(-(double)GetTickCount64()); } catch { return true; }
+        }
+    }
+
+    // Programs in the note that are still open. One Windows won't let us look at counts when its name still fits.
+    internal static List<Item> Read(string root)
+    {
+        var list = new List<Item>();
+        string[] lines;
+        try { if (!File.Exists(FileOf(root))) return list; lines = File.ReadAllLines(FileOf(root)); } catch { return list; }
+        foreach (string line in lines)
+        {
+            string[] p = line.Split('|'); var i = new Item(); i.Line = line;
+            if (p.Length < 2 || !int.TryParse(p[0], out i.Pid) || !long.TryParse(p[1], out i.Start)) continue;
+            if (p.Length >= 9) i.Path = p[8];
+            string name = null; try { using (var pr = Process.GetProcessById(i.Pid)) { if (!HasEnded(pr)) name = pr.ProcessName; } } catch { }
+            if (name == null) continue;
+            bool same = OnSame(i, 0, h => true);
+            if (!same)
+            {
+                IntPtr h = OpenProcess(0x1000, false, i.Pid);
+                if (h != IntPtr.Zero) { CloseHandle(h); continue; }   // readable, and another program: the paused one is gone
+                if (!string.Equals(name, System.IO.Path.GetFileNameWithoutExtension(i.Path), StringComparison.OrdinalIgnoreCase)) continue;
+            }
+            if (i.Path.Length == 0) i.Path = name;
+            list.Add(i);
+        }
+        return list;
+    }
+    static bool HasEnded(Process p) { try { return p.HasExited; } catch { return false; } }
+
+    internal static string Question(Item i)
+    {
+        return "YUMRAM paused this program because it acted like ransomware, and it is still paused:\n\n" + i.Path +
+            "\n\nPlease decide before YUMRAM is removed. Afterwards nothing could wake it up." +
+            "\n\nYes: end it. What isn't saved in it is lost. Its file stays on this PC." +
+            "\nNo: it is yours - let it carry on." +
+            "\nCancel: keep YUMRAM and decide later.";
+    }
+
+    // Asks about each one ('E' end, 'R' let it carry on, anything else: keep YUMRAM). True = none is paused any more.
+    internal static bool Settle(string root, Func<Item, char> ask, out string problem)
+    {
+        problem = "";
+        if (CantRead(root)) { problem = CantReadText; return false; }
+        foreach (var i in Read(root))
+        {
+            char a = ask(i);
+            if (a != 'E' && a != 'R') return false;
+            bool ok = a == 'E' ? OnSame(i, 0x0001, h => TerminateProcess(h, 1)) : OnSame(i, 0x0800, h => NtResumeProcess(h) == 0);
+            if (!ok && (CantRead(root) || Read(root).Exists(x => x.Line == i.Line)))   // it may simply have closed while the question was open
+            {
+                problem = (a == 'E' ? "Windows did not let the uninstaller end this program:\n\n" : "Windows did not let the uninstaller wake this program up:\n\n") + i.Path;
+                return false;
+            }
+            Forget(root, i.Line);
+        }
+        return true;
+    }
+
+    // Only the answered one leaves the note, so YUMRAM still asks about the others when the uninstall stops here.
+    static void Forget(string root, string line)
+    {
+        try
+        {
+            var left = new List<string>(File.ReadAllLines(FileOf(root))); left.Remove(line);
+            if (left.Count == 0) File.Delete(FileOf(root)); else File.WriteAllLines(FileOf(root), left.ToArray());
+        }
+        catch { }
+    }
+}
+
+// 5.29.3 (Q-083): what an uninstall deletes for good and the user may still want - files in quarantine, and the backups of
+// registry entries, tasks and startup entries that YUMRAM's leftover search removed (.reg and .xml, usable without YUMRAM).
+// Tests\UninstallSaysTest.ps1 compiles this class by itself.
+internal static class UninstallKeepsake
+{
+    static int Count(string dir, params string[] patterns)
+    {
+        int n = 0;
+        try { if (Directory.Exists(dir)) foreach (string x in patterns) n += Directory.GetFiles(dir, x, SearchOption.AllDirectories).Length; } catch { n = Math.Max(n, 1); }   // unreadable: say it rather than not
+        return n;
+    }
+    static string QuarantineDir(string root) { return Path.Combine(root, @"clamav\quarantine"); }
+    static string BackupDir(string root) { return Path.Combine(root, "uninstall-backups"); }
+    internal static int Quarantined(string root) { return Count(QuarantineDir(root), "*.quarantine"); }
+    internal static int Backups(string root) { return Count(BackupDir(root), "*.reg", "*.xml"); }
+
+    // Added to the question before anything is removed; empty when there is nothing to lose.
+    internal static string Note(string root)
+    {
+        int q = Quarantined(root), b = Backups(root); string s = "";
+        if (q > 0) s += "\n\n" + (q == 1 ? "1 file in YUMRAM's quarantine is" : q + " files in YUMRAM's quarantine are") + " deleted for good. If you still need " + (q == 1 ? "it" : "one") + ", choose No and put it back on YUMRAM's Security page first.";
+        if (b > 0) s += "\n\n" + (b == 1 ? "1 backup" : b + " backups") + " of registry, task and startup entries that YUMRAM removed with other programs " + (b == 1 ? "is" : "are") + " deleted for good. To keep " + (b == 1 ? "it" : "them") + ", choose No and copy this folder first:\n" + BackupDir(root);
+        return s;
+    }
+
+    internal static string KeptNote(string root)
+    {
+        string s = "";
+        if (Quarantined(root) > 0) s += " " + QuarantineDir(root);
+        if (Backups(root) > 0) s += " " + BackupDir(root);
+        return s.Length == 0 ? "" : "Kept, because a quiet uninstall can't ask (delete them yourself if you don't need them):" + s;
+    }
+
+    // 5.29.3 (Q-048): DNS servers chosen in YUMRAM keep working without it, but the note of what was there before goes with
+    // YUMRAM. So it is said, with what was there, while Undo is still possible. quiet: the line for the record. "" = no change.
+    internal static string DnsNote(string root, bool quiet)
+    {
+        string list = "";
+        try
+        {
+            string notes = "";   // the oldest change, then the others (Core\Dns.ps1 Save-YumDnsUndoList)
+            foreach (string n in new[] { "dns-undo.json", "dns-undo-more.json" }) { string p = Path.Combine(root, n); if (File.Exists(p)) notes += File.ReadAllText(p) + "\n"; }
+            foreach (System.Text.RegularExpressions.Match o in JsonText.Objects(notes))
+            {
+                var a = System.Text.RegularExpressions.Regex.Match(o.Value, @"""Alias""\s*:\s*""((?:[^""\\]|\\.)*)""");
+                if (!a.Success) continue;
+                string was = "";
+                if (System.Text.RegularExpressions.Regex.IsMatch(o.Value, @"""Static""\s*:\s*true"))
+                    foreach (System.Text.RegularExpressions.Match s in System.Text.RegularExpressions.Regex.Matches(System.Text.RegularExpressions.Regex.Match(o.Value, @"""Servers""\s*:\s*\[([^\]]*)\]").Groups[1].Value, @"""([0-9A-Fa-f.:]+)""")) was += (was.Length > 0 ? ", " : "") + s.Groups[1].Value;
+                list += (list.Length > 0 ? "; " : "") + System.Text.RegularExpressions.Regex.Unescape(a.Groups[1].Value) + " (before: " + (was.Length > 0 ? was : "automatic, from your router") + ")";
+            }
+        }
+        catch { }
+        if (list.Length == 0) return "";
+        if (quiet) return "The DNS servers chosen in YUMRAM stay in use: " + list + ". To go back, change them in Windows' network settings.";
+        return "\n\nThe DNS servers you chose in YUMRAM stay in use: " + list + ". To go back, choose No, open YUMRAM > Security, select the DNS line and press \"Undo the DNS change\" first.";
+    }
+
+    // 5.29.3: the files in "clamav" that YUMRAM put there: the quarantine, two small records and, from before 5.27.8, a whole
+    // ClamAV, which the settings file YUMRAM wrote for it points to. Somebody's own ClamAV can lie in a folder of that name too.
+    internal static System.Collections.Generic.List<string> ClamFiles(string root)
+    {
+        var l = new System.Collections.Generic.List<string>(); string p = Path.Combine(root, "clamav");
+        try
+        {
+            if (!Directory.Exists(p) || IsLink(p)) return l;
+            foreach (string x in new[] { "*.quarantine", "index.json*" }) Add(l, root, Path.Combine(p, "quarantine"), x, false);
+            foreach (string x in new[] { "last-scan.txt", "state.json", "state.json.tmp" }) Add(l, root, p, x, false);
+            if (OldClam(p)) { Add(l, root, p, "freshclam.conf", false); Add(l, root, Path.Combine(p, "engine"), "*", true); Add(l, root, Path.Combine(p, "database"), "*", true); }
+        }
+        catch { }
+        return l;
+    }
+    static bool OldClam(string clamav) { try { string f = Path.Combine(clamav, "freshclam.conf"); return File.Exists(f) && File.ReadAllText(f).IndexOf("clamav\\database\"", StringComparison.OrdinalIgnoreCase) >= 0; } catch { return false; } }
+    static void Add(System.Collections.Generic.List<string> l, string root, string dir, string pattern, bool deep)
+    {
+        if (!Directory.Exists(dir) || IsLink(dir)) return;
+        foreach (string f in Directory.GetFiles(dir, pattern)) l.Add(f.Substring(root.TrimEnd('\\').Length + 1));
+        if (deep) foreach (string d in Directory.GetDirectories(dir)) Add(l, root, d, pattern, true);
+    }
+    static bool IsLink(string dir) { try { return (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0; } catch { return true; } }
+    // Only empty folders go, the deepest first.
+    static void Prune(string dir)
+    {
+        try { if (!Directory.Exists(dir) || IsLink(dir)) return; foreach (string d in Directory.GetDirectories(dir)) Prune(d); Directory.Delete(dir, false); } catch { }
+    }
+
+    // Deletes one of YUMRAM's own folders. keep: leave quarantined files and backups where they are.
+    internal static void DeleteFolder(string root, string name, bool keep)
+    {
+        try
+        {
+            string p = Path.Combine(root, name);
+            if (!Directory.Exists(p)) return;
+            if (keep && name == "uninstall-backups" && Backups(root) > 0) return;
+            if (name == "clamav")
+            {
+                bool leave = keep && Quarantined(root) > 0, old = OldClam(p); if (IsLink(p)) return;
+                foreach (string f in ClamFiles(root)) { if (!(leave && f.StartsWith(@"clamav\quarantine\", StringComparison.OrdinalIgnoreCase))) { try { File.Delete(Path.Combine(root, f)); } catch { } } }
+                if (old) { Prune(Path.Combine(p, "engine")); Prune(Path.Combine(p, "database")); }
+                foreach (string d in new[] { Path.Combine(p, "quarantine"), p }) { try { Directory.Delete(d, false); } catch { } }   // only when empty
+                return;
+            }
+            if (name == "Game shortcuts") { Prune(p); return; }   // the kept shortcuts are back on the desktop; one that isn't stays
+            Directory.Delete(p, true);
+        }
+        catch { }
+    }
+}
+
+// The single records in one of YUMRAM's own JSON lists. A brace inside quotes belongs to the text: the first pattern stopped
+// at it, so an app with one in its command was skipped and stayed off after the uninstall (5.29.3).
+internal static class JsonText
+{
+    internal static System.Text.RegularExpressions.MatchCollection Objects(string text)
+    {
+        return System.Text.RegularExpressions.Regex.Matches(text, @"\{(?:""(?:[^""\\]|\\.)*""|[^{}""])*\}");
     }
 }

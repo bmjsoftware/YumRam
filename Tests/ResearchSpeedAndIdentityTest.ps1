@@ -2,7 +2,6 @@
 # 5.4 research regressions (all measured on a real PC before the fix):
 #  - Get-YumResearchSourceTrust assigned $host (read-only) and always returned 0: online verification never worked.
 #  - Token overlap used Select-Object -Unique (quadratic): one vendor page took 85 s.
-#  - WinGet ran one winget.exe per item (~3.5 s) and its exact-name flag was never set.
 #  - Store/System AppX packages could not be matched exactly, so they stayed Unknown.
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -44,13 +43,4 @@ if($sys.Count -gt 0){
     if($hit.Count -eq 0 -or [int]$hit[0].Score -ne 100){throw "System package $($sys[0].Name) was not matched exactly."}
 } else { Write-Warning 'No AppX packages visible; exact-package check skipped.' }
 
-# WinGet inventory loads once and gives exact matches.
-if(Get-Command winget.exe -ErrorAction SilentlyContinue){
-    $script:YumResearchWinGetInventory=$null
-    $inv=Get-YumWinGetInventory
-    if($inv.Count -lt 5){throw "WinGet inventory parsed only $($inv.Count) entries."}
-    $first=$inv[0]
-    $r=Get-YumWinGetResearch -Name $first.Name
-    if($null -eq $r -or -not $r.ExactName){throw "WinGet exact match failed for '$($first.Name)'."}
-} else { Write-Warning 'winget.exe not available; WinGet check skipped.' }
-Write-Output 'PASS: trust scoring, fast overlap, AppX identity, and WinGet inventory work.'
+Write-Output 'PASS: trust scoring, fast overlap, and AppX identity work.'

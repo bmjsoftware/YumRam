@@ -41,7 +41,7 @@ try{
     Assert-That ([bool](Save-YumDnsUndo -Adapter $orig)) 'The first change makes the undo record.'
     Assert-That (-not [bool](Save-YumDnsUndo -Adapter ([pscustomobject]@{Index=7;Alias='Wi-Fi';Static=$true;Servers=@('8.8.8.8')}))) 'A later change does not make (or replace) it.'
     Assert-That (@((Get-YumDnsUndo).Servers) -contains '192.168.1.53') 'The original DNS is what Undo restores.'
-    Assert-That ($sp -match "if\(-not \`$j\.Undo -and \`$j\['MadeUndo'\]\)\{ Clear-YumDnsUndo \}") 'A failed change clears only a record it made.'
+    Assert-That ($sp -match "if\(-not \`$j\.Undo -and \`$j\['MadeUndo'\]\)\{ Clear-YumDnsUndo -Record \`$j\.Record \}") 'A failed change clears only a record it made.'
 }finally{ $script:Yum.ConfigDirectory=$oldDir; Remove-Item -LiteralPath $dd -Recurse -Force -ErrorAction SilentlyContinue }
 # --- build and repo: version details, CI release, wording, funding
 $vc=& (Join-Path $repoRoot 'Tools\New-VersionInfo.ps1') -Version '1.2.3'

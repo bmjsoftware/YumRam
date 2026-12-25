@@ -87,7 +87,7 @@ function Start-YumDiskClean {
         $st2.Busy=$false
         $x=@($res)[0]
         if($null -ne $st2['Progress']){ $st2.Progress.Finished=$true; $st2.Progress.Done=$st2.Progress.Total; $st2.Progress.Freed=[long]$x.Freed; $st2.Progress.Refreshing=$true; Set-YumCleanProgress -State $st2 }
-        $lines=@($x.Rows | ForEach-Object { '{0}: {1}{2}' -f $_.Name,(Format-YumBytes $_.Freed),$(if($_.Skipped -gt 0){(' ({0:N0} in use, skipped)' -f $_.Skipped)}elseif($_.Note){' ('+$_.Note+')'}else{''}) })
+        $lines=@($x.Rows | ForEach-Object { '{0}: {1}{2}' -f $_.Name,(Format-YumBytes $_.Freed),$(if($_.Skipped -gt 0){(' ({0:N0} in use, skipped)' -f $_.Skipped)}elseif($_.Note){' ('+$_.Note+')'}else{''})+$(if($null -ne $_.PSObject.Properties['Left'] -and $_.Left){' ('+$_.Left+')'}else{''}) })
         $msg=('Freed {0}. Windows drive free: {1} -> {2}.' -f (Format-YumBytes $x.Freed),(Format-YumBytes $x.DriveFreeBefore),(Format-YumBytes $x.DriveFreeAfter))
         # 5.28.8: the Recycle Bins of other drives are emptied too - say what all drives gained together.
         if($x.PSObject.Properties['Drives'] -and [int]$x.Drives -gt 1){ $msg+=(' All {0} drives together gained {1}.' -f [int]$x.Drives,(Format-YumBytes ([math]::Max(0L,[long]$x.AllFreeAfter-[long]$x.AllFreeBefore)))) }
@@ -132,7 +132,8 @@ function Get-YumDiskPickable {
     # Rows a tick can apply to: every category that is not locked (locked = needs administrator).
     # 5.16.3 (user: "Select all doesn't tick everything"): empty categories are ticked too - cleaning them does nothing.
     param([hashtable]$State)
-    return @(@($State.Rows) | Where-Object { -not [bool]$_.Locked })
+    # 5.29.3: nor one where everything is left alone (a folder in an unusual place).
+    return @(@($State.Rows) | Where-Object { -not [bool]$_.Locked -and -not ($null -ne $_.PSObject.Properties['AllLeftAlone'] -and [bool]$_.AllLeftAlone) })
 }
 function Set-YumDiskPickAll {
     param([hashtable]$State,[bool]$On)
@@ -181,7 +182,8 @@ function Update-YumDiskExplanation {
     $ui.ExplainBody.Visibility='Visible'
     $ui.ExplainTitle.Text=[string]$it.Name
     $ui.ExplainSub.Text=('{0}  •  {1}  •  advice: {2}' -f $it.SizeText,$it.SubTitle,$(if($it.Advice -eq 'Clean'){'Clean (recommended)'}else{'Your call'}))
-    $ui.ExplainWhy.Text=[string]$it.Why
+    $left=$(if($null -ne $it.PSObject.Properties['LeftAlone']){ Get-YumLeftAloneText -Items $it.LeftAlone }else{ '' })
+    $ui.ExplainWhy.Text=[string]$it.Why+$(if($left){ "`n`n"+$left }else{ '' })
     $ui.ExplainEffect.Text=[string]$it.Effect
     $ui.ExplainUndo.Text=Get-YumCleanupUndoText -Key ([string]$it.Key)
 }
@@ -231,17 +233,18 @@ function Show-YumDiskCleanup {
         $ui.PickAll.Add_Click({param($s,$e) try{ Set-YumDiskPickAll -State $s.Tag -On ([bool]$s.IsChecked) }catch{} })
         $ui.Junk.Add_SelectionChanged({param($s,$e)try{ Update-YumDiskExplanation -State $s.Tag }catch{}})
         $ui.Reload.Add_Click({param($s,$e) $s.Tag.Progress=$null; Set-YumCleanProgress -State $s.Tag; Start-YumDiskMeasure -State $s.Tag })
-        $ui.AutoClean.Add_Click({param($s,$e) try{ Update-YumConfigValue -Name DiskAutoClean -Value ([bool]$s.IsChecked); Show-YumToast -Text $(if([bool]$s.IsChecked){'Automatic weekly clean on: only the safest leftovers.'}else{'Automatic weekly clean off.'}) }catch{} })
+        $ui.AutoClean.Add_Click({param($s,$e) try{ Update-YumConfigValue -Name DiskAutoClean -Value ([bool]$s.IsChecked); Show-YumToast -Text $(if([bool]$s.IsChecked){'Automatic weekly clean on: temporary files, crash reports, old logs and old update downloads.'}else{'Automatic weekly clean off.'}) }catch{} })
         $ui.CleanSelected.Add_Click({param($s,$e)
             $st=$s.Tag; if($st.Busy){return}
             $keys=@($st.Picked.Keys); $rows=@($st.Rows | Where-Object { $keys -contains $_.Key -and -not $_.Locked -and ($_.Bytes -gt 0 -or [string]$_.Special) })
             if($rows.Count -eq 0){ $st.Ui.Details.Text='Tick at least one category that has something to clean.'; return }
             $total=Format-YumBytes (Get-YumSum $rows 'Bytes')
             $names=($rows | ForEach-Object { '  •  {0}  ({1})' -f $_.Name,$_.SizeText }) -join [Environment]::NewLine
-            $warn=if(@($rows | Where-Object { $_.Key -eq 'Recycle' }).Count){"`n`nThe Recycle Bin is emptied permanently."}else{''}
+            foreach($x in $rows){ foreach($f in @($x.LeftAlone | Where-Object { $null -ne $_ })){ $names+="`nPart of `"{0}`" is left alone: {1}" -f $x.Name,$f.Folder } }   # 5.29.3
+            $note=Get-YumCleanupQuestionNote -Keys ([string[]]@($rows | ForEach-Object { [string]$_.Key })); $warn=''
             # 5.15.3: say which open programs hold caches - their files in use are skipped, so close them for the full result.
             try{ $open=@(Get-YumOpenCacheApps -Keys @($rows | ForEach-Object { $_.Key })); if($open.Count){ $warn+=("`n`nOpen now: {0}. Their files in use are skipped - close them first for the biggest result, or clean anyway." -f ($open -join ', ')) } }catch{}
-            $r=[System.Windows.MessageBox]::Show($script:Yum.Window,("Clean about {0}?`n`n{1}{2}`n`nFiles in use are skipped. Your own files, cookies and passwords are never touched." -f $total,$names,$warn),'YUMRAM - Disk cleanup',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question)
+            $r=[System.Windows.MessageBox]::Show($script:Yum.Window,("Clean about {0}?`n`n{1}{2}`n`n{3}" -f $total,$names,$warn,[string]$note.Text),'YUMRAM - Disk cleanup',[System.Windows.MessageBoxButton]::YesNo,$(if($note.Own){[System.Windows.MessageBoxImage]::Warning}else{[System.Windows.MessageBoxImage]::Question}),$(if($note.Own){[System.Windows.MessageBoxResult]::No}else{[System.Windows.MessageBoxResult]::Yes}))
             if($r -ne [System.Windows.MessageBoxResult]::Yes){return}
             Start-YumDiskClean -State $st -Keys ([string[]]@($rows | ForEach-Object { $_.Key }))
         })
@@ -253,7 +256,7 @@ function Show-YumDiskCleanup {
         # 5.27.8: file shredder - pick files, YUMRAM asks, then shreds them in the background.
         $ui.Shred.Add_Click({param($s,$e)
             try{
-                $dlg=New-Object Microsoft.Win32.OpenFileDialog; $dlg.Title='Choose files to shred (they can never be recovered)'; $dlg.Multiselect=$true; $dlg.CheckFileExists=$true
+                $dlg=New-Object Microsoft.Win32.OpenFileDialog; $dlg.Title='Choose files to shred (there is no way back)'; $dlg.Multiselect=$true; $dlg.CheckFileExists=$true
                 if(-not $dlg.ShowDialog($script:Yum.Window)){ return }
                 Start-YumShredRun -Paths ([string[]]@($dlg.FileNames))
             }catch{ try{ Write-YumLogException -Context 'Shredder failed' -Exception $_.Exception }catch{} }
@@ -266,7 +269,7 @@ function Show-YumDiskCleanup {
         $ui.OpenFolder.Add_Click({param($s,$e)
             try{ $it=$s.Tag.Ui.Junk.SelectedItem; if($null -eq $it){return}
                  if($it.Key -eq 'Recycle'){ Start-Process explorer.exe -ArgumentList 'shell:RecycleBinFolder'; return }
-                 $roots=@($it.Roots); if($roots.Count -eq 0){ $s.Tag.Ui.Details.Text='Nothing to show: this category has nothing on this PC right now.'; return }
+                 $roots=@($it.LeftAlone | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_.Folder })+@($it.Roots); if($roots.Count -eq 0){ $s.Tag.Ui.Details.Text='Nothing to show: this category has nothing on this PC right now.'; return }
                  foreach($r in @($roots | Select-Object -First 3)){ Start-Process explorer.exe -ArgumentList ('"{0}"' -f $r) }
                  if($roots.Count -gt 3){ $s.Tag.Ui.Details.Text=('Opened 3 of {0} folders: {1}' -f $roots.Count,($roots -join '; ')) } }catch{} })
         $ui.SeeDeleted.Add_Click({param($s,$e)
@@ -290,32 +293,68 @@ function Start-YumShredRun {
     $refused=@($Paths | ForEach-Object { $w=Get-YumShredRefusal -Path $_; if($w){ '  •  {0} - {1}' -f [IO.Path]::GetFileName($_.TrimEnd('\')),$w } })
     $okPaths=@($Paths | Where-Object { -not (Get-YumShredRefusal -Path $_) })
     if(-not $okPaths.Count){ Show-YumMessage -Message ("YUMRAM will not shred this:`n`n{0}" -f ($refused -join "`n")) -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Warning'; return }
-    $bytes=0L; $count=0
-    # Count with the shredder's own walk (links are not followed), so the question matches what will happen.
+    # Counted with the shredder's own walk (links are not followed), so the question matches what will happen. 5.29.3: in the
+    # background - a folder with tens of thousands of files made the window wait.
+    $script:Yum['ShredBusy']=$true
+    try{ Set-YumFooter ' Shredder: counting the files you picked...' }catch{}
+    Start-YumShredWork -Paths ([string[]]$okPaths) -Command 'Get-YumShredCount' -With @{Paths=[string[]]$okPaths;Refused=[string[]]$refused} -Then {
+        param($Found,$With)
+        $script:Yum['ShredBusy']=$false
+        if($null -eq $Found){ Show-YumMessage -Message 'YUMRAM could not count these files, so nothing was shredded.' -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Warning'; return }
+        Invoke-YumShredAsked -Paths $With.Paths -Found $Found -Refused $With.Refused
+    }
+}
+
+function Start-YumShredWork {
+    # Runs one shredder function in the background and hands its result ($null = it failed) and -With to -Then, in the window.
+    param([string[]]$Paths,[string]$Command,[scriptblock]$Then,$With=$null)
+    $ps=[powershell]::Create()
+    [void]$ps.AddScript({ param([string]$Root,$Y,[string]$C,[string[]]$P) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\TypeCache.ps1','Core\Logging.ps1','Core\Config.ps1','Core\Shredder.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; & $C -Paths $P }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument($Command).AddArgument([string[]]$Paths)
+    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(200); $t.Tag=@{Ps=$ps;Handle=$ps.BeginInvoke();Then=$Then;With=$With}
+    $t.Add_Tick({param($s,$e)
+        $j=$s.Tag; if(-not $j.Handle.IsCompleted){ return }; $s.Stop()
+        $r=$null; try{ $r=@($j.Ps.EndInvoke($j.Handle)) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Shredder failed' -Exception $_.Exception }catch{} }
+        try{ $j.Ps.Dispose() }catch{}
+        try{ & $j.Then $r $j.With }catch{ $script:Yum['ShredBusy']=$false; try{ Write-YumLogException -Context 'Shredder window failed' -Exception $_.Exception }catch{} }
+    })
+    $t.Start()
+}
+
+function Get-YumShredQuestion {
+    # The question before shredding, in full: what, how much, and everything that will not be shredded.
+    param([string[]]$Paths,$Found,[string[]]$Refused=@())
+    $okPaths=@($Paths); $refused=@($Refused | Where-Object { $_ }); $count=[int]$Found.Files; $cloudOnly=[int]$Found.CloudOnly; $kept=[int]$Found.Kept; $keptAt=[string]$Found.KeptAt; $unknown=[int]$Found.Unknown
     # 5.28.6 (GitHub #37): files stored online only (OneDrive) have nothing on this PC to overwrite - said before asking.
-    $cloudOnly=0
-    foreach($f in @((Get-YumShredFiles -Paths ([string[]]$okPaths)).Files)){ $count++; if(-not $f.StartsWith('link:')){ try{ $fi=New-Object IO.FileInfo($f); $bytes+=$fi.Length; $a=[int]$fi.Attributes
-        if((Get-YumShredItemKind -Attributes $a -Tag $(if($a -band 0x400){Get-YumShredReparseTag -Path $f}else{[uint32]0})) -eq 'cloudonly'){ $cloudOnly++ } }catch{} } }
     $list=(@($okPaths | Select-Object -First 8 | ForEach-Object { '  •  '+$_ }) -join "`n"); if($okPaths.Count -gt 8){ $list+=("`n  …and {0} more" -f ($okPaths.Count-8)) }
     $more=if($refused.Count){ "`n`nSkipped (YUMRAM never shreds these):`n"+($refused -join "`n") }else{''}
     if($cloudOnly){ $more+=("`n`n{0} of them {1} stored online only (OneDrive or another cloud): YUMRAM can only delete {2}, not overwrite {2} - there is nothing on this PC to overwrite." -f $cloudOnly,$(if($cloudOnly -eq 1){'is'}else{'are'}),$(if($cloudOnly -eq 1){'it'}else{'them'})) }
-    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nShredded files can NEVER be recovered - not from the Recycle Bin, not with recovery tools, not by YUMRAM." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes $bytes),$list,$more),'YUMRAM - Shredder',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::Cancel)
-    if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
+    if($kept){ $more+=("`n`n"+(Get-YumShredKeptText -Count $kept -Where $keptAt)) }
+    if($Found.PSObject.Properties['Closed'] -and [int]$Found.Closed){ $more+=("`n`n"+(Get-YumShredClosedText -Count ([int]$Found.Closed) -Where ([string]$Found.ClosedAt))) }   # 5.29.3 (Q-060)
+    $packed=$(if($Found.PSObject.Properties['Packed']){[int]$Found.Packed}else{0}); if($packed){ $more+=("`n`n"+(Get-YumShredPackedText -Count $packed -Ssd ([bool]$Found.Ssd))) }   # 5.29.3
+    $links=$(if($Found.PSObject.Properties['Links']){[int]$Found.Links}else{0}); if($links){ $more+=("`n`n"+(Get-YumShredLinksText -Count $links)) }   # 5.29.3 (line 241)
+    if($unknown){ $more+=("`n`n{0} of them {1} as {2}: Windows doesn't say whether the same file also has another name, and shredding it would destroy it there too." -f $unknown,$(if($unknown -eq 1){'stays'}else{'stay'}),$(if($unknown -eq 1){'it is'}else{'they are'})) }
+    return ("Shred {0} file{1} ({2})?`n`n{3}{4}`n`nThere is no way back: shredded files are not in the Recycle Bin, and YUMRAM can't bring them back.{5} Copies in other places stay, for example in a backup, in OneDrive or in a Windows restore point." -f $count,$(if($count -eq 1){''}else{'s'}),(Format-YumBytes ([long]$Found.Bytes)),$list,$more,$(if($links -or $packed -or $cloudOnly -or $kept -or $unknown -or ($Found.PSObject.Properties['Closed'] -and [int]$Found.Closed)){''}else{' Recovery programs find only random data.'}))   # 5.29.3: only when it is true for every file
+}
+
+function Confirm-YumShred {
+    param([string]$Text)
+    return ([System.Windows.MessageBox]::Show($script:Yum.Window,$Text,'YUMRAM - Shredder',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Warning,[System.Windows.MessageBoxResult]::Cancel) -eq [System.Windows.MessageBoxResult]::OK)
+}
+
+function Invoke-YumShredAsked {
+    # Asks (Cancel is the default), then shreds in the background and reports.
+    param([string[]]$Paths,$Found,[string[]]$Refused=@())
+    $count=[int]$Found.Files
+    if(-not (Confirm-YumShred -Text (Get-YumShredQuestion -Paths $Paths -Found $Found -Refused $Refused))){ return }
     $script:Yum['ShredBusy']=$true
     try{ Show-YumToast -Text ('Shredding {0} file{1}…' -f $count,$(if($count -eq 1){''}else{'s'})) }catch{}
-    $ps=[powershell]::Create()
-    [void]$ps.AddScript({ param([string]$Root,$Y,[string[]]$P) try{ [void][YumRamBackground]::Enter() }catch{}; foreach($m in 'Core\Logging.ps1','Core\Config.ps1','Core\Shredder.ps1'){ . (Join-Path $Root $m) }; $script:Yum=$Y; Invoke-YumShred -Paths $P }.ToString()).AddArgument([string]$script:Yum.Root).AddArgument($script:Yum).AddArgument([string[]]$okPaths)
-    $job=@{Ps=$ps;Handle=$ps.BeginInvoke()}
-    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(400); $t.Tag=$job
-    $t.Add_Tick({param($s,$e)
-        $j=$s.Tag; if(-not $j.Handle.IsCompleted){ return }; $s.Stop(); $script:Yum['ShredBusy']=$false
-        $r=$null; try{ $r=@($j.Ps.EndInvoke($j.Handle)) | Select-Object -Last 1 }catch{ try{ Write-YumLogException -Context 'Shredder failed' -Exception $_.Exception }catch{} }
-        try{ $j.Ps.Dispose() }catch{}
+    Start-YumShredWork -Paths $Paths -Command 'Invoke-YumShred' -Then {
+        param($r,$With)
+        $script:Yum['ShredBusy']=$false
         if($null -eq $r){ Show-YumMessage -Message 'The shredder stopped before it finished. Files it had not reached are untouched - shred them again to finish.' -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon 'Error'; return }
-        try{ Show-YumToast -Text ('Shredded {0} file{1}{2}' -f $r.Shredded,$(if($r.Shredded -eq 1){''}else{'s'}),$(if($r.PSObject.Properties['CloudOnly'] -and [int]$r.CloudOnly){', {0} online-only deleted' -f [int]$r.CloudOnly}else{''})) }catch{}
-        Show-YumMessage -Message ([string]$r.Message) -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon $(if($r.Failed){'Warning'}else{'Information'})
-    })
-    $t.Start()
+        try{ Show-YumToast -Text ('Shredded {0} file{1}{2}' -f $r.Shredded,$(if($r.Shredded -eq 1){''}else{'s'}),$(if($r.PSObject.Properties['CloudOnly'] -and [int]$r.CloudOnly){', {0} online-only deleted' -f [int]$r.CloudOnly}else{''})+$(if([int]$r.Kept){', {0} kept under another name' -f [int]$r.Kept}else{''})+$(if([int]$r.Closed){' - not everything'}else{''})) }catch{}
+        Show-YumMessage -Message ([string]$r.Message) -Title 'YUMRAM - Shredder' -Buttons 'OK' -Icon $(if($r.Failed -or [int]$r.Closed){'Warning'}else{'Information'})
+    }
 }
 
 function Start-YumFreeSpaceWipeRun {
@@ -352,8 +391,9 @@ function Start-YumFreeSpaceWipeRun {
     $d=@($ok | Where-Object { $_.Letter -eq $Letter.ToUpperInvariant() } | Select-Object -First 1)
     if(-not $d.Count){ return }
     $d=$d[0]
-    $msg=("Wipe the free space on {0}: ({1} free)?`n`nWindows' own tool overwrites all free space three times, so files deleted earlier can't be brought back by recovery tools. Your files are not touched.`n`nIt takes about {2}. While it runs the drive fills up for a while, so save your work and don't copy big files to it. You can keep using the PC, and press the button again to stop." -f $d.Letter,(Format-YumBytes $d.Free),(Format-YumDuration (Get-YumFreeSpaceWipeEstimate $d.Free)))
+    $msg=("Wipe the free space on {0}: ({1} free)?`n`nWindows' own tool overwrites all free space three times, so recovery tools no longer find deleted files there. Pieces of very small files can stay, because Windows also keeps those in other places on the drive. Your files are not touched.`n`nIt takes about {2}. While it runs the drive fills up for a while, so save your work and don't copy big files to it. You can keep using the PC, and press the button again to stop." -f $d.Letter,(Format-YumBytes $d.Free),(Format-YumDuration (Get-YumFreeSpaceWipeEstimate $d.Free)))
     if([System.Windows.MessageBox]::Show($script:Yum.Window,$msg,$title,[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question) -ne [System.Windows.MessageBoxResult]::OK){ return }
+    Update-YumConfigValue -Name WipeDrive -Value ([string]$d.Letter)   # 5.29.3 (Q-080): remembered until the space is free again
     $proc=Start-YumFreeSpaceWipe -Letter $d.Letter
     $job=@{Process=$proc;Letter=$d.Letter;Started=(Get-Date);Stopped=$false;Button=$Button}
     $script:Yum['WipeJob']=$job
@@ -367,13 +407,31 @@ function Start-YumFreeSpaceWipeRun {
         $s.Stop(); $script:Yum['WipeJob']=$null
         $code=-1; try{ $code=$j.Process.ExitCode }catch{}
         [void](Remove-YumFreeSpaceWipeLeftover -Letter $j.Letter)
+        if(-not (Test-YumFreeSpaceWipeLeftover -Letter $j.Letter)){ Update-YumConfigValue -Name WipeDrive -Value '' }
         try{ $pg=$script:Yum.Pages['DiskCleanup']; $b=$(if($pg -and $pg.Window.Tag){ $pg.Window.Tag.Ui.Wipe }else{ $j.Button }); if($b){ $b.Content=[string][char]0xE75C+'  Wipe free space…' } }catch{}
         $mins=[int]((Get-Date)-$j.Started).TotalMinutes
-        $text=$(if($j.Stopped){ 'Free-space wipe on {0}: stopped. The space it had filled is free again.' -f $j.Letter }elseif($code -eq 0){ 'Free space on {0}: wiped ({1} min). Files deleted before now can''t be recovered.' -f $j.Letter,$mins }else{ 'The free-space wipe on {0}: did not finish (Windows'' tool reported {1}). The space it had filled is free again; you can try again.' -f $j.Letter,$code })
+        $text=$(if($j.Stopped){ 'Free-space wipe on {0}: stopped. The space it had filled is free again.' -f $j.Letter }elseif($code -eq 0){ 'Free space on {0}: wiped ({1} min). Pieces of very small deleted files can still be on the drive.' -f $j.Letter,$mins }else{ 'The free-space wipe on {0}: did not finish (Windows'' tool reported {1}). The space it had filled is free again; you can try again.' -f $j.Letter,$code })
         try{ Write-YumLog $text }catch{}
         try{ Show-YumToast -Text $text -Kind $(if($code -eq 0 -or $j.Stopped){'Ok'}else{'Warn'}) -Seconds 8 }catch{}
     })
     $t.Start()
+}
+
+function Stop-YumFreeSpaceWipeOnExit {
+    # 5.29.3 (Q-080): YUMRAM is closing: Windows' tool stops with it and the space it had filled is free again.
+    $j=$script:Yum['WipeJob']; if($null -eq $j){ return }
+    $script:Yum['WipeJob']=$null; $j.Stopped=$true
+    [void](Stop-YumFreeSpaceWipe -Process $j.Process -Letter $j.Letter)
+    if(Test-YumFreeSpaceWipeLeftover -Letter $j.Letter){ try{ Write-YumLog ('The free-space wipe on {0}: stopped because YUMRAM closed; the space it had filled is freed at the next start.' -f $j.Letter) }catch{}; return }
+    Update-YumConfigValue -Name WipeDrive -Value ''
+    try{ Write-YumLog ('The free-space wipe on {0}: stopped because YUMRAM closed. The space it had filled is free again.' -f $j.Letter) }catch{}
+}
+
+function Confirm-YumExitWhileWiping {
+    # Closing or restarting YUMRAM by hand ends a wipe that may have run for hours: asks first (No is the default).
+    param([scriptblock]$Ask={ param($Text) [System.Windows.MessageBox]::Show($script:Yum.Window,$Text,'YUMRAM - Wipe free space',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question,[System.Windows.MessageBoxResult]::No) -eq [System.Windows.MessageBoxResult]::Yes })
+    $j=$script:Yum['WipeJob']; if($null -eq $j){ return $true }
+    return [bool](& $Ask ("YUMRAM is still wiping the free space on {0}:. If it closes now, the wipe stops, and files deleted earlier may still be recoverable.`n`nClose YUMRAM anyway?" -f $j.Letter))
 }
 
 function Invoke-YumShredRequests {
@@ -485,7 +543,7 @@ function Start-YumOrphanScan {
             $st.Ui.Summary.Text='Nothing found - programs removed earlier cleaned up after themselves.'
         } else {
             $mb=Get-YumSum -Items $rows -Property SizeMB
-            $st.Ui.Summary.Text=('{0} things left by removed programs{1}. Ticked: safe - empty program folders, and shortcuts, tasks and start-with-Windows entries whose program is gone. Unticked: settings folders (they can hold game saves or your own files) and folders with programs in them - tick only what you recognise. Click a column title to sort.' -f $rows.Count,$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
+            $st.Ui.Summary.Text=('{0} things left by removed programs{1}. Ticked: safe - empty folders, and shortcuts, tasks and start-with-Windows entries whose program is gone. Unticked: settings folders (they can hold game saves or your own files) and program folders that still hold something, such as plug-ins another program uses - tick only what you recognise. Click a column title to sort.' -f $rows.Count,$(if($mb -gt 0){' ({0:N0} MB)' -f $mb}else{''}))
         }
         $st.Ui.Details.Text=$(if($failed){ 'Leftover scan: could not finish. Press it again to try once more.' }else{ 'Leftover scan: {0} found.' -f $rows.Count })
     })
@@ -642,7 +700,7 @@ function Update-YumDupGroupsAfterRemoval {
     foreach($g in @($left | Group-Object Group)){
         $rs=@($g.Group); if($rs.Count -lt 2){ continue }
         $size=[double]$rs[0].Size
-        $head=('{0} copies of {1}  -  {2} each  -  {3} can be freed' -f $rs.Count,[string]$rs[0].Name,(Format-YumBytes $size),(Format-YumBytes ($size*($rs.Count-1))))
+        $head=('{0} copies of {1}  -  {2} each  -  {3} in extra copies' -f $rs.Count,[string]$rs[0].Name,(Format-YumBytes $size),(Format-YumBytes ($size*($rs.Count-1))))
         foreach($r in $rs){ $r.GroupName=$head; $out.Add($r) }
     }
     return $out.ToArray()
@@ -705,7 +763,7 @@ function Start-YumDupScan {
             Set-YumDupBusy -State $st -Busy $false
             Set-YumDupRows -State $st -Rows $rows
             if($rows.Count -eq 0){
-                $st.Ui.Summary.Text=$first+$(if($stopped){'No copies found before you stopped.'}else{'No duplicate files - every file of 1 MB or more here is the only one of its kind.'})
+                $st.Ui.Summary.Text=$first+(Get-YumDupNoneText -Stopped ([bool]$stopped))
             } else {
                 $waste=0.0; foreach($g in $res){ $waste+=[double]$g.Wasted }
                 $prog=@($rows | Where-Object { [bool]$_.Program -and -not [bool]$_.Keep }).Count
@@ -726,6 +784,7 @@ function Start-YumDupRemoval {
         $msg=('Move {0} empty folders and broken shortcuts to the Recycle Bin?{1}{1}You can get any of them back from the Recycle Bin.' -f $items.Count,$nl)
     } else {
         $msg=('Move {0} copies ({1}) to the Recycle Bin?{2}{2}One copy of every file stays where it is, and you can get these back from the Recycle Bin.' -f $items.Count,(Format-YumBytes (Get-YumSum -Items $items -Property Size)),$nl)
+        $room=Get-YumRecycleBinNote -Items $items; if($room){ $msg+=($nl+$nl+$room) }   # 5.29.3 (Q-051)
     }
     if($State.Window.IsVisible){
         $ans=[System.Windows.MessageBox]::Show($State.Window,$msg,'YUMRAM - Find duplicates',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
@@ -754,8 +813,7 @@ function Start-YumDupRemoval {
         if($null -ne $res){
             $failed=@($res.Failed)
             $st.RemovedCount=[int]$st['RemovedCount']+[int]$res.Removed
-            $freed=$(if($res.PSObject.Properties['Freed'] -and [double]$res.Freed -gt 0){' - {0} freed' -f (Format-YumBytes ([double]$res.Freed))}else{''})
-            $st.Ui.Summary.Text=('Moved {0} to the Recycle Bin{1}.{2}' -f [int]$res.Removed,$freed,$(if($failed.Count){' Not moved: {0} (see below).' -f $failed.Count}else{' Empty the Recycle Bin when you are sure you do not need them.'}))
+            $st.Ui.Summary.Text=(Get-YumDupMovedText -Removed ([int]$res.Removed) -Failed ([int]$failed.Count))
             $st.Ui.Details.Text=$(if($failed.Count){ (@($failed | Select-Object -First 3) -join '; ')+$(if($failed.Count -gt 3){'; and {0} more' -f ($failed.Count-3)}else{''}) }else{''})
         }
     })

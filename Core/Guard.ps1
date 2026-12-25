@@ -139,20 +139,46 @@ function Add-YumGuardAlert {
     return $alert
 }
 
+function Get-YumGuardProgramPath {
+    # The program file of a process, asked with limited rights only: during a game nothing reads into the game or its helpers.
+    param([int]$Id)
+    try{ return [string][YumRamProcActivity]::ImagePath($Id) }catch{ return '' }
+}
+
+function Test-YumGuardWaitingPrograms {
+    # 5.29.3: programs that started while Guard waited for a game, also those that have ended since. Until now they were never
+    # checked, though the Guard line said "afterwards". A few per tick. In memory only: they are forgotten when YUMRAM closes.
+    param([int]$Most=8)
+    $w=$script:Yum['GuardWaitPrograms']; if($null -eq $w -or -not $w.Count){ return 0 }
+    $n=0
+    foreach($path in @(@($w.Keys) | Select-Object -First $Most)){
+        $id=[int]$w[$path]; $w.Remove($path); $n++
+        try{
+            $script:Yum.GuardChecked=[int]$script:Yum.GuardChecked+1
+            $v=Test-YumGuardFile -Path $path
+            if($null -ne $v){ if((Get-YumGuardProgramPath -Id $id) -ne $path){ $id=0 }; [void](Add-YumGuardAlert -Path $path -Name ([IO.Path]::GetFileName($path)) -ProcessId $id -Verdict $v) }   # 0 = it has ended; its number may belong to another program by now
+        }catch{}
+    }
+    return $n
+}
+
 function Invoke-YumGuardTick {
     # Called by the controller worker every second; does its work every 3 s.
     if($script:Yum.Config['GuardEnabled'] -eq $false){ try{ Stop-YumFileGuard }catch{}; return }
     if(((Get-Date)-[datetime]$script:Yum.LastGuardTick).TotalSeconds -lt 3){ return }
     $script:Yum.LastGuardTick=Get-Date
     try{ Invoke-YumFileGuardTick }catch{ try{ Write-YumLogException -Context 'Real-time file check tick failed' -Exception $_.Exception }catch{} }   # 5.28.4 (#11)
-    try{ if(Test-YumGameQuiet){ return } }catch{}
+    $wait=$false; try{ $wait=[bool](Test-YumGuardWait) }catch{}
+    if($null -eq $script:Yum['GuardWaitPrograms']){ $script:Yum['GuardWaitPrograms']=@{} }
+    if(-not $wait){ [void](Test-YumGuardWaitingPrograms) }
     $known=$script:Yum.GuardKnown; $first=($known.Count -eq 0)
     $now=@{}
     foreach($p in [Diagnostics.Process]::GetProcesses()){
         try{
             $id=$p.Id; $now[$id]=$true
             if($first -or $known.ContainsKey($id) -or $id -le 4){ continue }
-            $path=$null; try{ $path=$p.MainModule.FileName }catch{}
+            $path=Get-YumGuardProgramPath -Id $id
+            if($wait){ if($path -and $script:Yum['GuardWaitPrograms'].Count -lt 500){ $script:Yum['GuardWaitPrograms'][$path]=$id }; continue }   # a game is played: only noted, checked afterwards
             if(-not $path){ continue }
             $script:Yum.GuardChecked=[int]$script:Yum.GuardChecked+1
             $v=Test-YumGuardFile -Path $path
@@ -160,6 +186,7 @@ function Invoke-YumGuardTick {
         }catch{} finally{ $p.Dispose() }
     }
     $script:Yum.GuardKnown=$now
+    if($wait){ return }
     # 5.28.3 (user: "threat scan is picking up the program it should never"): a warning whose program has stopped and
     # whose file is gone has nothing left to stop or quarantine (short-lived helpers in Temp, e.g. installers or YUMRAM's
     # own test builds) - it drops off the list by itself; the log keeps the record.
@@ -209,13 +236,24 @@ $script:YumFileGuardIdleMinutes=10; $script:YumFileGuardMaxPer10Min=400
 function Initialize-YumFileWatchType {
     if('YumFileWatch' -as [type]){ return }
     Add-YumCompiledType -TypeName 'YumFileWatch' -Source @'
-using System; using System.IO; using System.Threading; using System.Collections.Generic;
+using System; using System.IO; using System.Threading; using System.Collections.Generic; using System.Runtime.InteropServices;
 public sealed class YumFileWatch : IDisposable {
+    [StructLayout(LayoutKind.Sequential)] struct BasicInfo { public long Created, Accessed, Written, Changed; public uint Attributes; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateFileW(string p, uint access, uint share, IntPtr sec, uint how, uint flags, IntPtr t);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandleEx(IntPtr h, int what, out BasicInfo i, int size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    // A file moved or renamed here keeps its old dates; Windows notes the move itself in a fourth one. Only that is read.
+    public static DateTime ChangedUtc(string p) {
+        IntPtr h = CreateFileW(p, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero); if (h == new IntPtr(-1)) return DateTime.MinValue;
+        try { BasicInfo i; return GetFileInformationByHandleEx(h, 0, out i, Marshal.SizeOf(typeof(BasicInfo))) && i.Changed > 0 ? DateTime.FromFileTimeUtc(i.Changed) : DateTime.MinValue; }
+        catch { return DateTime.MinValue; } finally { CloseHandle(h); }
+    }
     readonly List<FileSystemWatcher> _w = new List<FileSystemWatcher>();
     readonly Dictionary<string, DateTime> _pending = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
     readonly object _lock = new object();
     readonly HashSet<string> _ext;
-    readonly List<string> _folders = new List<string>();
+    readonly List<string> _folders = new List<string>(); readonly List<bool> _sub = new List<bool>();
+    volatile bool _closed, _catching;
     public long Events, Dropped, Overflows;
     public YumFileWatch(string[] folders, bool[] subdirs, string[] extensions) {
         _ext = new HashSet<string>(extensions, StringComparer.OrdinalIgnoreCase);
@@ -230,7 +268,7 @@ public sealed class YumFileWatch : IDisposable {
                 w.Created += OnEvent; w.Changed += OnEvent; w.Renamed += OnRenamed;
                 w.Error += delegate(object s, ErrorEventArgs e) { Interlocked.Increment(ref Overflows); };
                 w.EnableRaisingEvents = true;
-                _w.Add(w); _folders.Add(f);
+                _w.Add(w); _folders.Add(f); _sub.Add(subdirs[i]);
             } catch { }
         }
     }
@@ -257,7 +295,27 @@ public sealed class YumFileWatch : IDisposable {
         }
         return r.ToArray();
     }
-    public void Dispose() { foreach (var w in _w) { try { w.EnableRaisingEvents = false; w.Dispose(); } catch { } } _w.Clear(); }
+    // 5.29.3: files that waited for a game when YUMRAM or the PC was closed: everything here that is new, changed or moved since then
+    // waits again. In its own low-priority thread; links to other folders are not followed.
+    public bool CatchingUp { get { return _catching; } }
+    public void CatchUp(DateTime sinceUtc) {
+        _catching = true;
+        var t = new Thread(delegate() {
+            try {
+                for (int i = 0; i < _folders.Count && !_closed; i++) {
+                    var todo = new Stack<string>(); todo.Push(_folders[i]);
+                    while (todo.Count > 0 && !_closed) {
+                        var d = new DirectoryInfo(todo.Pop());
+                        try { foreach (var f in d.EnumerateFiles()) { if (_closed) return; if (!_ext.Contains(f.Extension)) continue; if (f.CreationTimeUtc >= sinceUtc || f.LastWriteTimeUtc >= sinceUtc || ChangedUtc(f.FullName) >= sinceUtc) Add(f.FullName); } } catch { }
+                        if (!_sub[i]) continue;
+                        try { foreach (var s in d.EnumerateDirectories()) if ((s.Attributes & FileAttributes.ReparsePoint) == 0) todo.Push(s.FullName); } catch { }
+                    }
+                }
+            } catch { } finally { _catching = false; }
+        });
+        t.IsBackground = true; t.Priority = ThreadPriority.Lowest; t.Start();
+    }
+    public void Dispose() { _closed = true; foreach (var w in _w) { try { w.EnableRaisingEvents = false; w.Dispose(); } catch { } } _w.Clear(); }
 }
 '@
 }
@@ -399,6 +457,26 @@ function Clear-YumFileGuardAbandoned {
     return $list.Count
 }
 
+function Set-YumFileGuardWaiting {
+    # 5.29.3 (Q-082): files that arrive during a game wait in memory only, so they were never checked when YUMRAM or the PC was
+    # closed first. While any wait, config.json holds since when - a time only, no file name - and the next start looks again.
+    param([bool]$Waiting)
+    $has=-not [string]::IsNullOrEmpty([string]$script:Yum.Config['GuardWaitingSince'])
+    if($Waiting -and -not $has){ Update-YumConfigValue -Name 'GuardWaitingSince' -Value ([datetime]::UtcNow.AddMinutes(-1).ToString('o',[Globalization.CultureInfo]::InvariantCulture)) }
+    elseif(-not $Waiting -and $has){ Update-YumConfigValue -Name 'GuardWaitingSince' -Value '' }
+}
+
+function Start-YumFileGuardCatchUp {
+    # At the start: files were still waiting when YUMRAM last closed. $true when it looks for them.
+    param($Watch)
+    $s=[string]$script:Yum.Config['GuardWaitingSince']; if(-not $s){ return $false }
+    $at=[datetime]::MinValue
+    if(-not [datetime]::TryParse($s,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind,[ref]$at)){ Set-YumFileGuardWaiting -Waiting $false; return $false }
+    $Watch.CatchUp($at.ToUniversalTime())
+    Write-YumLog 'Real-time file check: files were still waiting when YUMRAM last closed - looking for them now.'
+    return $true
+}
+
 function Invoke-YumFileGuardTick {
     # Called from the Guard tick (controller worker, every 3 s).
     if($script:Yum.Config['GuardEnabled'] -eq $false -or $script:Yum.Config['GuardFiles'] -eq $false){ Stop-YumFileGuard; return }
@@ -411,6 +489,7 @@ function Invoke-YumFileGuardTick {
         $fg.Watch=New-Object YumFileWatch(([string[]]@($folders | ForEach-Object { [string]$_.Path })),([bool[]]@($folders | ForEach-Object { [bool]$_.Sub })),([string[]]$script:YumFileGuardExtensions))
         $fg.Exclude=@(Get-YumFileGuardExclusions)
         try{ Write-YumLog ('Real-time file check on: {0}.' -f ($fg.Watch.Folders -join '; ')) }catch{}
+        try{ [void](Start-YumFileGuardCatchUp -Watch $fg.Watch) }catch{ Write-YumLogException -Context 'Looking for waiting files failed' -Exception $_.Exception }
     }
     # A finished batch.
     if($fg.Job -and $fg.Job.Handle.IsCompleted){
@@ -422,7 +501,9 @@ function Invoke-YumFileGuardTick {
         if(([datetime]::UtcNow-[datetime]$fg.Job.Started).TotalMinutes -gt 5){ try{ Write-YumLog 'Real-time file check: a batch took over 5 minutes - stopped.' }catch{}; Stop-YumFileGuard }   # watchdog
         return
     }
-    try{ if(Test-YumGameQuiet){ return } }catch{}   # files wait (in the watch list) until the game closes
+    # Idle: free the scanner after a quiet while (also during a game).
+    if($fg.Runspace -and ([datetime]::UtcNow-[datetime]$fg.LastWork).TotalMinutes -ge $script:YumFileGuardIdleMinutes){ try{ $fg.Runspace.Dispose() }catch{}; $fg.Runspace=$null }
+    try{ if(Test-YumGuardWait){ if($fg.Watch.Pending -gt 0){ Set-YumFileGuardWaiting -Waiting $true }; return } }catch{}   # files wait (in the watch list) until the game closes, an hour at most
     $todo=@()
     foreach($p in @($fg.Watch.TakeSettled(2000))){ if(-not (Test-YumFileGuardCandidate -Path $p -Exclude $fg.Exclude)){ $todo+=$p } }
     if(([datetime]::UtcNow-[datetime]$fg.Window).TotalMinutes -ge 10){ $fg.Window=[datetime]::UtcNow; $fg.InWindow=0; $fg.CapLogged=$false }
@@ -431,6 +512,82 @@ function Invoke-YumFileGuardTick {
         if($todo.Count -gt $room){ if(-not $fg.CapLogged){ $fg.CapLogged=$true; try{ Write-YumLog ('Real-time file check: over {0} new files in 10 minutes (an install or unpacking) - the rest are left to the next scan.' -f $script:YumFileGuardMaxPer10Min) }catch{} }; $todo=@($todo | Select-Object -First $room) }
         if($todo.Count){ $fg.InWindow=[int]$fg.InWindow+$todo.Count; Start-YumFileGuardScan -Paths ([string[]]$todo); return }
     }
-    # Idle: free the scanner after a quiet while.
-    if($fg.Runspace -and ([datetime]::UtcNow-[datetime]$fg.LastWork).TotalMinutes -ge $script:YumFileGuardIdleMinutes){ try{ $fg.Runspace.Dispose() }catch{}; $fg.Runspace=$null }
+    if($fg.Watch.Pending -eq 0 -and -not $fg.Watch.CatchingUp){ Set-YumFileGuardWaiting -Waiting $false }   # nothing waits any more
+}
+
+function Get-YumPcStateText {
+    # For a log line: how busy this PC is now. The processor figure is YUMRAM's last reading, not a new one.
+    $cpu='not read yet'; try{ $s=$script:Yum.TelemetryCache['Snapshot']; if($null -ne $s -and $null -ne $s.CPU){ $cpu='{0:N0} %' -f [double]$s.CPU } }catch{}
+    $free='not read'; try{ $m=Get-YumMemoryTelemetry; if($null -ne $m){ $free='{0:N0} MB' -f ([double]$m.AvailableBytes/1MB) } }catch{}
+    return ('processor {0}, free memory {1}' -f $cpu,$free)
+}
+
+function Write-YumStartCheck {
+    # 5.29.3 (open problems 3 and 31): 30 seconds after YUMRAM started one line says how far it is, and at 60 seconds another
+    # one when the ransomware guard isn't on yet. A test machine that is lost early then still leaves something to go by.
+    param([double]$Age=([datetime]::Now-[Diagnostics.Process]::GetCurrentProcess().StartTime).TotalSeconds)
+    $told=[int]$script:Yum['StartCheckTold']; if($told -ge 2 -or $Age -lt 30 -or ($told -eq 1 -and $Age -lt 60)){ return }
+    $guard=$(if($script:Yum.Config['RansomGuard'] -eq $false){'switched off'}elseif($null -ne $script:Yum['RansomGuardObject']){'on'}elseif([string]$script:Yum['RansomGuardProblem']){'did not start'}elseif([bool]$script:Yum['RansomGuardTried']){'starting'}elseif($null -ne $script:Yum['RansomGuardStart']){'waits for its 20 seconds'}else{'not asked for yet'})
+    if($told -eq 1){ $script:Yum['StartCheckTold']=2; if($guard -in 'on','switched off'){ return } }else{ $script:Yum['StartCheckTold']=$(if($Age -ge 60){2}else{1}) }
+    Write-YumLog ('Start check: {0:N0} s after the start the window''s timer had {1} turns. Ransomware guard: {2}. This PC: {3}.' -f $Age,[long]$script:Yum['WindowTicks'],$guard,(Get-YumPcStateText))
+}
+
+function Write-YumWindowStandstill {
+    # 5.29.3 (open problems 3, 17 and 31): called by the controller worker every second. The window's own meter
+    # (Start-YumUiLagProbe) has a turn every 250 ms; a question that waits for an answer doesn't stop it. With no turn for 5
+    # seconds the window can't react: that goes to the log while it lasts, with what the window was doing, and when it is over.
+    # Before this it was known only afterwards, or never when YUMRAM or the PC was ended meanwhile. Three rounds in a row, so
+    # a PC that just woke up doesn't count. Nothing is changed or restarted here.
+    param([int]$LateMs=5000,[int]$Rounds=3,[int]$MaxNotes=20)
+    $p=$script:Yum['UiLagProbe']; if($null -eq $p){ return }
+    if($null -eq $script:Yum['WindowStill']){ $script:Yum['WindowStill']=@{Rounds=0;Worst=0L;Told=$false;Notes=0} }
+    $s=$script:Yum['WindowStill']; $late=[long]$p.Clock.ElapsedMilliseconds-[long]$p.Last-[long]$p.Interval
+    if($late -lt $LateMs){
+        if($s.Told){ Write-YumLog ('Window: answers again after about {0:N0} s.' -f ($s.Worst/1000)) }
+        $s.Told=$false; $s.Rounds=0; $s.Worst=0L; return
+    }
+    $s.Rounds=[int]$s.Rounds+1; $s.Worst=[Math]::Max([long]$s.Worst,$late)
+    if($s.Told -or $s.Rounds -lt $Rounds -or [int]$s.Notes -ge $MaxNotes){ return }
+    $s.Told=$true; $s.Notes=[int]$s.Notes+1
+    $what=$(if([bool]$script:Yum['WindowTickBusy']){'its regular turn, step '+[string]$script:Yum['WindowStep']}else{'something else than its regular turn (last step '+[string]$script:Yum['WindowStep']+')'})
+    Write-YumLog ('Window: no answer for {0:N0} s. Busy with {1}, page {2}. This PC: {3}.' -f ($late/1000),$what,[string]$script:Yum['CurrentPage'],(Get-YumPcStateText))
+}
+
+function Invoke-YumWindowWatch {
+    # 5.29.3 (Q-021): called by the controller worker every second. The window's timer starts the ransomware guard and
+    # shows every notice; when it stands still the window looks normal and nothing tells you. So this part, which runs
+    # apart from the window, looks whether the timer still has its turns (WindowTickUtc, UI\MainWindow.ps1) and starts it
+    # again when not - with a line in the log each time, never silently.
+    # Not a stopped timer: a turn still going on (WindowTickBusy: a question waits for an answer), and the first seconds
+    # after the PC slept - it must stand still for 20 rounds of this loop as well as 60 seconds.
+    # Stop and Start only take the timer's own locks, so they are used from here without waiting for the window.
+    param([int]$StillSeconds=60,[int]$Rounds=20,[int]$MaxRestarts=5)
+    $timer=$script:Yum['UiTimer']; $at=$script:Yum['WindowTickUtc']
+    if($null -eq $timer -or $null -eq $at){ return }
+    if($null -eq $script:Yum['WindowWatch']){ $script:Yum['WindowWatch']=@{SinceUtc=[datetime]::UtcNow;Still=0;Restarts=0;RestartTurns=-1L;GaveUp=$false;Told1=$false;Told10=$false} }
+    $w=$script:Yum['WindowWatch']; $turns=[long]$script:Yum['WindowTicks']; $still=([datetime]::UtcNow-[datetime]$at).TotalSeconds
+    if([bool]$script:Yum['WindowTickBusy']){ $w.Still=0; return }
+    if($still -lt $StillSeconds){
+        $w.Still=0
+        if($w.RestartTurns -ge 0 -and $turns -gt $w.RestartTurns){ Write-YumLog ('Window timer: running again after the restart ({0} turns so far).' -f $turns); $w.RestartTurns=-1L; $w.GaveUp=$false }
+        # Two lines per start that say it is alive: what a test or a look at the log needs ("the process runs" is not enough).
+        $age=([datetime]::UtcNow-[datetime]$w.SinceUtc).TotalMinutes
+        if(-not $w.Told1 -and $age -ge 1){ $w.Told1=$true; Write-YumLog ('Window timer: running, {0} turns in the first minute.' -f $turns) }
+        elseif(-not $w.Told10 -and $age -ge 10){ $w.Told10=$true; Write-YumLog ('Window timer: running, {0} turns in the first 10 minutes.' -f $turns) }
+        return
+    }
+    $w.Still=[int]$w.Still+1
+    if($w.Still -lt $Rounds){ return }
+    $w.Still=0
+    if($w.GaveUp){
+        # The timer that keeps an open Security page up to date is the one that stopped: the window is asked directly.
+        $call=$script:Yum['SecurityLiveCall']; $win=$script:Yum['Window']
+        if($null -ne $call -and $null -ne $win){ try{ [void]$win.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background,[Delegate]$call) }catch{} }
+        return
+    }
+    if([int]$w.Restarts -ge $MaxRestarts){ $w.GaveUp=$true; Write-YumLog ('Window timer: stopped again after {0} restarts - not tried again. The Security page offers Restart YUMRAM.' -f $w.Restarts); return }
+    $w.Restarts=[int]$w.Restarts+1; $w.RestartTurns=$turns
+    $probe=0; try{ $probe=[int]$script:Yum['UiLagProbe'].Ticks }catch{}
+    Write-YumLog ('Window timer: STOPPED - no turn for {0:N0} s after {1} turns (the window''s other timer: {2} turns in its current 5 minutes). Restart {3}.' -f $still,$turns,$probe,$w.Restarts)
+    $timer.Stop(); $timer.Start()
 }

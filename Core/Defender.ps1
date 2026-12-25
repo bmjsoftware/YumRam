@@ -112,7 +112,7 @@ function Get-YumDefenderUndoMessage {
     $asr=@($blocked | Where-Object { [string]$_.Key -like 'asr-*' })
     if($asr.Count){ $how+=(' Windows Security has no Allow button for blocks by {0}.' -f $(if($asr.Count -eq 1){'this rule'}else{'these rules'})) }
     if(@($blocked | Where-Object { [string]$_.Key -eq 'netprot' }).Count){ $how+=' Windows Security has no Allow button for a blocked website.' }
-    return ('{0}: {1}. {4} on, which is safe.{2}{3}' -f $start,$who,$how,$tail,$(if($one){'It stays'}else{'They stay'}))
+    return ('{0}: {1}. {4} on.{2}{3}' -f $start,$who,$how,$tail,$(if($one){'It stays'}else{'They stay'}))
 }
 
 function ConvertTo-YumDefenderEntries {

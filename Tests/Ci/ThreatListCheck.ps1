@@ -77,7 +77,7 @@ try{
     if(-not (Test-NeverSend $consentNow)){ Stop-Check 2 'not checked: Windows did not take "never send samples" on this machine' }
     Write-Host '::notice title=Defender on this machine::samples not sent; not equal to a home PC with Windows'' defaults'   # said with every result of this check
     # ---- the published YUMRAM, compared with its published checksum
-    $o=Invoke-Native { gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" }; if($LASTEXITCODE){ Stop-Check 2 'the published version could not be read' }
+    $o=Invoke-Native { gh api "repos/bmjsoftware/YumRam/releases/latest" }; if($LASTEXITCODE){ Stop-Check 2 'the published version could not be read' }
     $rel=($o -join "`n") | ConvertFrom-Json; $a=@($rel.assets | Where-Object { [string]$_.name -match '^YUMRAM-Setup-[\d.]+\.exe$' })[0]
     if(-not $a -or [string]$a.digest -notmatch '^sha256:([0-9a-f]{64})$'){ Stop-Check 2 'no published setup with a checksum' }; $want=$Matches[1]
     # ---- Defender as on a normal PC, with its newest definitions
@@ -122,7 +122,7 @@ try{
 
     # ---- install and load, as this account or as a normal one
     $share=Join-Path $env:SystemDrive ('yumlist-'+[guid]::NewGuid().ToString('N').Substring(0,8)); New-Item -ItemType Directory -Path $share | Out-Null
-    $o=Invoke-Native { gh release download ([string]$rel.tag_name) --repo $env:GITHUB_REPOSITORY --dir $share --pattern ([string]$a.name) }; if($LASTEXITCODE){ Test-Reports; Stop-Check 2 'the published setup could not be downloaded' }
+    $o=Invoke-Native { gh release download ([string]$rel.tag_name) --repo bmjsoftware/YumRam --dir $share --pattern ([string]$a.name) }; if($LASTEXITCODE){ Test-Reports; Stop-Check 2 'the published setup could not be downloaded' }
     $Setup=Join-Path $share ([string]$a.name); if((Get-FileHash -LiteralPath $Setup -Algorithm SHA256).Hash -ne $want){ Stop-Check 2 'the setup is not the published file' }
     Say ('YUMRAM {0}, the published setup (checksum compared)' -f $rel.tag_name); $env:GH_TOKEN=''
     Copy-Item -LiteralPath $PSCommandPath -Destination $share; $me=Join-Path $share (Split-Path $PSCommandPath -Leaf)

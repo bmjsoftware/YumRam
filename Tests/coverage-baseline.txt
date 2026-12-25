@@ -20,7 +20,6 @@ Get-YumOptionalBackgroundProcessCandidates
 Get-YumOptionalBackgroundProcesses
 Get-YumOptionalServiceCandidates
 Invoke-YumIntelligentStopService
-Invoke-YumStopOptionalBackgroundProcess
 Invoke-YumStopOptionalService
 Save-YumServiceJournal
 Test-YumOptionalBackgroundProcess
@@ -32,15 +31,12 @@ Get-YumQuarantineItemState
 Protect-YumQuarantinePayload
 Read-YumQuarantineIndexFile
 Remove-YumOldClamAv
-Repair-YumQuarantine
 Reset-YumRestoredPermissions
 Set-YumQuarantineItemState
 # Core\Cleanup.ps1
 Get-YumGoalNowGB
-Get-YumIntelligentServiceCandidates
 Get-YumPassLimit
 Invoke-YumCleanup
-Invoke-YumIntelligentServiceStops
 Update-YumSnapshotMemory
 Publish-YumCleanupResult
 # Core\Community.ps1
@@ -51,12 +47,9 @@ Get-YumCommunityMachine
 Get-YumCommunityRamGB
 # Core\Config.ps1
 Add-YumConfiguredName
-ConvertTo-YumHashtable
 Get-YumConfigResetNoticePath
 Get-YumDefaultConfigPath
 Get-YumOptionalServices
-Get-YumRecycleBinRoom
-New-YumConfigFromDefaults
 Remove-YumConfiguredName
 # Core\ContextMenu.ps1
 Get-YumMenuClassFile
@@ -87,15 +80,12 @@ Test-YumWingetVersionText
 Write-YumAppUpdateJson
 Get-YumDriverOffersNow
 Get-YumWindowsUpdateOffersNow
-Test-YumAppRunningByName
-Test-YumAutoAppUpdateConditions
 # Core\Diagnostics.ps1
 Add-YumDiagFact
 Add-YumDiagPossible
 Add-YumDiagStep
 Get-YumBootTimeUtc
 Get-YumDiagCoverage
-Get-YumDiagDumps
 Get-YumDiagHardware
 Get-YumDiagSettings
 Get-YumDiagStorageMB
@@ -108,15 +98,12 @@ Write-YumDiagJson
 Get-YumCatList
 Get-YumFixedDriveRoots
 Get-YumOpenCacheApps
-Test-YumDiskAutoCleanDue
 # Core\Dns.ps1
 Get-YumDnsBenchmark
-Get-YumDnsUndoPath
 Get-YumHostsPath
 # Core\Duplicates.ps1
 Get-YumDuplicateSkipNames
 Get-YumQuickFingerprint
-Test-YumDuplicateSkipFolder
 Test-YumProgramFile
 Test-YumUnpackedProgram
 # Core\Elevation.ps1
@@ -138,7 +125,6 @@ Test-YumSameIds
 # Core\GameLaunch.ps1
 Find-YumGameDesktopShortcut
 Get-YumGameDesktopFolders
-Get-YumGameLaunchPath
 Get-YumGameShortcutExe
 Start-YumGameLaunchProcess
 Test-YumMainWindowShowing
@@ -163,20 +149,15 @@ Get-YumGuardMalwareHashes
 Initialize-YumFileWatchType
 # Core\HealthCheck.ps1
 Get-YumHealthItemLegacyKey
-Get-YumHealthKnownPath
-Test-YumRestartPending
 # Core\Intelligence.ps1
-Apply-YumManualOrganizationToRecord
 Get-YumCachedExecutableIdentity
 Get-YumExecutableIdentity
-Get-YumIntelligenceClassification
 Get-YumIntelligenceDbKey
 Get-YumIntelligenceDbPath
 Get-YumManualOrganizationPath
 Get-YumManualOrganizationsFromObject
 Get-YumRecordIdentityFields
 Load-YumIntelligenceDb
-Load-YumManualOrganizations
 # Core\LiveReadings.ps1
 Get-YumDiskTypes
 Get-YumGpuShortName
@@ -185,7 +166,6 @@ Initialize-YumGpuInfoType
 Initialize-YumNvmlType
 Start-YumLiveSampler
 # Core\Logging.ps1
-Get-YumLogPath
 Write-YumLogException
 # Core\MemoryReclaim.ps1
 Get-YumMemoryReclaimSnapshot
@@ -217,25 +197,19 @@ Save-YumResearchCache
 Test-YumKnownSystemIdentity
 Test-YumResearchHasDurableIdentity
 # Core\Safety.ps1
-Test-YumProtectedProcess
 # Core\Scanner.ps1
 Get-YumProcessSnapshotRows
 Get-YumScannerAppRows
-Get-YumScannerProcessRows
-Get-YumScannerPublisherInfo
-Get-YumScannerServiceRows
 Get-YumServiceScanRows
 Get-YumSystemScan
 Initialize-YumScannerPublisherCache
 Test-YumScannerNameMatch
-Test-YumScannerProtectedProcess
 # Core\Security.ps1
 Get-YumAntivirusProducts
 Get-YumCellWidth
 Get-YumExtensionName
 Get-YumFileSigner
 Get-YumJsonProp
-Get-YumPrivacyAccess
 Invoke-YumWingetRead
 # Core\Shredder.ps1
 Get-YumShredFiles
@@ -273,26 +247,22 @@ New-YumTelemetryRunspace
 Publish-YumSnapshot
 Start-YumTelemetry
 Stop-YumTelemetry
-Get-YumSnapshotCopy
 # Core\TelemetryWorker.ps1
 Fail-Worker
 Get-ForegroundPid
 Publish-Aux
 Publish-Core
 # Core\Uninstaller.ps1
-Add-YumLeftoverRowText
 Add-YumUninstallHistory
 Find-YumSteamGameFolder
 Get-YumFolderPersonalHint
 Get-YumFolderSizeMB
 Get-YumFolderStats
-Get-YumLeftoverUsedFolders
 Get-YumMsiProductState
 Get-YumProgramAiSummary
 Get-YumProgramInfoCachePath
 Get-YumProgramMainExe
 Get-YumStoreApps
-Get-YumUninstallBackupDirectory
 Initialize-YumLockCheckType
 New-YumRunLeftoverRow
 New-YumTaskLeftoverRow
@@ -321,8 +291,6 @@ Get-YumBloatHistoryPath
 Get-YumBloatRegistryKey
 Get-YumBloatUndoPath
 Get-YumIdleProcesses
-Get-YumPresentDeviceClasses
-Get-YumWindowsBloatApps
 Open-YumBloatStorePage
 Read-YumBloatJson
 Test-YumBloatNeverRemove
@@ -330,16 +298,13 @@ Test-YumBloatNeverRemove
 Find-YumWireGuard
 Get-YumVpnTunnelDisplayLabel
 Get-YumWireGuardStorePath
-Save-YumWireGuardList
 # Core\YumScan.ps1
 Get-YumScanEngineInfo
 Get-YumScanSigner
 Read-YumLastScanLog
-Save-YumOwnScanState
 Stop-YumMemoryFindProcess
 Test-YumLastScanFindsRecheck
 Test-YumOwnScanEngine
-Get-YumOwnScanState
 # Core\YumVpn.ps1
 Get-YumVpnEngineFolder
 Get-YumOwnTunnelStatus
@@ -376,21 +341,15 @@ Update-YumDiagStatusView
 Get-YumResearchStatusForUi
 Get-YumSettingsSearchIndex
 Initialize-YumSettingsShell
-Invoke-YumEndTask
-Set-YumIntelligenceFilter
 Show-YumTopProcesses
 Start-YumIntelligenceScanAsync
 Update-YumIntelligenceCardHighlight
 Update-YumIntelligenceSelectionPanel
-Update-YumProcessExplanation
-Update-YumProcessRows
 Update-YumProcessVramText
 Get-YumDonateGoalText
-Invoke-YumSupportNote
 Remove-YumOwnedResearchLiveCheckpoint
 Update-YumIntelligenceActivityLook
 # UI\DiskCleanupPage.ps1
-Get-YumDiskPickable
 Get-YumDuplicateWhereChoices
 Set-YumCleanProgress
 Set-YumDiskPickAll
@@ -404,7 +363,6 @@ Start-YumDiskMeasure
 Start-YumDiskWork
 Start-YumOrphanRemoval
 Start-YumOrphanScan
-Start-YumShredRun
 Update-YumDiskButtons
 Update-YumDiskExplanation
 Update-YumDiskPickAll
@@ -429,14 +387,11 @@ Show-YumGameLaunches
 Show-YumGameLaunchInEditor
 Update-YumGameLaunchList
 # UI\HealthPage.ps1
-Get-YumHealthLast
 Get-YumHealthLastPath
 Get-YumNavCounts
 Get-YumViewMode
 Invoke-YumHealthAction
-Save-YumHealthLast
 Start-YumHealthCheck
-Update-YumHealthLink
 Update-YumNavBadges
 Update-YumViewModeButtons
 Show-YumStabilityChoice
@@ -449,9 +404,7 @@ Get-YumUiSnapshot
 Set-YumGraphRange
 Start-YumApplicationUi
 Start-YumFirstIntelligenceScan
-Stop-YumSingleInstance
 Test-YumAdministrator
-Update-YumAutoUpdate
 Update-YumCleanupResultUI
 Update-YumCpuBalanceUi
 Update-YumGameCard
@@ -478,7 +431,6 @@ Show-YumFromMiniBar
 Show-YumMiniBar
 # UI\SecurityPage.ps1
 Invoke-YumVpnConfigWatch
-New-YumScanFindRow
 Remove-YumVirusTotalCleanFinds
 Select-YumSecurityArea
 Select-YumVpnConfigFile
@@ -489,7 +441,6 @@ Start-YumDefenderJob
 Start-YumSecurityLoad
 Test-YumScanMenu
 Update-YumClamPanel
-Update-YumSecurityExplanation
 Update-YumWireGuardRows
 Watch-YumWireGuardJob
 Add-YumVpnConfigFile
@@ -512,8 +463,6 @@ Start-YumInventoryLoad
 Stop-YumInventoryLoad
 Update-YumInventoryDetails
 Update-YumInventoryList
-Update-YumStartupExplanation
-Update-YumStartupList
 Update-YumInventoryCategoryBox
 # UI\Themes.ps1
 ConvertFrom-YumHsl
@@ -522,7 +471,6 @@ Get-YumHexLuminance
 Get-YumWindowsThemeInfo
 New-YumAccentRoles
 New-YumToneRoles
-Restart-YumApp
 # UI\Tray.ps1
 Hide-YumToTray
 Invoke-YumCloseToBackground
@@ -546,13 +494,10 @@ Update-YumUninstallList
 Update-YumUninstallStrip
 Start-YumForcedRemoval
 # UI\UpdatesPage.ps1
-Invoke-YumUpdatesAction
 Set-YumUpdateRowState
 Set-YumUpdatesPickAll
-Start-YumProgramUpdates
 Start-YumPublisherCheck
 Start-YumUpdatesLoad
-Update-YumProgramRowsFromState
 Update-YumUpdateBusyUi
 Update-YumUpdatesExplanation
 Update-YumUpdatesList
@@ -566,8 +511,3 @@ Get-YumBloatSelection
 Invoke-YumBloatRemoveApps
 Set-YumBloatAppRows
 Start-YumBloatScan
-Start-YumBloatWork
-Update-YumBloatButtons
-Update-YumBloatExplanation
-Update-YumBloatSettingsList
-Update-YumBloatSummary

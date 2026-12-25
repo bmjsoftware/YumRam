@@ -21,7 +21,7 @@ $labels=New-Object System.Collections.Generic.List[string]
 foreach($a in $ast.FindAll({param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -match 'BigPowerText\.Text$'},$true)){
     foreach($s in $a.Right.FindAll({param($x) $x -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $x.StringConstantType -ne 'BareWord'},$true)){ if(-not $labels.Contains($s.Value)){ $labels.Add($s.Value) } }
 }
-Assert-That ($labels.Contains('Update VPN and reconnect') -and $labels.Contains('Connect') -and $labels.Contains('Disconnect') -and $labels.Contains('Reconnect')) ('The labels were found in the page code: {0}' -f ($labels -join ', ')); Pass
+Assert-That ($labels.Contains('Update VPN and reconnect') -and $labels.Contains('Connect') -and $labels.Contains('Disconnect') -and $labels.Contains('Remove the block') -and $labels.Contains('Reconnect')) ('The labels were found in the page code: {0}' -f ($labels -join ', ')); Pass
 
 [xml]$x=Read-YumXamlText -Path (Join-Path $repoRoot 'UI\Xaml\Vpn.xaml')
 $win=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x))
@@ -51,6 +51,7 @@ $tb.Text='Connect'; Set-YumVpnBigPowerFit -Ui $ui
 Assert-That ($tb.FontSize -eq 17 -and $icon.FontSize -eq 38) 'A short label keeps 17 px and the full icon.'; Pass
 
 Assert-That ((Get-YumVpnBigPowerName -Text 'Update VPN and reconnect') -eq 'Update the VPN and reconnect') 'Screen readers: "Update the VPN and reconnect".'; Pass
+Assert-That ((Get-YumVpnBigPowerName -Text 'Remove the block') -eq 'Remove the internet block') 'Screen readers: not "Remove the block the VPN".'; Pass
 Assert-That ((Get-YumVpnBigPowerName -Text 'Connect') -eq 'Connect the VPN' -and (Get-YumVpnBigPowerName -Text ('Connecting'+[char]0x2026)) -eq 'Connecting the VPN' -and (Get-YumVpnBigPowerName -Text 'Disconnect') -eq 'Disconnect the VPN') 'Screen readers: "Connect the VPN", "Connecting the VPN", "Disconnect the VPN".'; Pass
 
 Write-Output ('VpnBigButtonLayoutTest passed ({0} checks, {1} labels).' -f $checks,$labels.Count)

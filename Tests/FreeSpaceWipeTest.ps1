@@ -50,6 +50,25 @@ try{
     Assert-That (-not [IO.Directory]::Exists("${L}:\EFSTMPWP")) 'Junction removed.'
     Assert-That ([IO.File]::Exists((Join-Path $keep 'important.txt'))) 'The junction''s target was not followed.'
     Assert-That (-not (Remove-YumFreeSpaceWipeLeftover -Letter $L)) 'Nothing left the second time.'
+
+    # 5.29.3 (Q-080): closing YUMRAM, or the PC going off, never leaves the drive full. A harmless waiting program stands in
+    # for Windows' tool; the settings of this test are its own.
+    $script:Yum.ConfigDirectory=$keep; $script:Yum.ConfigFile=(Join-Path $keep 'config.json')
+    $fill={ New-Item -ItemType Directory "${L}:\EFSTMPWP" -Force | Out-Null; [IO.File]::WriteAllText("${L}:\EFSTMPWP\EFS0.TMP",'x') }
+    $idle={ $i=New-Object Diagnostics.ProcessStartInfo((Join-Path ([Environment]::SystemDirectory) 'ping.exe'),'-n 60 127.0.0.1'); $i.UseShellExecute=$false; $i.CreateNoWindow=$true; [Diagnostics.Process]::Start($i) }
+    & $fill; Update-YumConfigValue -Name WipeDrive -Value $L; $p=& $idle; $script:Yum['WipeJob']=@{Process=$p;Letter=$L;Started=(Get-Date);Stopped=$false;Button=$null}
+    Assert-That (-not (Confirm-YumExitWhileWiping -Ask { param($t) $script:Asked=$t; $false }) -and $script:Asked -match 'the wipe stops') 'Closing by hand asks first; No keeps YUMRAM open.'
+    Assert-That (Confirm-YumExitWhileWiping -Ask { param($t) $true }) 'Yes closes.'
+    Stop-YumFreeSpaceWipeOnExit
+    Assert-That ($p.HasExited -and -not (Test-YumFreeSpaceWipeLeftover -Letter $L) -and -not [string]$script:Yum.Config['WipeDrive'] -and $null -eq $script:Yum['WipeJob']) 'YUMRAM closes: the tool stops, the space is free, nothing is remembered.'
+    Assert-That (Confirm-YumExitWhileWiping -Ask { param($t) throw 'asked' }) 'Without a wipe nobody is asked.'
+    Assert-That ((Clear-YumFreeSpaceWipeAtStart -Running { $false }) -eq '') 'A normal start: nothing to do.'
+    & $fill; Assert-That ((Clear-YumFreeSpaceWipeAtStart -Running { $false }) -eq '' -and (Test-YumFreeSpaceWipeLeftover -Letter $L)) 'A folder YUMRAM did not start stays.'
+    Update-YumConfigValue -Name WipeDrive -Value $L
+    Assert-That ((Clear-YumFreeSpaceWipeAtStart -Running { $true }) -eq '' -and (Test-YumFreeSpaceWipeLeftover -Letter $L) -and [string]$script:Yum.Config['WipeDrive'] -eq $L) 'Windows'' tool still runs: untouched, and remembered.'
+    Assert-That ((Clear-YumFreeSpaceWipeAtStart -Running { $false }) -eq $L -and -not (Test-YumFreeSpaceWipeLeftover -Letter $L) -and -not [string]$script:Yum.Config['WipeDrive']) 'After a power cut the next start frees the space.'
+    Assert-That ([IO.File]::Exists("${L}:\mine.txt")) 'Other files are still there.'
+    Update-YumConfigValue -Name WipeDrive -Value 'C:\x'; Assert-That ((Clear-YumFreeSpaceWipeAtStart -Running { $false }) -eq '' -and -not [string]$script:Yum.Config['WipeDrive']) 'Only a drive letter counts.'
 } finally {
     & subst.exe "${L}:" /D | Out-Null
     Remove-Item -LiteralPath $tmp,$keep -Recurse -Force -ErrorAction SilentlyContinue
@@ -59,4 +78,7 @@ try{
 $pg=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\DiskCleanupPage.ps1')); $xa=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\DiskCleanup.xaml'))
 Assert-That ($xa -match 'x:Name="Wipe"' -and $pg -match "'Wipe'" -and $pg -match 'Start-YumFreeSpaceWipeRun -Button') 'Disk cleanup has the Wipe free space button.'
 Assert-That ($pg -match 'OKCancel' -and $pg -match 'Stop-YumFreeSpaceWipe -Process' -and $pg -match 'Remove-YumFreeSpaceWipeLeftover -Letter \$j\.Letter') 'It asks first, can be stopped and cleans up after itself.'
+$mw=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\MainWindow.ps1')); $tr=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Tray.ps1')); $th=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Themes.ps1'))
+Assert-That ($mw -match 'Add_Closed\(\{try\{Save-YumHistory\}catch\{\};try\{Stop-YumFreeSpaceWipeOnExit\}' -and $mw -match 'Clear-YumFreeSpaceWipeAtStart' -and $mw -match 'Confirm-YumExitWhileWiping') 'The window does it when it closes and at the next start, and asks.'
+Assert-That (([regex]::Matches($tr,'Confirm-YumExitWhileWiping')).Count -eq 2 -and $th -match 'Confirm-YumExitWhileWiping' -and $pg -match 'Name WipeDrive -Value \(\[string\]\$d\.Letter\)') 'Exit and restart ask too, and the drive is remembered before the wipe starts.'
 'FreeSpaceWipeTest passed'

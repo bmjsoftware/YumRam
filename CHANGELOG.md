@@ -1,5 +1,251 @@
 # Changelog
 
+# YUMRAM 5.29.3 — A fix for pauses in YUMRAM's automatic work, and a more honest Security page
+
+- **YUMRAM's window no longer stops its regular work without a word.** Now and then, while one of the small help texts
+  under the mouse was open, everything the window does by itself could stand still until that text closed: no notices,
+  and when it happened right after the start, no ransomware guard. The cause is fixed. If the window's regular work ever
+  stops for another reason, YUMRAM notices within about a minute and a half, starts it again and writes it in its log.
+- **The Security page says what is really running.** The antivirus, YUMRAM Guard and ransomware guard entries said "On"
+  as soon as they were switched on. They now say "On" only while they really run. Otherwise they say what is wrong, with
+  a button that starts them or restarts YUMRAM. While the page is open it follows along by itself, and the ransomware
+  guard's switch shows right away. The firewall entry notices when Windows' firewall service is stopped,
+  and the memory integrity entry when it is switched on but not running.
+- **YUMRAM notices your games with Automatic care off too.** Before, it looked for games only while Automatic care was on,
+  and that is off on a new install. While it is off, YUMRAM looks for a game and at your
+  free memory every few seconds and, while you play, measures memory and processor for your game session. It frees no memory, and Automatic care stays off until you turn it on.
+- **If you already said yes to "Share my game results":** with Automatic care off, YUMRAM noticed no
+  games, so it had none to send.
+  After this update your game results go out after each game, as you agreed. If no game was ever sent from your PC, YUMRAM
+  first shows you once what is sent, with a "Stop sharing" button. You can also turn off "Share my game results" in
+  Settings > Privacy and data any time.
+- **"Detect games automatically" off now means off.** Before, the games YUMRAM knows by name were still kept as game sessions
+  and shared if you share your results. Now YUMRAM keeps no new sessions then, and games you play from then on aren't shared.
+  Games saved before that can still be shared while sharing is on. To stop that, turn off sharing or delete the saved sessions.
+  YUMRAM still checks whether a game it knows is running, only so that it doesn't disturb it.
+- **If you never answered whether you want to share game results,** YUMRAM may now ask you once, after you have played a few
+  games. If you said no, it doesn't ask again and nothing is sent.
+- **Delete your saved game sessions.** YUMRAM keeps your last 20 game sessions on your PC, also when sharing is off. A new
+  button in Settings > CPU and gaming deletes them. Sessions that haven't been shared yet are then never shared. Results you
+  already shared stay with us.
+- **Gaming power mode works with Automatic care off.** If you turned it on, YUMRAM now switches to the power plan you picked
+  during every game it notices, and puts your own plan back afterwards.
+- **Games that were not shared, and nobody said why.** Three things were behind that. Epic games in a folder not called
+  "Epic Games" weren't noticed: YUMRAM now also reads Epic's own list of installed games on your PC. A game that was still
+  running when YUMRAM or the PC was closed was lost: it is now kept (up to a minute of its end can be missing), and what
+  wasn't sent yet goes out soon after YUMRAM starts, if you share your results. And if your
+  last game wasn't shared, Settings > Privacy and data now says why, in plain words.
+- **Two games at once, or a small companion game that is open all day.** YUMRAM treated any open game as being played. While a
+  desktop companion from Steam was open, new files and programs weren't checked, and list updates and the weekly clean waited,
+  even for the whole day. Now a game counts as played while it is in front or something is full screen, and for 15 minutes after
+  that. A game that is only open in the background no longer holds anything back. Files that arrive while you play are now
+  also checked when YUMRAM or the PC was closed before the game was: YUMRAM looks for them at its next start.
+- **With two games open, both are left alone.** Before, only one of them was safe from trimming and CPU care. The game you
+  really play also stays the one YUMRAM follows when you look at another window, so its session isn't cut in two.
+- **A companion that is only open isn't counted as played.** A game gets a session, a light clean and a place in the shared
+  results only once it has been in front for about half a minute, and only the time you play counts.
+- **Guard no longer waits without end.** After an hour of play it checks what has arrived, then waits again. Programs that
+  started while you played are now checked too, also if they have ended since. Until now they were skipped, although the
+  Guard line promised a check afterwards. A threat list that is two days old is updated even while a game is open.
+- **New button "This isn't a game"** under the running game on the Overview. YUMRAM then treats it like any other program.
+  Settings > CPU and gaming brings it back.
+- **The "RAM is low" notice with Automatic care off is correct now.** It used the reading from when YUMRAM started. It now
+  uses the real one, comes at most once each time YUMRAM runs, and stays quiet while a game runs.
+- **The browser extension check says what the list really says.** YUMRAM compares your extensions with a public list. It
+  called every match "Known malicious" and told you to change your passwords, but that list names many of them for other
+  reasons, such as adware or a broken store rule. YUMRAM now shows the list's own reason, and talks about passwords
+  only for malware and spyware.
+- **Only extensions your browser really has count as installed.** Folders of extensions you removed long ago are now shown
+  as left over. Extensions you turned off say so, and the profile has the name your browser shows. If YUMRAM can't
+  read the browser's own list, it says that, on the Browsers card too. "Show its folder" keeps working after the browser updates an extension.
+- **The BIOS button opens your own board's page.** For ASUS boards with spaces in the name (most desktop boards), the button
+  on the Updates page ended at ASUS's general support page. It now opens the BIOS page of exactly your board, after
+  checking that the page is there. If it isn't, you get a web search with the full name. YUMRAM also shows the newest BIOS
+  ASUS lists for these boards. MSI, ASRock and Acer: the button now looks for your model instead of a general page or an
+  internal code.
+- **Reset in Settings no longer turns "Look up unknown programs online" on.** That switch is off unless you turn it on, but
+  Reset on the "Privacy and data" page, or for all pages, followed by Apply switched it on. Reset now always uses the values
+  YUMRAM comes with. If the switch is on when you update, YUMRAM turns it off and asks you once; nothing is looked up before
+  you answer.
+- **Settings keeps every number you pick.** A few values, such as 30 seconds between cleanups or 3 programs per round, went
+  back to YUMRAM's own value at the next start.
+- **Cleaning temporary files leaves your own files alone.** Disk cleanup promised to keep documents, pictures, videos, music
+  and archives in the Temp folders, but some types weren't on its list and were deleted for good, for example .webp and .svg
+  pictures, .webm and .wmv videos, .html pages and .iso files. Now only file types that programs leave behind are deleted, and
+  every other type stays, also a file without any ending. A file added in the last 24 hours stays too, however old the file itself is.
+- **The question before a cleanup says what can be lost.** It promised "Your own files are never touched" for everything, also
+  for Windows.old, which can hold your old Documents. It now names what goes for good, and starts on No when that can be yours.
+  The same promise is gone from the menu, the page's heading, the Health check and "Can I undo it?".
+- **VPN: an IPv6 ping no longer goes past the VPN's block.** On a connection with IPv6, a program that sent a ping could get
+  past the kill switch and show your own IPv6 address. Of these messages, YUMRAM's VPN part now lets out only the ones
+  IPv6 needs to find your router and neighbours. The next time you press Connect, Windows asks once for
+  permission to update the VPN part. Until that is done, the VPN page says so, and also the notice when YUMRAM connects by itself
+  on an open Wi-Fi.
+- **The VPN page no longer says more than is true.** With a VPN file from work or home that carries only part of the traffic,
+  it said "You're protected. Everything this PC sends is encrypted". Now it asks YUMRAM's VPN itself how much it carries, says so
+  when only part goes through it, and says "to the internet", because your home network stays outside the VPN. While a
+  VPN is still waiting for its server, it says "Connecting" instead of "Connected".
+- **The VPN page follows by itself.** After another VPN app was switched off, it kept saying "Protected by your VPN app" until
+  you pressed Check again. While the page is open, it now notices such a change within a few seconds. It also shows by itself
+  when YUMRAM's own VPN stops or starts answering.
+- **"Protected by your VPN app" only when websites go through it.** A work or school VPN often carries only work traffic,
+  and YUMRAM still said you were protected. The VPN page now asks Windows which way websites take and says when they use
+  your normal connection. The warning about open Wi-Fi now also comes when only such a VPN is on.
+- **"VPN working" only when YUMRAM knows it.** "Check my connection" said so whenever it found no leak, also when it had
+  never seen your own connection. It now needs proof that websites go through the VPN; otherwise it says it can't tell yet
+  and how to find out. An older check is dropped when your VPN goes on or off.
+- **Open Wi-Fi while a game is open: you are told.** YUMRAM doesn't switch the VPN during a game, because that can drop an
+  online game. On a Wi-Fi it knew, it said nothing about that. Now it says so each time you join, and connects once the
+  game is closed.
+- **The shredder no longer destroys a file you didn't pick.** One file can have two names in two folders (a "hard link").
+  Shredding one of them destroyed the file in the other folder too. Now YUMRAM removes only the name you picked, leaves the
+  file whole in the other folder, and tells you so before and after. If Windows can't say whether a file has a second name, the
+  file is left alone. The window also stays usable while YUMRAM counts a large folder before asking.
+- **"Close program" gives you time to save.** When the program was asking "Save changes?", YUMRAM offered to force it closed
+  after about a second and didn't mention that question. Now it waits, tells you that the program may be waiting for your
+  answer, has another window open or only runs on in the background, and "No" is the preselected choice.
+- **Automatic program updates leave open programs alone.** When Windows didn't say which folder a program is in, YUMRAM took it
+  as closed and could update it while it was open. Now YUMRAM looks in more places, and when it still can't tell, the
+  program waits for you. If you open a program while its update is still downloading, the update stops. The Updates page names
+  the programs that were left alone and why. (Automatic updates are off unless you turned them on.)
+- **What's on my PC no longer takes a program's word for who made it.** A program that only wrote "Intel", "AMD" or
+  "NVIDIA" into its own file, or was called like a part of Windows or a security program, was shown as "Keep" and
+  98 % sure. The same went for a file that was only named like VoiceMeeter or an ASUS or HP tool. Now a matching signature or
+  the right protected folder has to show it. Otherwise the list says "Careful"
+  and why, and YUMRAM still leaves the program alone. "ESET" inside another word, such as "Reset", no longer counts.
+- **Uninstalling no longer leaves a program frozen.** When the ransomware guard has paused a program that you haven't
+  decided about yet, the uninstall asks first: end it, let it carry on, or keep YUMRAM. Before, YUMRAM was removed
+  without a word and the program stayed frozen. A quiet uninstall can't ask, so it removes nothing in that case.
+  The same when YUMRAM's note about paused programs can't be read: the uninstall says so and asks you to restart first.
+- **The uninstall says what it deletes for good.** When there are files in YUMRAM's quarantine, or backups of registry,
+  task and startup entries that it removed with other programs, the question now names them and how to keep them. Before,
+  they went without a word. A quiet uninstall can't ask, so it leaves them where they are.
+- **Undo for DNS works for every network.** YUMRAM noted what you had only for the first network you changed. After a change
+  on Wi-Fi and one on the cable, Undo put back Wi-Fi only. Each network now has its own Undo. The uninstall also says
+  that the DNS you chose stays, and what you had before.
+- **Uninstalling gives every "Start later" app back to Windows.** An app with a brace in its path or command, such as
+  {1A2B...}, was skipped and no longer opened when you signed in.
+- **"Report a problem" shows the report before anything leaves your PC.** The details are part of the GitHub page's
+  address, so GitHub received them as soon as the page opened. Now you see and can change them first, and the page opens
+  only after your click.
+- **Removing a VPN tunnel says what really happened.** YUMRAM always said "removed". If the tunnel's internet block could
+  not be taken away, nothing looked for it again and websites could stay blocked. YUMRAM now removes the block itself,
+  tells you when it can't, and tries again after a restart. The uninstaller finds such a block too.
+- **"Up to date" only after a check that worked.** When Windows Update or WinGet gave no answer, the Updates page could
+  still say "Up to date" or 0, and after a failed update "Every program is up to date". It now says "Not checked" and why.
+  The same goes for a list YUMRAM could read only in part, for an answer from only some of WinGet's sources, and for the
+  Health check. A program whose update could not be
+  confirmed stays in the list.
+- **Find duplicates: what you move can really be got back.** YUMRAM looked at each file by itself. Many files together could
+  be more than the Recycle Bin holds, and Windows then deletes the oldest ones in it for good. YUMRAM now moves only as much
+  as fits and leaves the rest where it is. If the Recycle Bin is nearly full, it says so before you press OK. Old installers
+  and leftovers of removed programs follow the same rule.
+- **Find duplicates leaves other people's files alone.** On a PC with several accounts, a search of the whole drive could
+  tick files in someone else's folders. Those folders and the shared Public folder are now left out. A file on a shared drive
+  that belongs to someone else is shown, never ticked.
+- **The shredder says when it could not get to everything.** A folder Windows didn't let YUMRAM open was skipped without a
+  word, and the result still said the files cannot be recovered. YUMRAM now says so before you press OK and again in the
+  result, with the name of the folder.
+- **The shredder leaves nothing of small files behind, and says what it can't overwrite.** From very small text files, a copy of the text could stay in Windows' own journal on
+  the drive after shredding. YUMRAM now overwrites them in a way that removes that too. Files that Windows keeps
+  compressed can't be overwritten in place: their old content stays in the free space for a while. YUMRAM now says so
+  before you press OK and again in the result. The question also names copies in other places, such as a backup, OneDrive
+  or a Windows restore point. A test now searches a whole test drive, byte by byte, after shredding.
+- **Uninstalling one copy of a program leaves the other copy alone.** With the 32-bit and the 64-bit version of the same
+  program installed, removing one could also take the folder, the settings or the list entry of the other. YUMRAM now
+  tells them apart and never offers what the other copy uses.
+- **Saves and mods outside Program Files are no longer ticked for removal.** After a game in a folder such as D:\Games or in
+  a Steam library was uninstalled, its folder was ticked although only saves or mods were left in it. It is now listed
+  under Check first.
+- **"Find leftovers" only calls a folder empty when it is empty.** Folders with plug-ins or other files were ticked as safe
+  because they held no program. They now need your own tick and a question follows, and folders with parts registered in
+  Windows are left out.
+- **Windows bloat says what goes with an app.** Removing a preinstalled app also deletes what was saved inside it: Clipchamp
+  projects, Sticky Notes, old OneNote notes, game progress. The page said "Your files are not touched". It now names what
+  can be lost before you confirm, and an app you have used is no longer part of "Remove all safe ones".
+- **Health check no longer calls a drive healthy when Windows doesn't know.** Such a drive is now shown as "Drive health not
+  known", with the advice to keep a backup.
+- **What's running no longer trusts a program's name alone.** Any file called "svchost.exe", in any folder, was shown as
+  part of Windows, with "Keep", and couldn't be closed there; any "spotify.exe" was shown as Spotify. Now the name counts
+  only when the file lies where Windows or an administrator put it, or when its maker signed it. Anything else gets its own line,
+  marked "Worth a look", with the reason. That includes programs started from Windows' own Temp folder, where any program can
+  put files. Startup apps follows the same rule: a program that only calls itself
+  security software is no longer locked on.
+- **Setup updates the YUMRAM you have.** It always offered the standard folder. With YUMRAM in another folder, it made a second
+  copy with new settings and said your settings were kept. Now it finds the folder, shows the privacy choices saved there, and
+  asks before it makes a second copy.
+- **Setup closes an open YUMRAM first.** The old version kept running, and what you chose in setup could be lost. Now
+  YUMRAM is asked to close, which saves your settings, and opens again afterwards. If it doesn't close, nothing is changed
+  and setup says so.
+- **A power cut during an update is put right.** It could leave a mix of old and new files. YUMRAM notices that at the next start, goes back
+  to the version it kept, and tells you.
+- **Health check doesn't call something fine that it couldn't check.** When a check failed or gave no answer, the simple view counted it with the ones that are fine, and the top of the page said "All good". Such checks now have a line of their own with their names, and the page, the Overview and the message at the end say how many were not checked. "No Windows bloat left" and "0 apps" only show when Windows really gave a list of apps.
+- **The same for the Security page and Startup apps.** When Windows gave no answer about the firewall, the administrator
+  prompts, remote sign-ins or updates, that line was simply missing and the top of the page could still say "Your PC is
+  protected". The threat check said "nothing suspicious" about places it had not been able to read. Now each such line
+  says "Not checked", the threat check names the places, and the top of the page says that not everything was checked.
+- **YUMRAM no longer says "no Bluetooth on this PC" when it doesn't know.** If Windows gave no list of the PC's devices,
+  Windows bloat could call the Bluetooth, print or card reader service not needed. Now it says nothing about them then.
+- **Startup apps no longer calls updaters "safe to turn off".** An updater keeps its program free of known security holes, so YUMRAM now says to keep it on. For a scheduled task the page says that turning it off switches the whole task off, with its other times, and no longer recommends it.
+- **The list of harmful browser extensions is updated even when GitHub limits YUMRAM's questions.** YUMRAM then got the virus rules another way, but not this list, and still said everything was current. It now gets both. If the list can't be updated, YUMRAM says so, tries again after a few hours, and after two days the Security page shows that the list is an old one.
+- **Wiping free space gives the space back when it is cut off.** Closing YUMRAM or shutting down during a wipe left the folder that fills the drive behind. YUMRAM now asks before it closes, stops the wipe and frees the space. After a power cut it does that at its next start.
+- **YUMRAM's own update waits until its work is done.** It could restart YUMRAM in the middle of a virus scan or while programs were being updated. It now waits for all of YUMRAM's work and says what it is waiting for.
+- **An internet block a VPN left behind can be removed.** If the VPN's internet block could not be removed, YUMRAM now shows it on the VPN page with a **Remove the block** button. It also finds blocks that earlier versions left behind, even after YUMRAM was uninstalled and installed again. The uninstaller checks that the block is gone, and if it isn't, it tells you what to do.
+- **YUMRAM.exe and the installer show their real build date.** Since 5.29.0 the date inside them was made up from the
+  file's contents, so 5.29.2 said it was built in 1997. It is now the date and time of the code it was built from, and
+  anyone can still build the same files again, with the same version of the compiler, and compare them.
+- **Updates are prepared in YUMRAM's own folder.** YUMRAM used to download and unpack an update in Windows' temporary
+  folder and start it from there. It now uses its own folder (with "Start without asking",
+  its protected admin-only folder, as before) and cleans it up afterwards. The update to 5.29.3 itself
+  still goes the old way; every update after it goes the new way.
+- **YUMRAM.exe starts YUMRAM in a simpler way.** An extra "hidden window" setting it did not need is gone. Nothing
+  changes on your screen.
+- **Sentences that promised too much are corrected.** Settings said that statistics are never sent, though game results are
+  sent if you chose to share them. It also said a game's desktop shortcut is never changed, though YUMRAM changes it when
+  you ask for that. Windows bloat said it never touches Edge, Windows Update or services; it never removes them, but it can
+  change some of their settings when you choose to. Each sentence like these is now on a list with the test that proves it.
+- **Identifying programs no longer uses winget.** "Identify my programs" said "offline", but it also asked Windows
+  Package Manager (winget) for its list, and winget contacted Microsoft's servers, even with "Look up unknown programs
+  online" off. YUMRAM no longer uses winget for this. With that switch off, YUMRAM looks nothing up online when it
+  identifies programs. When YUMRAM identifies a program for the first time, it now says "Your call" more often instead of
+  "Turn off is fine", because it has one source less to be sure what the program is. Programs it has already identified
+  keep their answer when you update.
+- **YUMRAM no longer calls parts of Windows fine to turn off.** On "What's on my PC", many services of Windows said
+  "Turn off is fine". "Look this item up again" could also change "Keep" to that, even for the Windows firewall and
+  Microsoft Defender. That was wrong. Parts of Windows now say "Keep", and wrong answers from before are corrected after
+  the update. If you turned something off because of it, please turn it back on in Windows.
+- **YUMRAM is now stricter about saying "Keep".** On "What's on my PC" and "What's running", some games, services and
+  start-up programs said "Keep" only because of their name, their folder or what they report about themselves. They now say
+  "Your call" or "Careful". That doesn't mean you should turn them off or remove them. For installed programs, "Keep" can
+  still go by the name and maker in Windows' list of installed programs, which YUMRAM doesn't check. YUMRAM's automatic
+  memory care still leaves the games it recognises alone.
+- **"Startup apps" no longer calls programs safe to turn off.** YUMRAM went by names there, so it could say this even
+  about virus protection. It now says "Your call" or "Careful" and tells you what to think about first. If you turned off
+  a security program or an updater because of it, please select it on that page and press "Turn back on".
+- **"Windows bloat" no longer calls apps safe to remove.** YUMRAM can't know whether you use an app, so it now says "Your
+  call". Windows services on that page no longer say "Turn off (recommended)" either.
+- **"Start only when needed" no longer stops printing without telling you.** In 5.29.0, YUMRAM offered it for Windows'
+  print service and said printing would still start it. On some versions of Windows it doesn't. YUMRAM now offers it only
+  where Windows has its own rule for starting the service. If you pressed it in an earlier version and printing may not
+  work, the Health check tells you how to put it back.
+- **"What's on my PC" now lists the Windows firewall and other core services without administrator rights too.** Before,
+  it left some of them out.
+- **The update no longer leaves you without YUMRAM when the old version doesn't answer.** Version 5.29.0 could fail to close
+  when the mouse rested on one of its buttons. The update then gave up, and YUMRAM could close a little later without opening
+  again. Now the setup shows a small note at the mouse, which can help YUMRAM close. If it still doesn't close, your old
+  version stays open and a message says what to do.
+- **YUMRAM no longer misses a quick answer from the VPN server.** After "Reconnect" or "Repair VPN", it could miss the answer
+  when the server was very near. "Repair VPN" then put the old settings back, and the internet could stay blocked until you
+  turned the VPN off.
+- **A switch for the update check of your programs and drivers.** YUMRAM looks for these updates about 3 minutes after it
+  starts and then about every 4 hours, and no page offered a way to turn that off. Settings > Privacy and data now has the
+  switch and says what is contacted. It stays on unless you turn it off, and the check installs nothing. Settings and
+  About no longer say that every feature that goes online has its own switch.
+- An old setting that no page shows, IntelligentServiceCleanupEnabled, is no longer used.
+- **A Microsoft Defender check before publishing.** Before we publish a version, we now have Microsoft Defender check its
+  files on a clean machine, with that day's definitions and Microsoft's cloud check. Defender on your PC can still decide
+  differently.
+
 # YUMRAM 5.29.2 — Automatic care that knows when to stop
 
 Correction, 23 December 2026: automatic care can still empty a program you are using, for example one that is open but quiet at that moment. It takes less only from a program that is working when YUMRAM looks, and not when memory runs very low. And waiting doesn't change your goal; a goal that YUMRAM set by itself still follows the mode you choose.

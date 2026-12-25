@@ -492,7 +492,7 @@ Code review of every page (nothing was run). (V) = checked by hand, with a Power
 
 ### Waiting on the owner or an outside party (GitHub #9, #11 - code side done 2026-12-10)
 
-- [ ] **Code signing** (#9): code side done (signing policy, gated SignPath steps in `release.yml`, `Tests/CodeSigningWorkflowTest.ps1`). Applied to SignPath Foundation 2026-12-10 - waiting for their answer.
+- [ ] **Code signing** (#9): code side done (signing policy, gated SignPath steps in `release.yml`, `Tests/CodeSigningWorkflowTest.ps1`). Applied to SignPath Foundation 2026-12-10; they said no on 2026-12-11 (not well known enough yet). No application is open.
       Owner: apply with the answers in `Docs/SIGNPATH-APPLICATION.md`, set up SignPath, add SIGNPATH_API_TOKEN and
       SIGNPATH_ORGANIZATION_ID, then clean-machine tests on Windows 10/11 (SmartScreen, install/upgrade/rollback).
 - [x] **Sign the threat database** (#11): done 2026-12-10 - secret added, threat-db run #10 published the first

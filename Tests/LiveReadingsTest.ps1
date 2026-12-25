@@ -58,7 +58,7 @@ $script:Yum.Config['CloseToBackground']=$false; Assert-That (-not (Test-YumClose
 $script:Yum.Config['CloseToBackground']=$true; $script:Yum['ExitRequested']=$true; Assert-That (-not (Test-YumCloseToBackground)) 'Tray Exit / update / sign-out still quits.'
 $script:Yum['ExitRequested']=$false
 $tray=[IO.File]::ReadAllText((Join-Path $root 'UI\Tray.ps1'))
-Assert-That ($tray -match '\$exit\.Add_Click\(\{ \$go=\$true; try\{ \$go=Confirm-YumExitWithPausedPrograms \}catch\{\}; if\(\$go\)\{ Exit-YumApp -Reason ''tray menu'' \} \}\)') 'Tray Exit really quits (after asking about a program still paused, 5.28.8).'
+Assert-That ($tray -match '\$exit\.Add_Click\(\{ \$go=\$true; try\{ \$go=\(\(Confirm-YumExitWithPausedPrograms\) -and \(Confirm-YumExitWhileWiping\) -and \(Confirm-YumExitWithoutExe\)\) \}catch\{\}; if\(\$go\)\{ Exit-YumApp -Reason ''tray menu'' \} \}\)') 'Tray Exit really quits (after asking about a program still paused, 5.28.8, and about a running wipe, 5.29.3).'
 # 5.28.9: the tray's Exit writes one log line saying who closed YUMRAM (the owner's sitting found a quit with no line).
 $exitLog=New-Object System.Collections.ArrayList
 function Write-YumLog { param([string]$Message) [void]$exitLog.Add($Message) }

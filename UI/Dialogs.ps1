@@ -19,11 +19,19 @@ function Show-YumMessage {
     ) | Out-Null
 }
 
-function Show-YumConfirmOption {
-    # 5.28.4 (GitHub #21): a question with one tick box. Returns @{Ok=$true/$false; Checked=$true/$false}.
-    # Falls back to Windows' message box (tick box on) if the window cannot be built.
-    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning)   # 5.28.7: no -Option = a plain two-button question
-    try{
+function Get-YumSettingsSavedText {
+    # 5.29.3 (line 42): what Settings says after Apply. When the administrator choice was refused or failed, everything
+    # else is saved - and the message says so, in the colour of a warning, instead of "saved and applied". Tested.
+    param([bool]$ThemeWaits,[bool]$Restarted,[bool]$AdminChoiceFailed)
+    $more=$(if($ThemeWaits){' The new theme shows after a restart.'}else{''})+$(if($Restarted){' Monitoring restarted with the new sampling intervals.'}else{''})
+    if($AdminChoiceFailed){ return [pscustomobject]@{Text=('Saved, except the administrator choice. The reason is next to it.'+$more);Warning=$true} }
+    if($ThemeWaits){ return [pscustomobject]@{Text=('Settings saved.'+$more);Warning=$false} }
+    return [pscustomobject]@{Text=('Settings saved and applied.'+$more);Warning=$false}
+}
+
+function New-YumConfirmOptionWindow {
+    # The window of Show-YumConfirmOption, not shown yet.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning,[switch]$DefaultCancel,[switch]$PlainOk)   # 5.28.7: no -Option = a plain two-button question; 5.29.3: -DefaultCancel = Enter alone never says yes, -PlainOk = the go-ahead button isn't the coloured one
         [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ConfirmOption.xaml')
         $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
         $w.Title=$Title
@@ -36,12 +44,28 @@ function Show-YumConfirmOption {
         if($Warning){ $i=$w.FindName('Icon'); $i.Text=[string][char]0xE7BA; try{ $i.Foreground=$w.FindResource('Warning') }catch{} }
         $ok=$w.FindName('Ok'); $ok.Content=$OkText; $ok.Tag=$w
         $ok.Add_Click({param($s,$e) $s.Tag.DialogResult=$true })
+        if($PlainOk){ $ok.Style=$w.FindName('Cancel').Style }
+        if($DefaultCancel){
+            # The keyboard goes to Cancel once the window is there; before that Windows may not take it. A screen reader then says
+            # the title, "Cancel" and its short help, so the question itself is heard, too (line 187).
+            $ok.IsDefault=$false; $no=$w.FindName('Cancel'); $no.IsDefault=$true
+            if($Message){ [System.Windows.Automation.AutomationProperties]::SetHelpText($no,$Message) }
+            $w.Add_Loaded({param($s,$e) try{ [void]$s.FindName('Cancel').Focus() }catch{} })
+        }
+        return $w
+}
+function Show-YumConfirmOption {
+    # 5.28.4 (GitHub #21): a question with one tick box. Returns @{Ok=$true/$false; Checked=$true/$false}.
+    # Falls back to Windows' message box (tick box on) if the window cannot be built. Parameters: New-YumConfirmOptionWindow.
+    param([string]$Title='YUMRAM',[string]$Heading,[string]$Message,[string]$Option,[string]$OptionNote='',[bool]$Checked=$true,[string]$OkText='OK',[string]$CancelText='',[switch]$Warning,[switch]$DefaultCancel,[switch]$PlainOk)
+    try{
+        $w=New-YumConfirmOptionWindow -Title $Title -Heading $Heading -Message $Message -Option $Option -OptionNote $OptionNote -Checked $Checked -OkText $OkText -CancelText $CancelText -Warning:$Warning -DefaultCancel:$DefaultCancel -PlainOk:$PlainOk
         try{ $w.Owner=$script:Yum.Window }catch{}
         $res=$w.ShowDialog()
         return [pscustomobject]@{Ok=[bool]$res;Checked=[bool]$w.FindName('Option').IsChecked}
     }catch{
         try{ Write-YumLogException -Context 'Question window failed' -Exception $_.Exception }catch{}
-        $a=[System.Windows.MessageBox]::Show($script:Yum.Window,(($Heading,$Message,$Option) -join "`n`n"),$Title,[System.Windows.MessageBoxButton]::OKCancel,$(if($Warning){[System.Windows.MessageBoxImage]::Warning}else{[System.Windows.MessageBoxImage]::Question}))
+        $a=[System.Windows.MessageBox]::Show($script:Yum.Window,(($Heading,$Message,$Option) -join "`n`n"),$Title,[System.Windows.MessageBoxButton]::OKCancel,$(if($Warning){[System.Windows.MessageBoxImage]::Warning}else{[System.Windows.MessageBoxImage]::Question}),$(if($DefaultCancel){[System.Windows.MessageBoxResult]::Cancel}else{[System.Windows.MessageBoxResult]::OK}))
         return [pscustomobject]@{Ok=($a -eq [System.Windows.MessageBoxResult]::OK);Checked=$Checked}
     }
 }
@@ -50,6 +74,39 @@ function Enable-YumEscapeClose {
     # 5.28.9 (TODO 194): Esc closes the window, like YUMRAM's other dialogs (closing changes nothing).
     param([Parameter(Mandatory)]$Window)
     $Window.Add_KeyDown({param($s,$e) if($e.Key -eq [System.Windows.Input.Key]::Escape){ $e.Handled=$true; $s.Close() } })
+}
+
+function New-YumReportCheckWindow {
+    # 5.29.3 (Q-100): the report as it would go to GitHub, to read and change. Go is $true once "Open GitHub" was pressed.
+    param($Details)
+    [xml]$xaml=Read-YumXamlText -Path (Join-Path $script:Yum.Root 'UI\Xaml\ReportCheck.xaml')
+    $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+    $ctx=@{Go=$false;Window=$w;Pc=$w.FindName('Pc');Log=$w.FindName('Log')}
+    $w.FindName('About').Text=('YUMRAM {0}, administrator setting: {1}' -f [string]$Details.Version,[string]$Details.Admin)
+    $ctx.Pc.Text=[string]$Details.Pc -replace "`r?`n","`r`n"; $ctx.Log.Text=[string]$Details.Log -replace "`r?`n","`r`n"
+    $w.FindName('Open').Tag=$ctx
+    $w.FindName('Open').Add_Click({ param($s,$e) $s.Tag.Go=$true; $s.Tag.Window.Close() })
+    return $ctx
+}
+
+function Show-YumReportCheck {
+    # Returns the report as the person left it, or $null when they closed the window.
+    param($Details)
+    if($script:Yum['ReportCheckOpen']){ try{ [void]$script:Yum['ReportCheckOpen'].Activate() }catch{}; return $null }
+    $ctx=New-YumReportCheckWindow -Details $Details
+    try{
+        $script:Yum['ReportCheckOpen']=$ctx.Window
+        $shown=$false; try{ $shown=[bool]$script:Yum.Window.IsVisible }catch{}
+        if($shown){ $ctx.Window.Owner=$script:Yum.Window }else{ $ctx.Window.WindowStartupLocation='CenterScreen'; $ctx.Window.ShowInTaskbar=$true }   # from the tray
+        [void]$ctx.Window.ShowDialog()
+    } finally { $script:Yum['ReportCheckOpen']=$null }
+    if(-not $ctx.Go){ return $null }
+    return (Get-YumReportCheckResult -Context $ctx -Details $Details)
+}
+
+function Get-YumReportCheckResult {
+    param([hashtable]$Context,$Details)
+    return [pscustomobject]@{Version=[string]$Details.Version;Admin=[string]$Details.Admin;Pc=([string]$Context.Pc.Text -replace "`r`n","`n").Trim();Log=([string]$Context.Log.Text -replace "`r`n","`n").Trim()}
 }
 
 function Show-YumInfoWindow {
@@ -74,27 +131,109 @@ function Show-YumInfoWindow {
 }
 
 
+function Get-YumProgramWindow {
+    # The window a program shows now (0 = none); a program can have another one after its first has closed.
+    param([System.Diagnostics.Process]$Process)
+    try{ $Process.Refresh(); return [IntPtr]$Process.MainWindowHandle }catch{ return [IntPtr]::Zero }
+}
+
+function Get-YumCloseState {
+    # 5.29.3 (Q-059): what a program does after it was asked to close. 'Closed'; 'Hung' = Windows gets no answer from it;
+    # 'Asking' = its window is locked by a question of its own ("Save changes?"); 'Another' = that window closed and it has one
+    # more; 'Hidden' = it only put its window away (many programs stay by the clock); 'NoWindow'; 'Open' = none of these.
+    # Newer programs ask inside their window, which can't be seen from here: they are 'Open'.
+    param([System.Diagnostics.Process]$Process,[IntPtr]$Window)
+    try{ $Process.Refresh(); if($Process.HasExited){ return 'Closed' } }catch{}
+    try{
+        Add-YumCompiledType -TypeName 'YumCloseLook' -Source 'using System; using System.Runtime.InteropServices;
+public static class YumCloseLook {
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr w);
+}'
+        $there=$Window -ne [IntPtr]::Zero -and [YumCloseLook]::IsWindow($Window); $free='Open'
+        if(-not $there -or -not [YumCloseLook]::IsWindowVisible($Window)){
+            $next=Get-YumProgramWindow -Process $Process
+            if($next -eq [IntPtr]::Zero -or $next -eq $Window){ return $(if($there){'Hidden'}else{'NoWindow'}) }
+            if($Window -ne [IntPtr]::Zero){ $free='Another' }; $Window=$next
+        }
+        if([YumCloseLook]::IsHungAppWindow($Window)){ return 'Hung' }
+        if(-not [YumCloseLook]::IsWindowEnabled($Window)){ return 'Asking' }
+        return $free
+    }catch{}
+    return 'Open'
+}
+
+function Wait-YumProgramClose {
+    # Waits until the program has closed, has been asking for a second, or the time is over; returns the last state. YUMRAM's
+    # own window keeps working meanwhile.
+    param([System.Diagnostics.Process]$Process,[IntPtr]$Window,[double]$Seconds=6)
+    $frame=New-Object System.Windows.Threading.DispatcherFrame
+    $t=New-Object System.Windows.Threading.DispatcherTimer; $t.Interval=[TimeSpan]::FromMilliseconds(100)
+    $t.Tag=@{Frame=$frame;Process=$Process;Window=$Window;End=[datetime]::UtcNow.AddSeconds($Seconds);Asking=$null;State='Open'}
+    $t.Add_Tick({param($s,$e) $j=$s.Tag; $now=[datetime]::UtcNow
+        try{ $j.State=Get-YumCloseState -Process $j.Process -Window $j.Window }catch{ $j.State='Open' }
+        if($j.State -ne 'Asking'){ $j.Asking=$null }elseif($null -eq $j.Asking){ $j.Asking=$now }
+        # A window is also locked for a moment while a program saves: only a question stays.
+        if($j.State -eq 'Closed' -or $now -ge $j.End -or ($null -ne $j.Asking -and ($now-$j.Asking).TotalSeconds -ge 1)){ $s.Stop(); $j.Frame.Continue=$false }
+    })
+    $t.Start(); try{ [System.Windows.Threading.Dispatcher]::PushFrame($frame) }finally{ $t.Stop() }
+    return [string]$t.Tag.State
+}
+
+function Get-YumEndTaskQuestion {
+    # The second question of "Close program", for each state. It says what the program is doing before it offers force.
+    param([string]$Name,[string]$State)
+    $say=$(switch($State){
+        'Asking'   { '{0} is asking you something, for example whether to save your work. Answer it in its own window first; that window may be behind this one.' }
+        'Hung'     { '{0} isn''t responding. It may only be busy, for example with saving.' }
+        'Another'  { 'One window of {0} has closed, but another one is still open. Look at that one first: it may be waiting for your answer, for example whether to save your work.' }
+        'Hidden'   { '{0} put its window away and keeps running in the background. Many programs do that; look for its icon near the clock.' }
+        'NoWindow' { '{0} is still running, but it has no window YUMRAM could ask to close.' }
+        default    { '{0} is still open. It may be waiting for your answer, for example whether to save your work. Look at its own window first; it may be behind this one.' }
+    })
+    return (($say -f $Name)+"`n`nForce it to close anyway? Anything not saved in it is lost.")
+}
+
+function Show-YumEndTaskQuestion {
+    # Yes / No, with No as the default: Enter pressed without reading never throws work away.
+    param([string]$Text)
+    return ([System.Windows.MessageBox]::Show($script:Yum.Window,$Text,'YUMRAM - Confirm Force End','YesNo','Warning','No') -eq [System.Windows.MessageBoxResult]::Yes)
+}
+
+function Complete-YumEndTask {
+    # After the person agreed to close the program: ask it, wait, and offer force only with the reason why it is still there.
+    param([System.Diagnostics.Process]$Process,[string]$Name)
+    $window=[IntPtr]::Zero; try{ $window=$Process.MainWindowHandle }catch{}
+    try{ [void]$Process.CloseMainWindow() }catch{}
+    $state=Wait-YumProgramClose -Process $Process -Window $window -Seconds $(if($window -eq [IntPtr]::Zero){0.7}else{6})
+    if($state -eq 'Closed'){ return [pscustomobject]@{Success=$true;Reason='Application closed normally'} }
+    $force=Show-YumEndTaskQuestion -Text (Get-YumEndTaskQuestion -Name $Name -State $state)
+    # The person may have answered the program meanwhile.
+    try{ $Process.Refresh(); if($Process.HasExited){ return [pscustomobject]@{Success=$true;Reason='Application closed normally'} } }catch{}
+    if(-not $force){ return [pscustomobject]@{Success=$false;Reason=$(if($state -in 'Asking','Open','Another'){'{0} is still open. It may be waiting for your answer in its own window.' -f $Name}else{'{0} is still running. YUMRAM left it alone.' -f $Name})} }
+    $Process.Kill()
+    return [pscustomobject]@{Success=$true;Reason='Process force-ended by user'}
+}
+
 function Invoke-YumEndTask {
     param([System.Diagnostics.Process]$Process)
     if($null -eq $Process){return [pscustomobject]@{Success=$false;Reason='No process selected'}}
+    if($script:Yum['EndTaskBusy']){return [pscustomobject]@{Success=$false;Reason='YUMRAM is still waiting for the last program to close.'}}
+    $script:Yum['EndTaskBusy']=$true
     try {
         $fg=Get-YumForegroundProcessId
         $game=Get-YumSnapshotCopy
-        $gamePid=if($game -and $game.Game.Detected){[int]$game.Game.ProcessId}else{0}
+        $gamePid=Get-YumGamePidToProtect -Snapshot $game
         if(Test-YumProtectedProcess -Process $Process -ForegroundPid $fg -GamePid $gamePid){return [pscustomobject]@{Success=$false;Reason='Protected by YUMRAM safety policy'}}
-        $answer=[System.Windows.MessageBox]::Show($script:Yum.Window,("End {0}?`n`nIt closes now. Anything not saved in it may be lost." -f $Process.ProcessName),'YUMRAM - End Task','YesNo','Warning')
+        $answer=[System.Windows.MessageBox]::Show($script:Yum.Window,("End {0}?`n`nYUMRAM asks it to close, the same as its own X. If it asks whether to save, answer it there." -f $Process.ProcessName),'YUMRAM - End Task','YesNo','Warning')
         if($answer -ne [System.Windows.MessageBoxResult]::Yes){return [pscustomobject]@{Success=$false;Reason='Cancelled'}}
-        try {[void]$Process.CloseMainWindow()} catch {}
-        try { Start-Sleep -Milliseconds 700; $Process.Refresh() } catch {}
-        if($Process.HasExited){return [pscustomobject]@{Success=$true;Reason='Application closed normally'}}
-        $force=[System.Windows.MessageBox]::Show($script:Yum.Window,("{0} did not close.`n`nForce it to close? Anything not saved in it is lost." -f $Process.ProcessName),'YUMRAM - Confirm Force End','YesNo','Warning')
-        if($force -ne [System.Windows.MessageBoxResult]::Yes){return [pscustomobject]@{Success=$false;Reason='Process did not close and force action was cancelled'}}
-        $Process.Kill()
-        return [pscustomobject]@{Success=$true;Reason='Process force-ended by user'}
+        return (Complete-YumEndTask -Process $Process -Name $Process.ProcessName)
     } catch {
         Write-YumLogException -Context 'Manual end task failed' -Exception $_.Exception
         return [pscustomobject]@{Success=$false;Reason=$_.Exception.Message}
-    }
+    } finally { $script:Yum['EndTaskBusy']=$false }
 }
 
 function ConvertTo-YumPlainHashtable {
@@ -169,21 +308,74 @@ public static class YumWindowPids {
 '@
 }
 
+function Get-YumProcessPlace {
+    # 5.29.3 (Q-113): the file of a running program and the row it belongs to. Programs share a row only when it is the same
+    # file; Windows' own (System32 and SysWOW64) stay together. Read once per started program (number + start time).
+    param([hashtable]$State,[System.Diagnostics.Process]$Process,[int64]$Started)
+    if($null -eq $State['Places']){ $State['Places']=@{} }; if($null -eq $State['RowOf']){ $State['RowOf']=@{} }
+    $seen=$State['Places'][$Process.Id]
+    if($null -ne $seen -and $Started -ne 0 -and $seen.Started -eq $Started){ return $seen }
+    $path=Get-YumProcessImagePath -Process $Process; $name=$Process.ProcessName.ToLowerInvariant(); $row=$name
+    if($path){
+        $file=$path.ToLowerInvariant(); $known=$State['RowOf'][$file]; $now=[datetime]::UtcNow
+        if($null -eq $known){ $known=@{Row=$(if((Get-YumPartPlace -Path $path).Place -ne 'Windows'){$name+'|'+$file}else{$name});At=[datetime]::MinValue}; $State['RowOf'][$file]=$known }
+        $row=$known.Row
+        if(($now-$known.At).TotalSeconds -gt 1){ $known.At=$now; Update-YumProcessFile -State $State -File $file }
+    }
+    $seen=[pscustomobject]@{Started=$Started;Path=$path;Row=$row}
+    $State['Places'][$Process.Id]=$seen
+    return $seen
+}
+
+function Update-YumProcessFile {
+    # The file may have been replaced since a program of that place was looked at: then what is known about it is forgotten.
+    param([hashtable]$State,[string]$File)
+    $old=$State.Meta[$File]; if($null -eq $old -and $null -ne $script:Yum['ProcessMetaCache']){ $old=$script:Yum['ProcessMetaCache'][$File] }
+    if($null -eq $old){ return }
+    $now=[int64]0; try{ $now=[IO.File]::GetLastWriteTimeUtc($File).Ticks }catch{}
+    if($now -eq [int64]$old.Stamp){ return }
+    $State.Meta.Remove($File); if($null -ne $State['Shown']){ $State['Shown'].Remove($File) }
+    foreach($t in 'ProcessMetaCache','NameProofs','NotWindowsFiles'){ if($null -ne $script:Yum[$t]){ $script:Yum[$t].Remove($File) } }
+}
+
+function Get-YumProcessRecord {
+    # What's on my PC's knowledge about exactly this file. By name alone only when either side has no path.
+    param($State,[string]$Name,[string]$Path)
+    if($Path -and $State.ContainsKey('IntelByPath') -and $State.IntelByPath.ContainsKey($Path.ToLowerInvariant())){ return $State.IntelByPath[$Path.ToLowerInvariant()] }
+    $r=$State.IntelByName[$Name.ToLowerInvariant()]; if($null -eq $r){ return $null }
+    $at=''; try{ $at=[string]$r.Path }catch{}
+    if($Path -and $at){ return $null }
+    return $r
+}
+
+function Get-YumProcessShown {
+    # Get-YumNameShown, remembered while the page is open; an answer that is still open is asked for again.
+    param($State,[string]$Name,[string]$Path)
+    if(-not $Path){ return 'Yes' }
+    if(-not $State.ContainsKey('Shown')){ $State.Shown=@{} }
+    $key=$Path.ToLowerInvariant(); $have=[string]$State.Shown[$key]
+    if($have -in 'Yes','No'){ return $have }
+    $have=Get-YumNameShown -Name $Name -Path $Path
+    $State.Shown[$key]=$have
+    return $have
+}
+
 function Get-YumProcessMeta {
-    # Path / description / company for a process name, cached for the life of the window.
-    param($State,[System.Diagnostics.Process]$Process)
-    $key=$Process.ProcessName.ToLowerInvariant()
+    # Path / description / company of a program, cached for the life of the window. 5.29.3 (Q-113): per file, not per name,
+    # so a second program of the same name never gets the first one's details.
+    param($State,[System.Diagnostics.Process]$Process,[string]$Path='')
+    if(-not $Path){ $Path=Get-YumProcessImagePath -Process $Process }
+    $key=$(if($Path){$Path}else{$Process.ProcessName}).ToLowerInvariant()
     if($State.Meta.ContainsKey($key)){return $State.Meta[$key]}
     # 5.16.1: details live for the whole session (filled in the background after start - Start-YumProcessMetaWarmup),
     # so opening What's running again does not read ~100 program files again.
     $shared=$script:Yum['ProcessMetaCache']
     if($null -ne $shared -and $shared.ContainsKey($key)){ $m=$shared[$key]; $State.Meta[$key]=$m; return $m }
-    $path='';$desc='';$company=''
-    try{$path=[string]$Process.Path}catch{}
-    if(-not [string]::IsNullOrWhiteSpace($path)){
-        try{$vi=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($path);$desc=[string]$vi.FileDescription;$company=[string]$vi.CompanyName}catch{}
+    $desc='';$company='';$stamp=[int64]0
+    if(-not [string]::IsNullOrWhiteSpace($Path)){
+        try{$stamp=[IO.File]::GetLastWriteTimeUtc($Path).Ticks;$vi=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path);$desc=[string]$vi.FileDescription;$company=[string]$vi.CompanyName}catch{}
     }
-    $meta=[pscustomobject]@{Path=$path;Description=$desc.Trim();Company=$company.Trim()}
+    $meta=[pscustomobject]@{Path=$Path;Description=$desc.Trim();Company=$company.Trim();Stamp=$stamp}
     $State.Meta[$key]=$meta
     try{ if($null -ne $shared){ $shared[$key]=$meta } }catch{}
     return $meta
@@ -195,31 +387,38 @@ function Start-YumProcessMetaWarmup {
     if($null -ne $script:Yum['ProcessMetaCache']){return}
     $cache=[hashtable]::Synchronized(@{})
     $script:Yum['ProcessMetaCache']=$cache
+    if($null -eq $script:Yum['NameProofs']){ $script:Yum['NameProofs']=[hashtable]::Synchronized(@{}) }
     try{
         $ps=[powershell]::Create()
         [void]$ps.AddScript({
-            param($C)
+            param($C,$Proofs,[string[]]$Known,[string]$File)
+            $names=@{}
             foreach($p in [System.Diagnostics.Process]::GetProcesses()){
                 try{
-                    $k=$p.ProcessName.ToLowerInvariant(); if($C.ContainsKey($k)){continue}
-                    $path='';$desc='';$company=''
-                    try{$path=[string]$p.MainModule.FileName}catch{}
-                    if($path){ try{$vi=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($path);$desc=[string]$vi.FileDescription;$company=[string]$vi.CompanyName}catch{} }
-                    if($path){ $C[$k]=[pscustomobject]@{Path=$path;Description=$desc.Trim();Company=$company.Trim()} }
+                    $path='';$desc='';$company='';$stamp=[int64]0
+                    try{$path=[string][YumRamProcActivity]::ImagePath($p.Id)}catch{}
+                    if(-not $path){continue}
+                    $k=$path.ToLowerInvariant(); if($C.ContainsKey($k)){continue}
+                    try{$stamp=[IO.File]::GetLastWriteTimeUtc($path).Ticks;$vi=[System.Diagnostics.FileVersionInfo]::GetVersionInfo($path);$desc=[string]$vi.FileDescription;$company=[string]$vi.CompanyName}catch{}
+                    $C[$k]=[pscustomobject]@{Path=$path;Description=$desc.Trim();Company=$company.Trim();Stamp=$stamp}
+                    $names[$k]=$p.ProcessName.ToLowerInvariant()
                 }catch{}
             }
-        }).AddArgument($cache)
+            # 5.29.3 (Q-113): who signed the programs whose name says something and whose folder doesn't show it.
+            . $File
+            foreach($k in @($names.Keys)){ try{ $at=Get-YumPartPlace -Path $k; if(-not $at.Place -and ($at.InWindows -or $Known -contains $names[$k]) -and -not $Proofs.ContainsKey($k)){ $Proofs[$k]=Read-YumNameProof -Path $k } }catch{} }
+        }).AddArgument($cache).AddArgument($script:Yum['NameProofs']).AddArgument([string[]]@($script:YumProcessGuide.Keys)).AddArgument($script:YumPartClaimsFile)
         $script:Yum['ProcessMetaWarmup']=@{Ps=$ps;Handle=$ps.BeginInvoke()}
     }catch{}
 }
 
 function Update-YumProcessRows {
-    # Groups running processes by program, then updates the bound rows in place (add / update / remove /
+    # Groups running processes by program (the same file, Get-YumProcessPlace), then updates the bound rows in place (add / update / remove /
     # reorder) so the list never flickers or loses the selection.
     param($State)
     $fg=Get-YumForegroundProcessId
     $snap=Get-YumSnapshotCopy
-    $gamePid=if($snap -and $snap.Game -and $snap.Game.Detected){[int]$snap.Game.ProcessId}else{0}
+    $gamePid=Get-YumGamePidToProtect -Snapshot $snap
     $groups=@{}
     # 5.9: live CPU per program from processor-time deltas between refreshes (same method Task Manager uses).
     if(-not $State.ContainsKey('CpuLast')){$State.CpuLast=@{};$State.CpuLastAt=$null}
@@ -228,9 +427,12 @@ function Update-YumProcessRows {
     # 5.15.9: CPU time of every process in one call and main windows in one walk (was one OS call per process).
     $snapCpu=$null;try{$snapCpu=[YumProcTree]::Snapshot()}catch{}
     $winPids=$null;try{$winPids=[YumWindowPids]::WithMainWindow()}catch{}
+    if(-not $State.ContainsKey('Places')){ $State.Places=@{} }; if(-not $State.ContainsKey('Shown')){ $State.Shown=@{} }; $places=$State.Places
     foreach($p in @(Get-Process -ErrorAction SilentlyContinue)){
         if($p.Id -eq 0){continue}
-        $k=$p.ProcessName.ToLowerInvariant()
+        $started=[int64]0; if($null -ne $snapCpu -and $snapCpu.ContainsKey($p.Id)){$started=[int64]$snapCpu[$p.Id].CreateTime}
+        $seen=$places[$p.Id]; if($null -eq $seen -or $started -eq 0 -or $seen.Started -ne $started){ $seen=Get-YumProcessPlace -State $State -Process $p -Started $started }   # looked up here: this runs for every program every 2 s
+        $k=$seen.Row
         if(-not $groups.ContainsKey($k)){$groups[$k]=New-Object System.Collections.Generic.List[System.Diagnostics.Process]}
         $groups[$k].Add($p)
         try{
@@ -239,6 +441,7 @@ function Update-YumProcessRows {
         }catch{}
     }
     $State.CpuLast=$cpuNext
+    foreach($id in @($State.Places.Keys)){ if(-not $cpuNext.ContainsKey($id)){ $State.Places.Remove($id) } }   # programs that have closed
     $held=@{};try{foreach($r in @((Get-YumCpuBalanceState).Restrained.Values)){$held[([string]$r.Name).ToLowerInvariant()]=$true}}catch{}
     $growing=@{};try{$gw=(Get-YumCpuBalanceState)['Growing'];if($gw){foreach($gk in @($gw.Keys)){$growing[[string]$gk]=$gw[$gk]}}}catch{}
     $State.Growing=$growing
@@ -257,21 +460,24 @@ function Update-YumProcessRows {
         $cpuPct=[double]$groupCpu[$k]
         if($mb -lt 15 -and $cpuPct -lt 1.0){continue}   # small but busy programs still show up
         $rep=if($null -ne $withWindow){$withWindow}else{$main}
-        $meta=Get-YumProcessMeta -State $State -Process $rep
+        $nameKey=$rep.ProcessName.ToLowerInvariant()
+        $file=[string]$State.Places[$rep.Id].Path
+        $meta=Get-YumProcessMeta -State $State -Process $rep -Path $file
+        $shown=$(if($file){[string]$State.Shown[$file.ToLowerInvariant()]}else{'Yes'}); if($shown -notin 'Yes','No'){ $shown=Get-YumProcessShown -State $State -Name $rep.ProcessName -Path $file }
         # Protection is re-checked at most every 30 s per program (it can call into the classifier).
         $prot=$false
         $pc=$State.ProtectedCache[$k]
-        if($null -ne $pc -and ($now-$pc.At).TotalSeconds -lt 30){$prot=[bool]$pc.Value}
-        else{try{$prot=[bool](Test-YumProtectedProcess -Process $rep -ForegroundPid $fg -GamePid $gamePid)}catch{};$State.ProtectedCache[$k]=[pscustomobject]@{At=$now;Value=$prot}}
-        $record=$null;if($State.IntelByName.ContainsKey($k)){$record=$State.IntelByName[$k]}
-        $kind=Get-YumProcessKind -Name $rep.ProcessName -Path $meta.Path -Company $meta.Company -HasWindow:($null -ne $withWindow) -IsGame:$isGame -Record $record
+        if($null -ne $pc -and $pc.Shown -eq $shown -and ($now-$pc.At).TotalSeconds -lt 30){$prot=[bool]$pc.Value}
+        else{try{$prot=[bool](Test-YumProtectedProcess -Process $rep -ForegroundPid $fg -GamePid $gamePid)}catch{};$State.ProtectedCache[$k]=[pscustomobject]@{At=$now;Value=$prot;Shown=$shown}}
+        $record=Get-YumProcessRecord -State $State -Name $rep.ProcessName -Path $file
+        $kind=Get-YumProcessKind -Name $rep.ProcessName -Path $meta.Path -Company $meta.Company -HasWindow:($null -ne $withWindow) -IsGame:$isGame -Record $record -Shown $shown
         if($kind -in @('Windows','Security')){$prot=$true}
-        $guideKey=$rep.ProcessName.ToLowerInvariant()
-        $title=if($script:YumProcessGuide.ContainsKey($guideKey)){[string]$script:YumProcessGuide[$guideKey][0]}elseif(-not [string]::IsNullOrWhiteSpace($meta.Description)){$meta.Description}else{$rep.ProcessName}
+        $title=if($shown -ne 'Yes'){$rep.ProcessName+'.exe'}elseif($script:YumProcessGuide.ContainsKey($nameKey)){[string]$script:YumProcessGuide[$nameKey][0]}elseif(-not [string]::IsNullOrWhiteSpace($meta.Description)){$meta.Description}else{$rep.ProcessName}
         $sub=$rep.ProcessName+'.exe'
         if($list.Count -gt 1){$sub+=('  •  {0} processes' -f $list.Count)}
-        if(-not [string]::IsNullOrWhiteSpace($meta.Company)){$sub+=('  •  '+$meta.Company)}
-        $built.Add([pscustomobject]@{Key=$k;Name=$rep.ProcessName;Title=$title;SubTitle=$sub;MB=$mb;Cpu=$cpuPct;Held=$held.ContainsKey($k);Kind=$kind;Protected=$prot;Path=$meta.Path;Company=$meta.Company;Description=$meta.Description;Count=$list.Count;MainPid=$rep.Id})
+        if($shown -ne 'Yes'){$sub+=$(if($shown -eq 'Ask'){'  •  being checked'}else{'  •  not confirmed to be what its name says'})}
+        elseif(-not [string]::IsNullOrWhiteSpace($meta.Company)){$sub+=('  •  '+$meta.Company)}
+        $built.Add([pscustomobject]@{Key=$k;Name=$rep.ProcessName;Title=$title;SubTitle=$sub;MB=$mb;Cpu=$cpuPct;Held=$held.ContainsKey($nameKey);NameKey=$nameKey;Shown=$shown;Kind=$kind;Protected=$prot;Path=$meta.Path;Company=$meta.Company;Description=$meta.Description;Count=$list.Count;MainPid=$rep.Id})
     }
     $sortCpu=([string]$State['SortBy'] -eq 'CPU')
     $ordered=if($sortCpu){@($built | Sort-Object @{Expression='Cpu';Descending=$true},@{Expression='MB';Descending=$true} | Select-Object -First 80)}else{@($built | Sort-Object MB -Descending | Select-Object -First 80)}
@@ -290,7 +496,7 @@ function Update-YumProcessRows {
         $row.CpuText=if($cpuElapsed -le 0){'…'}elseif([double]$b.Cpu -lt 0.1){'0%'}elseif([double]$b.Cpu -lt 10){'{0:N1}%' -f [double]$b.Cpu}else{'{0:N0}%' -f [double]$b.Cpu}
         $row.CpuBar=[math]::Round(100.0*[double]$b.Cpu/$topCpu,1)
         $row.CpuState=if($b.Held){'Held back'}else{''}
-        $row.Kind=$b.Kind;$row.Protected=$b.Protected;$row.YumText=if($growing.ContainsKey($b.Key)){'Growing +{0:N1} GB' -f ([double]$growing[$b.Key].GrowthMB/1024)}elseif($b.Held){'CPU held back'}elseif($b.Protected){'Never touched'}else{'Can free its RAM'}
+        $row.Kind=$b.Kind;$row.Protected=$b.Protected;$row.YumText=if($b.Shown -in 'No','Unsure'){'Worth a look'}elseif($growing.ContainsKey($b.NameKey)){'Growing +{0:N1} GB' -f ([double]$growing[$b.NameKey].GrowthMB/1024)}elseif($b.Held){'CPU held back'}elseif($b.Protected){'—'}else{'Can free its RAM'}
         $row.Path=$b.Path;$row.Company=$b.Company;$row.Description=$b.Description;$row.Count=$b.Count;$row.MainPid=$b.MainPid
         $at=$State.Rows.IndexOf($row)
         if($at -ne $i -and $at -ge 0){$State.Rows.Move($at,$i)}
@@ -358,20 +564,21 @@ function Update-YumProcessExplanation {
         $u.ExplainBody.Visibility='Collapsed';$u.EndTask.IsEnabled=$false
         return
     }
-    $record=$null;if($State.IntelByName.ContainsKey($row.Key)){$record=$State.IntelByName[$row.Key]}
-    $x=Get-YumProcessExplanation -Name $row.Name -Description $row.Description -Company $row.Company -Path $row.Path -Kind $row.Kind -Protected $row.Protected -MemoryMB $row.MemoryMB -Count $row.Count -TotalRamGB ([double]$State.TotalRamGB) -Record $record
+    $record=Get-YumProcessRecord -State $State -Name ([string]$row.Name) -Path ([string]$row.Path)
+    $shown=Get-YumProcessShown -State $State -Name ([string]$row.Name) -Path ([string]$row.Path)
+    $x=Get-YumProcessExplanation -Name $row.Name -Description $row.Description -Company $row.Company -Path $row.Path -Kind $row.Kind -Protected $row.Protected -MemoryMB $row.MemoryMB -Count $row.Count -TotalRamGB ([double]$State.TotalRamGB) -Record $record -Shown $shown
     $u.ExplainTitle.Text=$x.Title
     $u.ExplainSub.Text=('{0}  •  {1}' -f $row.Kind,$row.SubTitle)
     $u.ExplainWhat.Text=$x.What
     # 5.15.2: say what it is for (which device / feature), not only what it is.
-    try{
-        $pp=Get-YumPurpose -Name ([string]$row.Name) -Path ([string]$row.Path) -Publisher ([string]$row.Company) -Description ([string]$row.Description)
+    if($shown -eq 'Yes'){ try{
+        $pp=Get-YumPurpose -Name ([string]$row.Name) -Path ([string]$row.Path) -Publisher ([string]$row.Company) -Description ([string]$row.Description) -PartOfWindows:([string]$row.Kind -eq 'Windows')
         $guided=$script:YumProcessGuide.ContainsKey(([string]$row.Name).ToLowerInvariant())
         if(-not $guided -and $pp.What -and $pp.What -ne $x.Title){ $u.ExplainWhat.Text=('{0} {1}' -f $pp.What,$x.What) }
         if($pp.UsedFor -and $u.ExplainWhat.Text -notmatch 'Used for:'){ $u.ExplainWhat.Text+=(' Used for: {0}.' -f $pp.UsedFor) }
-    }catch{}
+    }catch{} }
     $u.ExplainMemory.Text=$x.Memory
-    try{ if($State.ContainsKey('Growing') -and $State.Growing.ContainsKey($row.Key)){ $gr=$State.Growing[$row.Key]; $u.ExplainMemory.Text+=(' It has grown from {0:N1} GB to {1:N1} GB in the last {2} minutes and keeps growing - that usually means a memory leak. Closing and reopening it gives the memory back.' -f ([double]$gr.FromMB/1024),([double]$gr.ToMB/1024),[int]$gr.Minutes) } }catch{}
+    try{ if($State.ContainsKey('Growing') -and $State.Growing.ContainsKey(([string]$row.Name).ToLowerInvariant())){ $gr=$State.Growing[([string]$row.Name).ToLowerInvariant()]; $u.ExplainMemory.Text+=(' It has grown from {0:N1} GB to {1:N1} GB in the last {2} minutes and keeps growing - that usually means a memory leak. Closing and reopening it gives the memory back.' -f ([double]$gr.FromMB/1024),([double]$gr.ToMB/1024),[int]$gr.Minutes) } }catch{}
     if($null -ne $u['ExplainCpu']){
         $c=[double]$row.CpuPercent
         $u.ExplainCpu.Text=if($row.CpuState -eq 'Held back'){'Busy: {0} of your whole CPU. CPU balance is letting the app you are using go first until it calms down; it still gets plenty of CPU.' -f $row.CpuText}
@@ -380,11 +587,12 @@ function Update-YumProcessExplanation {
             elseif($c -ge 0.5){'A little: {0} of your whole CPU.' -f $row.CpuText}
             else{'Resting - it is not using the CPU right now.'}
     }
-    try{ $adv=Get-YumKindAdvice -Kind ([string]$row.Kind) -Name ([string]$row.Name) -Path ([string]$row.Path) -Company ([string]$row.Company); $u.ExplainAdviceLabel.Text=$adv.Label; $u.ExplainAdviceLabel.Foreground=Get-YumBrush $adv.Color; $u.ExplainAdviceBadge.BorderBrush=Get-YumBrush $adv.Color }catch{}   # 5.15.2
+    try{ $proof=Get-YumNameProof -Path ([string]$row.Path); $is=($null -ne $proof -and (Test-YumFileIdentified -Path ([string]$row.Path) -Status ([string]$proof.Status)))   # read in the background; $null = not yet
+        $adv=Get-YumKindAdvice -Kind ([string]$row.Kind) -Name ([string]$row.Name) -Path ([string]$row.Path) -Company ([string]$row.Company) -Signed $is -NotSigned ($null -ne $proof -and [string]$proof.Status -ne 'Failed' -and -not $is) -Signer $(if($null -ne $proof){[string]$proof.By}else{''}) -Unread ($null -ne $proof -and [string]$proof.Status -eq 'Failed'); $u.ExplainAdviceLabel.Text=$adv.Label; $u.ExplainAdviceLabel.Foreground=Get-YumBrush $adv.Color; $u.ExplainAdviceBadge.BorderBrush=Get-YumBrush $adv.Color }catch{}   # 5.15.2
     $u.ExplainSafe.Text=$x.Safe
     try{ Update-YumProcessVramText -State $State -Row $row }catch{}   # 5.15.2: graphics memory + power-saving chip
     $u.ExplainYum.Text=$x.Yumram
-    $u.ExplainPath.Text=if([string]::IsNullOrWhiteSpace($row.Path)){'Windows keeps this location private (protected process).'}else{$row.Path}
+    $u.ExplainPath.Text=if([string]::IsNullOrWhiteSpace($row.Path)){'Windows doesn''t say where this program is, not even to YUMRAM. That is normal for its own protected parts. YUMRAM goes by its name here.'}else{$row.Path}
     $u.OpenLocation.IsEnabled=-not [string]::IsNullOrWhiteSpace($row.Path)
     try{$nm=[string]$row.Name;$u.RuleNeverTrim.IsChecked=(@(@($script:Yum.Config['ProtectedProcesses']) | Where-Object { ([string]$_ -replace '\.exe$','') -ieq $nm }).Count -gt 0);$u.RuleNeverHold.IsChecked=(@(@($script:Yum.Config['CpuBalanceExclusions']) | Where-Object { ([string]$_ -replace '\.exe$','') -ieq $nm }).Count -gt 0);$isWin=($row.Kind -in @('Windows','Security'));$u.RuleNeverTrim.IsEnabled=-not $isWin;$u.RuleNeverHold.IsEnabled=-not $isWin}catch{}
     $u.ExplainBody.Visibility='Visible'
@@ -402,12 +610,12 @@ function Show-YumTopProcesses {
         $rows=New-Object 'System.Collections.ObjectModel.ObservableCollection[object]'
         $ui.Items.ItemsSource=$rows
         # Intelligence knowledge by program name (used for kinds and explanations).
-        $intel=@{}
+        $intel=@{};$intelPath=@{}
         try{
             Wait-YumIntelligenceDbPreload; if($null -eq $script:Yum.IntelligenceDb -and (Get-Command Load-YumIntelligenceDb -ErrorAction SilentlyContinue)){$script:Yum.IntelligenceDb=Load-YumIntelligenceDb}
-            if($null -ne $script:Yum.IntelligenceDb){foreach($rec in @($script:Yum.IntelligenceDb.Values)){try{$n=([string]$rec.Name).ToLowerInvariant();if($n -and -not $intel.ContainsKey($n)){$intel[$n]=$rec}}catch{}}}
+            if($null -ne $script:Yum.IntelligenceDb){foreach($rec in @($script:Yum.IntelligenceDb.Values)){try{$n=([string]$rec.Name).ToLowerInvariant();if($n -and -not $intel.ContainsKey($n)){$intel[$n]=$rec};$f=([string]$rec.Path).ToLowerInvariant();if($f -and -not $intelPath.ContainsKey($f)){$intelPath[$f]=$rec}}catch{}}}
         }catch{}
-        $state=@{Window=$window;Ui=$ui;Rows=$rows;Meta=@{};ProtectedCache=@{};IntelByName=$intel;TotalRamGB=0.0;Paused=$false}
+        $state=@{Window=$window;Ui=$ui;Rows=$rows;Meta=@{};ProtectedCache=@{};IntelByName=$intel;IntelByPath=$intelPath;TotalRamGB=0.0;Paused=$false}
         $window.Tag=$state
         $timer=New-Object System.Windows.Threading.DispatcherTimer
         $timer.Interval=[TimeSpan]::FromSeconds(2)
@@ -615,6 +823,29 @@ function Initialize-YumSettingsShell {
     Update-YumSettingsUnsaved -State $State
 }
 
+# The boxes with a number in Settings, and the setting each one shows.
+$script:YumSettingsBoxes=[ordered]@{MinimumAvailable='MinimumAvailableGB';CleanupTarget='CleanupTargetAvailableGB';Hysteresis='TargetHysteresisGB';CleanInterval='MinimumCleanIntervalSeconds';ProcessCooldown='ProcessCooldownSeconds';TelemetryInterval='TelemetryIntervalSeconds';GpuInterval='GPUIntervalSeconds';GameInterval='GameDetectionIntervalSeconds';SafePressure='SafePressurePercent';BalancedPressure='BalancedPressurePercent';AggressivePressure='AggressivePressurePercent';SafePass='SafeProcessesPerPass';BalancedPass='BalancedProcessesPerPass';AggressivePass='AggressiveProcessesPerPass';ScannerMaxItems='ScannerMaxItems'}
+# The switches whose box simply shows a setting.
+$script:YumSettingsSwitches=@('AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','StartMonitoringAutomatically','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','UpdateCheckEnabled','UpdateAutoInstall','UpdatesAutoCheck','GlobalHotkeyEnabled','CpuBalanceEnabled','CpuCareStrongOnBattery','CpuCareAdaptive','CommunityShareResults','GamePowerMode')
+
+function Set-YumSettingsDefaults {
+    # Reset: fills the boxes with the values YUMRAM comes with, read from Config\default-config.json. 5.29.3 (Q-038): they were
+    # typed in a second time here, and that copy turned "Look up unknown programs online" on although it comes switched off.
+    # Not touched: theme, administrator choice, "Start YUMRAM when I sign in". Nothing is saved until Apply.
+    param($Ui,$Defaults=(New-YumConfigFromDefaults))
+    $u=$Ui; $d=$Defaults
+    foreach($k in $script:YumSettingsBoxes.Keys){ $u[$k].Text=[string]$d[$script:YumSettingsBoxes[$k]] }
+    foreach($k in $script:YumSettingsSwitches){ if($null -ne $u[$k]){ $u[$k].IsChecked=[bool]$d[$k] } }
+    $u.EnableOptionalBackground.IsChecked=([bool]$d['EnableOptionalBackgroundCleanup'] -and [bool]$d['AutoCloseOptionalApps']); $u.EnableOptionalServices.IsChecked=[bool]$d['EnableOptionalServiceCleanup']
+    foreach($k in 'Mode','CpuCareLevel'){ if($null -eq $u[$k]){ continue }; $items=@($u[$k].Items); for($i=0;$i -lt $items.Count;$i++){ if([string]$items[$i].Tag -eq [string]$d[$k]){ $u[$k].SelectedIndex=$i; break } } }
+    $u.GamePriority.SelectedIndex=[math]::Max(0,[array]::IndexOf(@('KeepExisting','Normal','AboveNormal','High'),[string]$d['GamePriority']))
+    if($null -ne $u.GlobalHotkey){ $u.GlobalHotkey.Text=[string]$d['GlobalHotkey'] }
+    if($null -ne $u.CpuSystemPercent){ $u.CpuSystemPercent.Text=[string]$d['CpuBalanceSystemPercent']; $u.CpuProcessPercent.Text=[string]$d['CpuBalanceProcessPercent']; $u.CpuExclusions.Text=(@($d['CpuBalanceExclusions']) -join ', ') }
+    if($null -ne $u.GamePowerPlanBattery){ try{ $u.GamePowerPlanBattery.SelectedIndex=0 }catch{} }
+    try{ $u.Validation.Foreground=$u.Validation.TryFindResource('Warning') }catch{}
+    $u.Validation.Text='Defaults loaded. Press Apply to save them.'
+}
+
 function Reset-YumSettingsPage {
     # 5.28.4 (GitHub #23): Reset asks first, and can reset only the page you are on. Nothing is saved until Apply.
     param($State)
@@ -687,13 +918,11 @@ function Update-YumSettingsGoalNote {
 function Show-YumSettings {
     try {
         $path=Join-Path $script:Yum.Root 'UI\Xaml\Settings.xaml';[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$window=[Windows.Markup.XamlReader]::Load($reader)
-        $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareResults','CommunityLastShared','CommunityReAsk','CommunityShareNow','VirusTotalKey','VirusTotalKeyText','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','MemoryGoalAutoNote','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow')
+        $names=@('MinimumAvailable','CleanupTarget','Hysteresis','CleanInterval','ProcessCooldown','Mode','TelemetryInterval','GpuInterval','GameInterval','SafePressure','BalancedPressure','AggressivePressure','SafePass','BalancedPass','AggressivePass','AutoDetectGames','ProtectGame','AutoCleanOnGameStart','GameStandbyGuard','GamePriority','GamePowerMode','GamePowerHint','GamePowerPlan','GamePowerPlanBattery','GamePowerBatteryRow','GamePowerNow','EnableOptionalBackground','EnableOptionalServices','StartMonitoringAutomatically','ScannerMaxItems','EnableSystemScanner','EnableOnlineResearch','UpdatesAutoCheck','ShowTrayIcon','MinimizeToTray','CloseToBackground','MiniBarOnMinimize','GlobalHotkeyEnabled','GlobalHotkey','HotkeyState','CpuBalanceEnabled','CpuSystemPercent','CpuProcessPercent','CpuExclusions','CpuCareLevel','CpuCareStrongOnBattery','CpuProfileText','CpuCareAdaptive','CpuKnowledgeText','CpuBench','CommunityShareResults','CommunityLastShared','CommunityReAsk','CommunityShareNow','VirusTotalKey','VirusTotalKeyText','ElevationMode','ElevationHint','StartWithWindows','UpdateCheckEnabled','UpdateAutoInstall','Validation','Apply','Reset','Close','MemoryGoalAutoNote','GameCpuProfilesOpen','GameCpuProfilesNow','GamePlayOpen','GamePlayNow','GameSessionsDelete','GameSessionsNow','GameNotGamesRow','GameNotGamesClear','GameNotGamesNow')
         $ui=@{};foreach($n in $names){$ui[$n]=$window.FindName($n)}
         $cfg=$script:Yum.Config
-        foreach($pair in @(
-            @('MinimumAvailable','MinimumAvailableGB'),@('CleanupTarget','CleanupTargetAvailableGB'),@('Hysteresis','TargetHysteresisGB'),@('CleanInterval','MinimumCleanIntervalSeconds'),@('ProcessCooldown','ProcessCooldownSeconds'),@('TelemetryInterval','TelemetryIntervalSeconds'),@('GpuInterval','GPUIntervalSeconds'),@('GameInterval','GameDetectionIntervalSeconds'),@('SafePressure','SafePressurePercent'),@('BalancedPressure','BalancedPressurePercent'),@('AggressivePressure','AggressivePressurePercent'),@('SafePass','SafeProcessesPerPass'),@('BalancedPass','BalancedProcessesPerPass'),@('AggressivePass','AggressiveProcessesPerPass'),@('ScannerMaxItems','ScannerMaxItems')
-        )){$ui[$pair[0]].Text=[string]$cfg[$pair[1]]}
-        $ui.AutoDetectGames.IsChecked=[bool]$cfg.AutoDetectGames;$ui.ProtectGame.IsChecked=[bool]$cfg.ProtectGame;$ui.AutoCleanOnGameStart.IsChecked=[bool]$cfg.AutoCleanOnGameStart;try{$ui.GameStandbyGuard.IsChecked=[bool]$script:Yum.Config['GameStandbyGuard']}catch{};$ui.EnableOptionalBackground.IsChecked=([bool]$cfg.EnableOptionalBackgroundCleanup -and [bool]$cfg['AutoCloseOptionalApps']);$ui.EnableOptionalServices.IsChecked=[bool]$cfg.EnableOptionalServiceCleanup;$ui.StartMonitoringAutomatically.IsChecked=[bool]$cfg.StartMonitoringAutomatically;$ui.EnableOnlineResearch.IsChecked=[bool]$cfg.EnableOnlineResearch;$ui.ShowTrayIcon.IsChecked=[bool]$cfg['ShowTrayIcon'];$ui.MinimizeToTray.IsChecked=[bool]$cfg['MinimizeToTray'];if($null -ne $ui.MiniBarOnMinimize){$ui.MiniBarOnMinimize.IsChecked=[bool]$cfg['MiniBarOnMinimize']};if($null -ne $ui.CloseToBackground){$ui.CloseToBackground.IsChecked=($null -eq $cfg['CloseToBackground']) -or [bool]$cfg['CloseToBackground']};if($null -ne $ui.UpdateCheckEnabled){$ui.UpdateCheckEnabled.IsChecked=[bool]$cfg['UpdateCheckEnabled']};if($null -ne $ui.UpdateAutoInstall){$ui.UpdateAutoInstall.IsChecked=($null -eq $cfg['UpdateAutoInstall']) -or [bool]$cfg['UpdateAutoInstall']};if($null -ne $ui.ElevationMode){$em=Get-YumElevationMode;foreach($it in $ui.ElevationMode.Items){if([string]$it.Tag -eq $em){$ui.ElevationMode.SelectedItem=$it}};$ui.StartWithWindows.IsChecked=[bool]$cfg['StartWithWindows'];$ui.ElevationHint.Text=Get-YumElevationHint -Mode $em};if($null -ne $ui.GlobalHotkeyEnabled){$ui.GlobalHotkeyEnabled.IsChecked=[bool]$cfg['GlobalHotkeyEnabled'];$ui.GlobalHotkey.Text=[string]$cfg['GlobalHotkey'];$ui.HotkeyState.Text=[string]$script:Yum.HotkeyStatus};if($null -ne $ui.CpuBalanceEnabled){$cb=Get-YumCpuBalanceSettings;$ui.CpuBalanceEnabled.IsChecked=[bool]$cb.Enabled;$ui.CpuSystemPercent.Text=[string]$cb.SystemPercent;$ui.CpuProcessPercent.Text=[string]$cb.ProcessPercent;$ui.CpuExclusions.Text=(@($cb.Exclusions) -join ', ');if($null -ne $ui.CpuCareLevel){$lv='Balanced';try{if($cfg['CpuCareLevel']){$lv=[string]$cfg['CpuCareLevel']}}catch{};foreach($it in $ui.CpuCareLevel.Items){if([string]$it.Tag -eq $lv){$ui.CpuCareLevel.SelectedItem=$it}};$sb=$true;try{if($cfg.Contains('CpuCareStrongOnBattery')){$sb=[bool]$cfg['CpuCareStrongOnBattery']}}catch{};$ui.CpuCareStrongOnBattery.IsChecked=$sb;try{$ad=$true;if($cfg.Contains('CpuCareAdaptive')){$ad=[bool]$cfg['CpuCareAdaptive']};$ui.CpuCareAdaptive.IsChecked=$ad;$ui.CpuKnowledgeText.Text=(Get-YumCpuKnowledgeSummary)}catch{};try{$cc=Get-YumCommunityConfig;$ui.CommunityShareResults.IsChecked=$cc.ShareResults;Update-YumShareSettingsRow -Last $ui.CommunityLastShared -Button $ui.CommunityReAsk}catch{};try{$pr=Get-YumCpuProfile;$ui.CpuProfileText.Text=('{0}.{1} Right now: {2}{3}.' -f $pr.Summary,$(if([uint64]$pr.HogMask -ne 0){' When a background program hogs the CPU, '+$pr.RoomHow+'.'}else{' Too few cores to keep some free, so YUMRAM only lowers priority.'}),$(if(Get-YumOnBattery){'on battery'}else{'plugged in'}),$(if($pr.Laptop){', so Strong is used on battery if the option above is on'}else{''}))}catch{}}};$ui.EnableSystemScanner.IsChecked=[bool]$cfg.EnableSystemScanner;$modeItems=@($ui.Mode.Items);for($i=0;$i -lt $modeItems.Count;$i++){if([string]$modeItems[$i].Tag -eq [string]$cfg.Mode){$ui.Mode.SelectedIndex=$i;break}};$display=@('Keep Existing','Normal (Default)','Above Normal (Game Preference)','High (Advanced)');$stored=[string]$cfg.GamePriority;$label=switch($stored){'KeepExisting'{'Keep Existing'};'AboveNormal'{'Above Normal (Game Preference)'};'High'{'High (Advanced)'};default{'Normal (Default)'}};$ui.GamePriority.SelectedIndex=[array]::IndexOf($display,$label)
+        foreach($k in $script:YumSettingsBoxes.Keys){$ui[$k].Text=[string]$cfg[$script:YumSettingsBoxes[$k]]}
+        $ui.AutoDetectGames.IsChecked=[bool]$cfg.AutoDetectGames;$ui.ProtectGame.IsChecked=[bool]$cfg.ProtectGame;$ui.AutoCleanOnGameStart.IsChecked=[bool]$cfg.AutoCleanOnGameStart;try{$ui.GameStandbyGuard.IsChecked=[bool]$script:Yum.Config['GameStandbyGuard']}catch{};$ui.EnableOptionalBackground.IsChecked=([bool]$cfg.EnableOptionalBackgroundCleanup -and [bool]$cfg['AutoCloseOptionalApps']);$ui.EnableOptionalServices.IsChecked=[bool]$cfg.EnableOptionalServiceCleanup;$ui.StartMonitoringAutomatically.IsChecked=[bool]$cfg.StartMonitoringAutomatically;$ui.EnableOnlineResearch.IsChecked=[bool]$cfg.EnableOnlineResearch;$ui.UpdatesAutoCheck.IsChecked=($cfg['UpdatesAutoCheck'] -ne $false);$ui.ShowTrayIcon.IsChecked=[bool]$cfg['ShowTrayIcon'];$ui.MinimizeToTray.IsChecked=[bool]$cfg['MinimizeToTray'];if($null -ne $ui.MiniBarOnMinimize){$ui.MiniBarOnMinimize.IsChecked=[bool]$cfg['MiniBarOnMinimize']};if($null -ne $ui.CloseToBackground){$ui.CloseToBackground.IsChecked=($null -eq $cfg['CloseToBackground']) -or [bool]$cfg['CloseToBackground']};if($null -ne $ui.UpdateCheckEnabled){$ui.UpdateCheckEnabled.IsChecked=[bool]$cfg['UpdateCheckEnabled']};if($null -ne $ui.UpdateAutoInstall){$ui.UpdateAutoInstall.IsChecked=($null -eq $cfg['UpdateAutoInstall']) -or [bool]$cfg['UpdateAutoInstall']};if($null -ne $ui.ElevationMode){$em=Get-YumElevationMode;foreach($it in $ui.ElevationMode.Items){if([string]$it.Tag -eq $em){$ui.ElevationMode.SelectedItem=$it}};$ui.StartWithWindows.IsChecked=[bool]$cfg['StartWithWindows'];$ui.ElevationHint.Text=Get-YumElevationHint -Mode $em};if($null -ne $ui.GlobalHotkeyEnabled){$ui.GlobalHotkeyEnabled.IsChecked=[bool]$cfg['GlobalHotkeyEnabled'];$ui.GlobalHotkey.Text=[string]$cfg['GlobalHotkey'];$ui.HotkeyState.Text=[string]$script:Yum.HotkeyStatus};if($null -ne $ui.CpuBalanceEnabled){$cb=Get-YumCpuBalanceSettings;$ui.CpuBalanceEnabled.IsChecked=[bool]$cb.Enabled;$ui.CpuSystemPercent.Text=[string]$cb.SystemPercent;$ui.CpuProcessPercent.Text=[string]$cb.ProcessPercent;$ui.CpuExclusions.Text=(@($cb.Exclusions) -join ', ');if($null -ne $ui.CpuCareLevel){$lv='Balanced';try{if($cfg['CpuCareLevel']){$lv=[string]$cfg['CpuCareLevel']}}catch{};foreach($it in $ui.CpuCareLevel.Items){if([string]$it.Tag -eq $lv){$ui.CpuCareLevel.SelectedItem=$it}};$sb=$true;try{if($cfg.Contains('CpuCareStrongOnBattery')){$sb=[bool]$cfg['CpuCareStrongOnBattery']}}catch{};$ui.CpuCareStrongOnBattery.IsChecked=$sb;try{$ad=$true;if($cfg.Contains('CpuCareAdaptive')){$ad=[bool]$cfg['CpuCareAdaptive']};$ui.CpuCareAdaptive.IsChecked=$ad;$ui.CpuKnowledgeText.Text=(Get-YumCpuKnowledgeSummary)}catch{};try{$cc=Get-YumCommunityConfig;$ui.CommunityShareResults.IsChecked=$cc.ShareResults;Update-YumShareSettingsRow -Last $ui.CommunityLastShared -Button $ui.CommunityReAsk}catch{};try{$pr=Get-YumCpuProfile;$ui.CpuProfileText.Text=('{0}.{1} Right now: {2}{3}.' -f $pr.Summary,$(if([uint64]$pr.HogMask -ne 0){' When a background program hogs the CPU, '+$pr.RoomHow+'.'}else{' Too few cores to keep some free, so YUMRAM only lowers priority.'}),$(if(Get-YumOnBattery){'on battery'}else{'plugged in'}),$(if($pr.Laptop){', so Strong is used on battery if the option above is on'}else{''}))}catch{}}};$ui.EnableSystemScanner.IsChecked=[bool]$cfg.EnableSystemScanner;$modeItems=@($ui.Mode.Items);for($i=0;$i -lt $modeItems.Count;$i++){if([string]$modeItems[$i].Tag -eq [string]$cfg.Mode){$ui.Mode.SelectedIndex=$i;break}};$display=@('Keep Existing','Normal (Default)','Above Normal (Game Preference)','High (Advanced)');$stored=[string]$cfg.GamePriority;$label=switch($stored){'KeepExisting'{'Keep Existing'};'AboveNormal'{'Above Normal (Game Preference)'};'High'{'High (Advanced)'};default{'Normal (Default)'}};$ui.GamePriority.SelectedIndex=[array]::IndexOf($display,$label)
         try{ Initialize-YumGamePowerSettings -Ui $ui }catch{ Write-YumLogException -Context 'Gaming power settings failed' -Exception $_.Exception }
         try{ Initialize-YumElevationRestart -Window $window -Ui $ui }catch{ Write-YumLogException -Context 'Settings: Restart as administrator button failed' -Exception $_.Exception }
         # 5.28.4 (GitHub #13): per-game CPU profiles open in their own window; saved there, not with Apply.
@@ -704,6 +933,14 @@ function Show-YumSettings {
             $ui.GamePlayOpen.Add_Click({ param($sender,$e) try{ Show-YumGameLaunches; $sender.Tag.Text.Text=& $sender.Tag.Get }catch{ Write-YumLogException -Context 'Play with YUMRAM failed' -Exception $_.Exception } })
             $ui.GameCpuProfilesOpen.Add_Click({ param($sender,$e) try{ Show-YumGameCpuProfiles; $sender.Tag.Text=Get-YumGameCpuSummary }catch{ Write-YumLogException -Context 'Per-game CPU profiles failed' -Exception $_.Exception } })
         }catch{ Write-YumLogException -Context 'Per-game CPU profile settings failed' -Exception $_.Exception }
+        # Q-019 (CEO): delete the saved game sessions, next to "Detect games automatically". Works at once, not with Apply.
+        try{
+            $ui.GameSessionsNow.Text=Get-YumSavedGameSessionsLine; $ui.GameSessionsDelete.Tag=$ui.GameSessionsNow
+            $ui.GameSessionsDelete.Add_Click({ param($sender,$e) try{ [void](Invoke-YumDeleteGameSessionsFlow); $sender.Tag.Text=Get-YumSavedGameSessionsLine }catch{ Write-YumLogException -Context 'Delete saved game sessions failed' -Exception $_.Exception } })
+            # 5.29.3: programs taken off the games with "This isn't a game" on the Overview.
+            $ui.GameNotGamesNow.Text=Get-YumNotGamesText; if($ui.GameNotGamesNow.Text){ $ui.GameNotGamesRow.Visibility='Visible' }; $ui.GameNotGamesClear.Tag=$ui.GameNotGamesRow
+            $ui.GameNotGamesClear.Add_Click({ param($sender,$e) try{ Clear-YumNotGames; $sender.Tag.Visibility='Collapsed' }catch{ Write-YumLogException -Context 'Counting programs as games again failed' -Exception $_.Exception } })
+        }catch{ Write-YumLogException -Context 'Saved game sessions row failed' -Exception $_.Exception }
         $state=@{Window=$window;Ui=$ui;TimingAtOpen=('{0}|{1}|{2}' -f $cfg.TelemetryIntervalSeconds,$cfg.GPUIntervalSeconds,$cfg.GameDetectionIntervalSeconds)};$ui.Apply.Tag=$state;$ui.Reset.Tag=$state;$ui.Close.Tag=$state
         # 5.27.8: leaving with changes that were not applied asks once (they used to be thrown away without a word).
         $state.Snapshot=Get-YumSettingsSnapshot -Ui $ui; $state.Asked=$false; $window.Tag=$state   # 5.28.6: Asked must exist (strict mode threw, so the question was never asked)
@@ -758,11 +995,7 @@ function Show-YumSettings {
                 [void](Restart-YumApp)
             }catch{ Write-YumLogException -Context 'Theme restart failed' -Exception $_.Exception } })
         }catch{ Write-YumLogException -Context 'Appearance tab failed' -Exception $_.Exception }
-        $loadDefaults={param($u)
-            $d=@{MinimumAvailable='4.0';CleanupTarget='4.0';Hysteresis='0.3';CleanInterval='15';ProcessCooldown='60';TelemetryInterval='0.5';GpuInterval='5';GameInterval='2';SafePressure='92';BalancedPressure='85';AggressivePressure='78';SafePass='6';BalancedPass='10';AggressivePass='16';ScannerMaxItems='80'}
-            foreach($k in $d.Keys){$u.$k.Text=$d[$k]};$modeItems=@($u.Mode.Items);for($i=0;$i -lt $modeItems.Count;$i++){if([string]$modeItems[$i].Tag -eq 'Balanced'){$u.Mode.SelectedIndex=$i;break}};$u.GamePriority.SelectedIndex=0;$u.AutoDetectGames.IsChecked=$true;$u.ProtectGame.IsChecked=$true;$u.AutoCleanOnGameStart.IsChecked=$false;$u.EnableOptionalBackground.IsChecked=$false;$u.EnableOptionalServices.IsChecked=$false;try{$u.GameStandbyGuard.IsChecked=$false}catch{};$u.StartMonitoringAutomatically.IsChecked=$false;$u.EnableSystemScanner.IsChecked=$true;$u.EnableOnlineResearch.IsChecked=$true;try{$u.CpuCareAdaptive.IsChecked=$true;$u.CommunityShareResults.IsChecked=$false}catch{};$u.ShowTrayIcon.IsChecked=$true;$u.MinimizeToTray.IsChecked=$true;if($null -ne $u.CloseToBackground){$u.CloseToBackground.IsChecked=$true};if($null -ne $u.MiniBarOnMinimize){$u.MiniBarOnMinimize.IsChecked=$false};if($null -ne $u.UpdateCheckEnabled){$u.UpdateCheckEnabled.IsChecked=$true};if($null -ne $u.UpdateAutoInstall){$u.UpdateAutoInstall.IsChecked=$true};if($null -ne $u.GlobalHotkeyEnabled){$u.GlobalHotkeyEnabled.IsChecked=$true;$u.GlobalHotkey.Text='Ctrl+Alt+R'};if($null -ne $u.CpuBalanceEnabled){$u.CpuBalanceEnabled.IsChecked=$true;$u.CpuSystemPercent.Text='70';$u.CpuProcessPercent.Text='10';$u.CpuExclusions.Text='';if($null -ne $u.CpuCareLevel){$u.CpuCareLevel.SelectedIndex=1;$u.CpuCareStrongOnBattery.IsChecked=$true}};try{$u.Validation.Foreground=$u.Validation.TryFindResource('Warning')}catch{};$u.Validation.Text='Defaults loaded. Press Apply to save them.'
-            try{ $u.GamePowerMode.IsChecked=$false; $u.GamePowerPlanBattery.SelectedIndex=0 }catch{}
-        }
+        $loadDefaults={param($u) Set-YumSettingsDefaults -Ui $u }
         $state.LoadDefaults=$loadDefaults
         $ui.Reset.Add_Click({param($sender,$e) try{ Reset-YumSettingsPage -State $sender.Tag }catch{ Write-YumLogException -Context 'Settings reset failed' -Exception $_.Exception } })
         # 5.28.5: the user's own VirusTotal key - add or remove it (removing stops every lookup).
@@ -824,18 +1057,19 @@ function Show-YumSettings {
                 $th.Wait=($th.New -and [string]$u.ThemeList.SelectedItem.Name -ne [string]$u.ThemeList.Tag.Running)   # 5.28.9: saved, shows after a restart
                 foreach($k in $vals.Keys){Update-YumConfigValue -Name $k -Value $vals[$k]};Update-YumConfigValue -Name CleanupTargetAvailableGB -Value ([double]$script:Yum.Config.MinimumAvailableGB)
                 Update-YumConfigValue -Name MemoryGoalAuto -Value ([bool]$sender.Tag['GoalAuto'])   # 5.28.9 (G1)
-                foreach($pair in @(@('Mode',[string]$u.Mode.SelectedItem.Tag),@('AutoDetectGames',[bool]$u.AutoDetectGames.IsChecked),@('ProtectGame',[bool]$u.ProtectGame.IsChecked),@('AutoCleanOnGameStart',[bool]$u.AutoCleanOnGameStart.IsChecked),@('GameStandbyGuard',[bool]$u.GameStandbyGuard.IsChecked),@('AutoCloseOptionalApps',[bool]$u.EnableOptionalBackground.IsChecked),@('CpuCareAdaptive',[bool]$u.CpuCareAdaptive.IsChecked),@('CommunityShareResults',[bool]$u.CommunityShareResults.IsChecked),@('EnableOptionalBackgroundCleanup',$true),@('EnableOptionalServiceCleanup',[bool]$u.EnableOptionalServices.IsChecked),@('StartMonitoringAutomatically',[bool]$u.StartMonitoringAutomatically.IsChecked),@('EnableOnlineResearch',[bool]$u.EnableOnlineResearch.IsChecked),@('ShowTrayIcon',[bool]$u.ShowTrayIcon.IsChecked),@('MinimizeToTray',[bool]$u.MinimizeToTray.IsChecked),@('CloseToBackground',[bool]$u.CloseToBackground.IsChecked),@('MiniBarOnMinimize',[bool]$u.MiniBarOnMinimize.IsChecked),@('EnableSystemScanner',[bool]$u.EnableSystemScanner.IsChecked))){Update-YumConfigValue -Name $pair[0] -Value $pair[1]};$choice=[string]$u.GamePriority.SelectedItem.Content;$stored=switch -Regex ($choice){'^Keep Existing'{'KeepExisting'};'^Above Normal'{'AboveNormal'};'^High'{'High'};default{'Normal'}};Update-YumConfigValue -Name GamePriority -Value $stored
+                foreach($pair in @(@('Mode',[string]$u.Mode.SelectedItem.Tag),@('AutoDetectGames',[bool]$u.AutoDetectGames.IsChecked),@('ProtectGame',[bool]$u.ProtectGame.IsChecked),@('AutoCleanOnGameStart',[bool]$u.AutoCleanOnGameStart.IsChecked),@('GameStandbyGuard',[bool]$u.GameStandbyGuard.IsChecked),@('AutoCloseOptionalApps',[bool]$u.EnableOptionalBackground.IsChecked),@('CpuCareAdaptive',[bool]$u.CpuCareAdaptive.IsChecked),@('CommunityShareResults',[bool]$u.CommunityShareResults.IsChecked),@('EnableOptionalBackgroundCleanup',$true),@('EnableOptionalServiceCleanup',[bool]$u.EnableOptionalServices.IsChecked),@('StartMonitoringAutomatically',[bool]$u.StartMonitoringAutomatically.IsChecked),@('EnableOnlineResearch',[bool]$u.EnableOnlineResearch.IsChecked),@('UpdatesAutoCheck',[bool]$u.UpdatesAutoCheck.IsChecked),@('ShowTrayIcon',[bool]$u.ShowTrayIcon.IsChecked),@('MinimizeToTray',[bool]$u.MinimizeToTray.IsChecked),@('CloseToBackground',[bool]$u.CloseToBackground.IsChecked),@('MiniBarOnMinimize',[bool]$u.MiniBarOnMinimize.IsChecked),@('EnableSystemScanner',[bool]$u.EnableSystemScanner.IsChecked))){Update-YumConfigValue -Name $pair[0] -Value $pair[1]};$choice=[string]$u.GamePriority.SelectedItem.Content;$stored=switch -Regex ($choice){'^Keep Existing'{'KeepExisting'};'^Above Normal'{'AboveNormal'};'^High'{'High'};default{'Normal'}};Update-YumConfigValue -Name GamePriority -Value $stored
                 if($null -ne $u.GamePowerMode){ Update-YumConfigValue -Name GamePowerMode -Value ([bool]$u.GamePowerMode.IsChecked); Update-YumConfigValue -Name GamePowerPlan -Value $(if($null -ne $u.GamePowerPlan.SelectedItem){[string]$u.GamePowerPlan.SelectedItem.Tag}else{''}); Update-YumConfigValue -Name GamePowerPlanBattery -Value $(if($null -ne $u.GamePowerPlanBattery.SelectedItem){[string]$u.GamePowerPlanBattery.SelectedItem.Tag}else{''}) }
                 if($null -ne $u.UpdateCheckEnabled){Update-YumConfigValue -Name UpdateCheckEnabled -Value ([bool]$u.UpdateCheckEnabled.IsChecked)}
                 if($null -ne $u.UpdateAutoInstall){Update-YumConfigValue -Name UpdateAutoInstall -Value ([bool]$u.UpdateAutoInstall.IsChecked)}
                 # 5.28.5: the administrator task is set up again only when this choice changed (or the task is missing) -
                 # every Apply used to re-register it, a few seconds of frozen window each time.
+                $adminChoiceFailed=$false   # 5.29.3 (line 42): then the message below doesn't say "saved and applied"
                 if($null -ne $u.ElevationMode -and $null -ne $u.ElevationMode.SelectedItem -and ([string]$u.ElevationMode.SelectedItem.Tag -ne [string]$script:Yum.Config['ElevationMode'] -or [bool]$u.StartWithWindows.IsChecked -ne [bool]$script:Yum.Config['StartWithWindows'] -or ([string]$u.ElevationMode.SelectedItem.Tag -eq 'NoPrompt' -and $null -eq (Get-YumElevatedTask)))){
                     $r=Set-YumElevationChoice -Mode ([string]$u.ElevationMode.SelectedItem.Tag) -StartWithWindows ([bool]$u.StartWithWindows.IsChecked)
                     $u.ElevationHint.Text=[string]$r.Message
                     # 5.15.2: an administrator choice that needs admin rights no longer blocks every other setting
                     # (Apply used to stop here and save nothing else). Say so next to the choice and carry on.
-                    if(-not $r.Success){ try{ $u.ElevationHint.Foreground=$u.ElevationHint.TryFindResource('Warning'); Show-YumToast -Kind 'Warn' -Text ([string]$r.Message) }catch{} }
+                    if(-not $r.Success){ $adminChoiceFailed=$true; try{ $u.ElevationHint.Foreground=$u.ElevationHint.TryFindResource('Warning'); Show-YumToast -Kind 'Warn' -Text ([string]$r.Message) }catch{} }
                     try{ Update-YumElevationRestartButton -Ui $u }catch{}
                 }
                 if($null -ne $u.CpuBalanceEnabled){
@@ -869,7 +1103,7 @@ function Show-YumSettings {
                 $restarted=$false
                 if($timingNow -ne [string]$sender.Tag.TimingAtOpen -and $null -ne $script:Yum.TelemetryTimer){try{Stop-YumMonitoring;Start-YumMonitoring;$restarted=$true}catch{Write-YumLogException -Context 'Monitoring restart after settings failed' -Exception $_.Exception}}
                 $sender.Tag.TimingAtOpen=$timingNow
-                $sender.Tag.Snapshot=Get-YumSettingsSnapshot -Ui $u;Update-YumSettingsUnsaved -State $sender.Tag;try{$u.Validation.Foreground=$u.Validation.TryFindResource('Success')}catch{};$u.Validation.Text=if($th['Wait']){'Settings saved. The new theme shows after a restart.'+$(if($restarted){' Monitoring restarted with the new sampling intervals.'}else{''})}elseif($restarted){'Settings saved and applied. Monitoring restarted with the new sampling intervals.'}else{'Settings saved and applied.'};Apply-YumUiConfig;try{Show-YumToast -Text ([string]$u.Validation.Text)}catch{}
+                $sender.Tag.Snapshot=Get-YumSettingsSnapshot -Ui $u;Update-YumSettingsUnsaved -State $sender.Tag;$saved42=Get-YumSettingsSavedText -ThemeWaits ([bool]$th['Wait']) -Restarted ([bool]$restarted) -AdminChoiceFailed ([bool]$adminChoiceFailed);try{$u.Validation.Foreground=$u.Validation.TryFindResource($(if($saved42.Warning){'Warning'}else{'Success'}))}catch{};$u.Validation.Text=[string]$saved42.Text;Apply-YumUiConfig;try{Show-YumToast -Text ([string]$u.Validation.Text)}catch{}
               }
               # 5.28.7: a new theme shows after a restart - ask once, after everything above is saved. GitHub #52: only when this
               # Apply changed the theme (after "Later", other settings are applied without asking again).
@@ -910,7 +1144,7 @@ function Invoke-YumSupportNote {
         if($script:Yum.Config['SupportNotes'] -eq $false){ return }
         if(-not $script:Yum.Window -or -not $script:Yum.Window.IsVisible){ return }
         if($null -eq $script:Yum['StartedAt'] -or ((Get-Date)-[datetime]$script:Yum['StartedAt']).TotalMinutes -lt 10){ return }
-        try{ if($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected){ return } }catch{}
+        if((Get-YumGamePidToProtect -Snapshot $script:Yum.Snapshot) -gt 0){ return }
         $last=[datetime]::MinValue; try{ if($script:Yum.Config['SupportNoteAt']){ $last=[datetime]$script:Yum.Config['SupportNoteAt'] } }catch{}
         if(((Get-Date)-$last).TotalDays -lt 7){ return }
         Update-YumConfigValue -Name SupportNoteAt -Value ((Get-Date).ToString('o'))
@@ -964,7 +1198,7 @@ function Get-YumAboutPrivacyText {
     # 5.28.9: the weekly game tips file has no switch of its own; it follows the update check (Test-YumUseSharedResults).
     $upd=& $on 'UpdateCheckEnabled' $true
     $tips=''; try{ if($upd -eq 'on'){ $tips=$(if(Test-YumUseSharedResults){' (with the weekly game tips file)'}else{' (game tips file off)'}) } }catch{}
-    return ('On this PC now: update checks {0}{1}  •  looking up unknown programs online {2}  •  sharing your game results {3}.' -f $upd,$tips,(& $on 'EnableOnlineResearch' $false),(& $on 'CommunityShareResults' $false))
+    return ('On this PC now: checks for a new YUMRAM {0}{1}  •  looking for program and driver updates {4}  •  looking up unknown programs online {2}  •  sharing your game results {3}.' -f $upd,$tips,(& $on 'EnableOnlineResearch' $false),(& $on 'CommunityShareResults' $false),(& $on 'UpdatesAutoCheck' $true))
 }
 
 function Test-YumTipsTurnedOff {
@@ -1079,7 +1313,7 @@ function Show-YumAbout {
                 $rb.Content=('Go back to version {0}' -f $rv); $rb.Visibility='Visible'; $rb.Tag=@{Status=$us;Version=$rv}
                 $rb.Add_Click({param($s,$e) try{
                     $v=[string]$s.Tag.Version
-                    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,("Go back to YUMRAM {0}?`n`nYUMRAM closes and opens again as version {0} in a few seconds. Your settings and data stay as they are. The newer version is then only installed when you press Install and restart." -f $v),'Go back to the previous version','OKCancel','Question')
+                    $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,(Get-YumRollbackQuestion -Version $v),'Go back to the previous version','OKCancel','Question')
                     if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
                     $res=Invoke-YumRollback; $s.Tag.Status.Text=[string]$res.Message; if($res.Success){ $s.IsEnabled=$false }
                 }catch{ Write-YumLogException -Context 'Go back to the previous version' -Exception $_.Exception; $s.Tag.Status.Text=(ConvertTo-YumPlainError $_) } })
@@ -1096,15 +1330,24 @@ function Show-YumAbout {
 }
 
 
+function Test-YumLookupIdentified {
+    # Q-154: a look-up that is done isn't an answer yet. What nothing shows to be what it says is "Not identified", in the list,
+    # in the panel, in the filter and in the counter.
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
+    return ((& $g 'ResearchStatus') -eq 'Organized' -and (& $g 'Risk') -ne 'Unknown')
+}
 function Format-YumResearchSummary {
     # 5.28.9 (TODO 174): the Research box in plain words, with the names the page's counters use. Never "Complete: True"
     # or an error with its stack trace (those stay in the log).
     param($Record)
     $get={ param($n) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$n]){ $Record.$n }else{ $null } }
     $status=[string](& $get 'ResearchStatus')
+    if($status -eq 'Organized' -and -not (Test-YumLookupIdentified -Record $Record)){ $status='Unknown' }
+    $byName=Test-YumKeepByName -Record $Record   # Q-157: nobody checked that, so no number either (WORDS-PANEL-ADDITIONS-QA-v1.md)
     $line=switch($status){
-        'Organized' {'Identified'}
-        'Unknown' {'Could not be identified - YUMRAM leaves it alone'}
+        'Organized' {$(if($byName){'By its name, not checked'}else{'Identified'})}
+        'Unknown' {'Could not be identified'}
         'Research Error' {'The lookup did not work this time - it is tried again on the next scan'}
         'Researching' {'Checking now'}
         { $_ -in '','Review','Not Researched','Needs Research','Review Queue','Pending' } {'Not looked up yet'}
@@ -1114,10 +1357,19 @@ function Format-YumResearchSummary {
     }
     $out='Lookup: '+$line
     $conf=0; try{ $conf=[int](& $get 'ResearchConfidence') }catch{}
-    if($conf -gt 0 -and $status -ne 'Research Error'){ $out+=("`nHow sure YUMRAM is: {0}%" -f $conf) }
+    if($conf -gt 0 -and $status -ne 'Research Error' -and -not $byName){ $out+=("`nHow sure YUMRAM is: {0}%" -f $conf) }
     return $out
 }
 
+function Get-YumIdentityText {
+    # "Details", the line "Identity". Q-157: an installed program that says "Keep" only by its own entry wasn't checked, so no number.
+    param($Record)
+    if(Test-YumKeepByName -Record $Record){ return 'Identity: By its name, not checked' }
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){$Record.$p}else{$null} }
+    $state=[string](& $g 'IdentityState'); if([string]::IsNullOrWhiteSpace($state)){ $state='Not recorded' }
+    $sure=$(if($null -ne $Record.PSObject.Properties['IdentityConfidence']){[int]$Record.IdentityConfidence}else{[int](& $g 'Confidence')})
+    return ('Identity: {0} ({1}% confidence)' -f (Get-YumLookupDetailWords -Text $state -Fallback 'Not recorded'),$sure)
+}
 function Get-YumOrganizeChoices {
     # 5.28.9 (CEO, C6): what the Organize menu offers. Label is what you see - the names the page itself uses (the Kind
     # column, the counters); Category / Placement / Action are the stored keys and stay exactly as they were.
@@ -1404,6 +1656,23 @@ function Update-YumIntelligenceCardHighlight {
     }
 }
 
+function Get-YumRecordKindText {
+    # "What's on my PC", the line under the name: what kind of thing it is. Q-156 (D-047, addendum 11): something shown from the saved
+    # list says so. The words are QA's. Whether it runs is said only once a scan has looked, and only if that one didn't stop at its limit.
+    param($Record,$Data=$null)
+    $g={param($o,[string]$p) if($null -ne $o -and $null -ne $o.PSObject.Properties[$p]){$o.$p}else{$null} }
+    $src=[string](& $g $Record 'Source'); $most=500; try{ $most=[math]::Max(500,[int]$script:Yum.Config['ScannerMaxItems']) }catch{}   # the scan stops there, and doesn't know about the rest
+    $seen=[int](& $g $Data $(if($src -eq 'Service'){'ServiceCount'}else{'ProcessCount'}))
+    $saved=($null -ne $Record.PSObject.Properties['Live'] -and -not [bool]$Record.Live); $looked=($seen -gt 0 -and $seen -lt $most)
+    switch($src){
+        'Process'{ if(-not $saved){'Running program'}elseif($looked){'Not running now, saved answer'}else{'Program, saved answer'} }
+        'Service'{ if(-not $saved){'Windows service (runs in the background)'}elseif($looked){'Windows service, not running now, saved answer'}else{'Windows service, saved answer'} }
+        'App'{'Store app'}
+        'Program'{'Installed program'}
+        'Startup'{'Starts with Windows'}
+        default{$src}
+    }
+}
 function Update-YumIntelligenceSelectionPanel {
     param($State)
     if($null -eq $State){return}
@@ -1418,12 +1687,12 @@ function Update-YumIntelligenceSelectionPanel {
         return
     }
     if($null -ne $State.SelectedName){$State.SelectedName.Text=(& $get $r 'Name')}
-    $srcWord=switch((& $get $r 'Source')){'Process'{'Running program'}'Service'{'Windows service (runs in the background)'}'App'{'Store app'}'Program'{'Installed program'}'Startup'{'Starts with Windows'}default{(& $get $r 'Source')}}
+    $srcWord=[string](Get-YumRecordKindText -Record $r -Data $State['Data'])
     $meta=@(@($srcWord,(& $get $r 'Publisher'))|Where-Object{-not [string]::IsNullOrWhiteSpace($_) -and $_ -notmatch '^(Unknown|Unsigned)'})
     # 5.15.2 (user report: a friend did not know what things were for / which device): plain "what is it for".
     try{ if($null -ne $State['SelectedPurpose']){
-        $pp=Get-YumPurpose -Name (& $get $r 'Name') -Path (& $get $r 'Path') -Publisher (& $get $r 'Publisher') -DisplayName (& $get $r 'DisplayName')
-        $State.SelectedPurpose.Text=if($pp.Text){$pp.Text}elseif((& $get $r 'Risk') -eq 'Protected'){'Part of Windows or your hardware. Windows needs it to work normally.'}else{'No description found on this PC. "Search the web" looks for it in your browser.'} } }catch{}
+        $pp=Get-YumPurpose -Name (& $get $r 'Name') -Path (& $get $r 'Path') -Publisher (& $get $r 'Publisher') -DisplayName (& $get $r 'DisplayName') -PartOfWindows:(Test-YumPartOfWindows -Record $r)
+        $State.SelectedPurpose.Text=if($pp.Text){$pp.Text}elseif((Get-YumRecordAdvice -Record $r).Label -eq 'Keep'){ if(Test-YumKeepByEntry -Record $r){'By its name, something that Windows, a device or other programs use.'}else{'Part of Windows or your hardware. Windows needs it to work normally.'} }else{'No description found on this PC. "Search the web" looks for it in your browser.'} } }catch{}
     if($null -ne $State.SelectedMeta){$State.SelectedMeta.Text=($meta -join '  •  ')}
     # 5.15.2: one clear piece of advice + open file location / look it up online.
     try{
@@ -1450,6 +1719,7 @@ function Show-YumIntelligence {
                     $desired = switch($InitialFilter){'Apps'{'Apps'};'Background'{'Apps'};'Games'{'Games'};'Protected'{'Protected'};'Services'{'Services'};'Review'{'Review Queue'};'Unknown'{'Unknown'};default{'All Items'}}
                     for($i=0;$i -lt $existing.Filter.Items.Count;$i++){if((Get-YumComboItemKey $existing.Filter.Items[$i]) -eq $desired){$existing.Filter.SelectedIndex=$i;break}}
                     $script:Yum.IntelligenceWindow.Title = if($InitialFilter -eq 'All'){'YUMRAM - What''s on my PC'}else{('YUMRAM - What''s on my PC — {0}' -f $InitialFilter)}
+                    try{ Show-YumKeepRepair -State $existing; Show-YumPartNotices -State $existing }catch{}
                     if($script:Yum.IntelligenceWindow.IsVisible){$script:Yum.IntelligenceWindow.Activate()}else{Open-YumPage -Key 'Intelligence'}
                     return
                 }
@@ -1467,6 +1737,7 @@ function Show-YumIntelligence {
             ListView=$window.FindName('IntelligenceResults'); Filter=$window.FindName('Filter'); Search=$window.FindName('Search')
             Refresh=$window.FindName('Refresh'); RefreshView=$window.FindName('RefreshView'); RunResearch=$window.FindName('RunResearch'); ResearchSelected=$window.FindName('ResearchSelected'); Close=$window.FindName('Close'); ApplyOrganization=$window.FindName('ApplyOrganization'); ClearOrganization=$window.FindName('ClearOrganization'); ManualCategory=$window.FindName('ManualCategory'); ManualOrganizationStatus=$window.FindName('ManualOrganizationStatus')
             Details=$window.FindName('Details'); Summary=$window.FindName('Summary'); LastScan=$window.FindName('LastScan')
+            KeepRepaired=$window.FindName('KeepRepaired'); KeepRepairSeen=$false; KeepCheck=$false; PartNotices=$window.FindName('PartNotices')
             Busy=$false; ResearchBusy=$false; ResearchRunId=''; ForceFreshResearch=$false; ResearchConcurrency=1; ResearchProgressCount=0; ResearchProgressText='Ready'; ResearchPendingManual=$false; Data=$null; Timer=$null; SearchTimer=$null; LastListSignature='';LastRenderedRevision=-1
             ScannedCount=$window.FindName('ScannedCount'); ReviewCount=$window.FindName('ReviewCount'); ResearchingCount=$window.FindName('ResearchingCount'); ResolvedCount=$window.FindName('ResolvedCount'); UnknownCount=$window.FindName('UnknownCount'); ProtectedCount=$window.FindName('ProtectedCount'); CachedCount=$window.FindName('CachedCount'); ResearchErrorCount=$window.FindName('ResearchErrorCount')
             OverviewMessage=$window.FindName('OverviewMessage'); DatabaseStatus=$window.FindName('DatabaseStatus'); DatabaseCount=$window.FindName('DatabaseCount'); ResearchProgress=$window.FindName('ResearchProgress'); ActivityStatus=$window.FindName('ActivityStatus'); ActivityDetail=$window.FindName('ActivityDetail'); ActivityProgress=$window.FindName('ActivityProgress'); ActivityCard=$window.FindName('ActivityCard'); ActivityPercent=$window.FindName('ActivityPercent'); SelectedResearch=$window.FindName('SelectedResearch'); SelectedAction=$window.FindName('SelectedAction'); SelectedAdvice=$window.FindName('SelectedAdvice'); SelectedAdviceBadge=$window.FindName('SelectedAdviceBadge'); SelectedAdviceWhy=$window.FindName('SelectedAdviceWhy'); SelectedPurpose=$window.FindName('SelectedPurpose'); OpenLocation=$window.FindName('OpenLocation'); SearchOnline=$window.FindName('SearchOnline')
@@ -1479,8 +1750,10 @@ function Show-YumIntelligence {
             $state.Data=$initial
             # Load every persisted record defensively; one corrupt legacy item must never blank the page.
             $tmp=New-Object System.Collections.Generic.List[object]
+            # Q-140: answers saved before 5.29.3 can be wrong about parts of Windows. The page checks them by itself before it shows them.
+            $state.KeepCheck=(Test-YumSavedAnswersOld -Items @($script:Yum.IntelligenceDb.Values))
             foreach($saved in @($script:Yum.IntelligenceDb.Values)){
-                if($null -eq $saved){continue}
+                if($null -eq $saved -or $state.KeepCheck){continue}
                 try{
                     [void](Ensure-YumIntelligenceRecordSchema -Record $saved)
                     $saved.Live=$false;$saved.StateText='Saved';$saved.Memory='—';$saved.CPU='—';$saved.PID='—'
@@ -1498,19 +1771,24 @@ function Show-YumIntelligence {
         }
         foreach($c in @($state.Filter,$state.Search,$state.Refresh,$state.RefreshView,$state.RunResearch,$state.ResearchSelected,$state.Close,$state.ApplyOrganization,$state.ClearOrganization,$state.ManualCategory)){$c.Tag=$state}
         $state['ListView'].Tag=$state
+        if($null -ne $state.PartNotices){
+            $state.PartNotices.Tag=$state
+            $state.PartNotices.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent,[System.Windows.RoutedEventHandler]{ param($s,$e) try{ Set-YumPartNoticeAnswer -State $s.Tag -Item $e.OriginalSource.DataContext -Keep:([string]$e.OriginalSource.Tag -eq 'Keep') }catch{ Write-YumLogException -Context 'The notice about a part of Windows failed' -Exception $_.Exception } })
+        }
         try { Add-YumOrganizationContextMenu -ListView $state.ListView -State $state -Mode 'Intelligence' } catch { Write-YumLogException -Context 'Intelligence organization menu attach failed' -Exception $_.Exception }
         # 5.28.9 (C6): "Your decision" shows the same plain names as the Organize menu; each item keeps its stored key as Tag.
         try { foreach($ci in @($state.ManualCategory.Items)){ $k=Get-YumComboItemKey $ci; $ch=@(Get-YumOrganizeChoices | Where-Object { $_.Category -eq $k }); if($ch.Count){ $ci.Tag=$k; $ci.Content=[string]$ch[0].Label } } } catch { Write-YumLogException -Context 'Your decision names failed' -Exception $_.Exception }
         try { [void](Add-YumOrganizeButton -ListView $state.ListView -State $state -NextTo $state.RefreshView -Mode 'Intelligence') } catch { Write-YumLogException -Context 'Organize button failed to attach' -Exception $_.Exception }
         $window.Tag=$state
         $script:Yum.IntelligenceWindow=$window
+        try{ Show-YumPartNotices -State $state }catch{ Write-YumLogException -Context 'The notice about a part of Windows failed' -Exception $_.Exception }
 
         $state.Refresh.Add_Click({
             param($s,$e)
             try {
                 $ctx=$s.Tag
                 if($ctx.Busy -or $ctx.ResearchBusy){return}
-                $ctx.ForceFreshResearch=$false
+                $ctx.ForceFreshResearch=$false;$ctx.KeepCheck=$false
                 $ctx.Summary.Text='Identifying programs. Ones YUMRAM cannot name yet are checked as part of this.'
                 try{$ctx.ActivityStatus.Text='Scanning system';$ctx.ActivityDetail.Text='Reading processes, services, apps and startup entries, and what identifies them…';$ctx.ActivityProgress.IsIndeterminate=$true;$ctx.ActivityProgress.Value=0;$ctx.Refresh.Content=' Scanning…';$ctx.RunResearch.IsEnabled=$false}catch{}
                 Start-YumIntelligenceScanAsync -State $ctx
@@ -1520,9 +1798,9 @@ function Show-YumIntelligence {
         # looked dead; Run scan re-uses earlier research, so it is quick. This button now re-checks everything for real.
         $state.RefreshView.Add_Click({param($s,$e)try{
             $ctx=$s.Tag; if($ctx.Busy -or $ctx.ResearchBusy){ Set-YumFooter 'What''s on my PC is still working - Identify all again is available when it finishes.'; return }
-            $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Check every program again from scratch?`n`nYUMRAM scans again and looks up each program, service and app anew (signatures, files, installed programs, winget, the web), without what it remembered. This takes a few minutes; you can keep using YUMRAM meanwhile.",'YUMRAM - Re-check all',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
+            $ans=[System.Windows.MessageBox]::Show($script:Yum.Window,"Check every program again from scratch?`n`nYUMRAM scans again and looks up each program, service and app anew (signatures, files, installed programs, and the web if ""Look up unknown programs online"" is on), without what it remembered. This takes a few minutes; you can keep using YUMRAM meanwhile.",'YUMRAM - Re-check all',[System.Windows.MessageBoxButton]::OKCancel,[System.Windows.MessageBoxImage]::Question)
             if($ans -ne [System.Windows.MessageBoxResult]::OK){ return }
-            $ctx.ForceFreshResearch=$true; $ctx.RecheckAll=$true
+            $ctx.ForceFreshResearch=$true; $ctx.RecheckAll=$true; $ctx.KeepCheck=$false
             $ctx.Summary.Text='Checking everything again from scratch - scanning, then looking up every program again.'
             try{$ctx.ActivityStatus.Text='Scanning system';$ctx.ActivityDetail.Text='Collecting processes, services, apps and startup entries…';$ctx.ActivityProgress.IsIndeterminate=$true;$ctx.ActivityProgress.Value=0;$ctx.Refresh.Content=' Scanning…';$ctx.RunResearch.IsEnabled=$false}catch{}
             Start-YumIntelligenceScanAsync -State $ctx
@@ -1551,7 +1829,7 @@ function Show-YumIntelligence {
                     $r=$s.SelectedItem
                     try{[void](Ensure-YumIntelligenceRecordSchema -Record $r)}catch{Write-YumLogException -Context 'Intelligence selection schema normalization failed' -Exception $_.Exception}
 $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LIVE'}else{'Saved'}};$manual=if($null -ne $r.PSObject.Properties['ManualOverride'] -and [bool]$r.ManualOverride){'YES'}else{'NO'};$sources=if($null -ne $r.PSObject.Properties['ResearchSources']){(@($r.ResearchSources) -join ', ')}else{''};$links=if($null -ne $r.PSObject.Properties['ResearchLinks']){(@($r.ResearchLinks) -join '
-')}else{''};$identityState=[string]$r.IdentityState;if([string]::IsNullOrWhiteSpace($identityState)){$identityState='Not recorded'};$identityConfidence=if($null -ne $r.PSObject.Properties['IdentityConfidence']){[int]$r.IdentityConfidence}else{[int]$r.Confidence};$unknownReason=[string]$r.UnknownReason;if([string]::IsNullOrWhiteSpace($unknownReason)){$unknownReason=[string]$r.ResearchReason};$hash='';try{if($null -ne $r.PSObject.Properties['FileHash']){$hash=[string]$r.FileHash}}catch{};if([string]::IsNullOrWhiteSpace($hash)){$hash='Not calculated yet'};$signature='Unknown';try{if($null -ne $r.PSObject.Properties['Signature']){$signature=[string]$r.Signature};if([string]::IsNullOrWhiteSpace($signature) -and $null -ne $r.PSObject.Properties['SignerThumbprint']){$signature=[string]$r.SignerThumbprint}}catch{};if([string]::IsNullOrWhiteSpace($signature)){$signature='Unknown'};$ctx.Details.Text=("State: {0}`nName: {1}`nCategory: {2}`nRisk: {3}`nPlacement: {4}`nPublisher: {5}`nIdentity: {6} ({7}% confidence)`nSignature: {8}`nSHA-256: {9}`nManual override: {10}`nWhy: {11}`nWhy not identified: {12}`nSources: {13}" -f $stateLabel,$r.Name,(Get-YumOrganizeLabel ([string]$r.Category)),$r.Risk,(Get-YumOrganizeLabel ([string]$r.Placement)),$r.Publisher,(Get-YumLookupDetailWords -Text $identityState -Fallback 'Not recorded'),$identityConfidence,$signature,$hash,$manual,(Get-YumLookupDetailWords -Text ([string]$r.Reason)),(Get-YumLookupDetailWords -Text $unknownReason),(Get-YumLookupDetailWords -Text $sources -Fallback 'YUMRAM''s own list'));if($null -ne $ctx.SelectedResearch){$liveStage=if($null -ne $r.PSObject.Properties['ResearchProgressStage']){[string]$r.ResearchProgressStage}else{''};$liveMessage=if($null -ne $r.PSObject.Properties['ResearchProgressMessage']){[string]$r.ResearchProgressMessage}else{''};$liveLine=if(-not [string]::IsNullOrWhiteSpace($liveStage)){("`nNow: {0}" -f (Get-YumResearchStageWords -Stage $liveStage))}else{''};$ctx.SelectedResearch.Text=((Format-YumResearchSummary -Record $r)+$liveLine)};if($null -ne $ctx.SelectedAction){$ctx.SelectedAction.Text=((@([string]$r.ActionLane,[string]$r.Recommendation) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-YumLookupActionWords $_ } | Select-Object -Unique) -join "`n")}};try{if($null -ne $ctx.ManualOrganizationStatus){$ctx.ManualOrganizationStatus.Text=if([bool]$r.ManualOverride){('Your choice: ' + (Get-YumOrganizeLabel -Category ([string]$r.Category)))}else{'No choice made - YUMRAM decides.'}}}catch{}
+')}else{''};$unknownReason=[string]$r.UnknownReason;if([string]::IsNullOrWhiteSpace($unknownReason)){$unknownReason=[string]$r.ResearchReason};$hash='';try{if($null -ne $r.PSObject.Properties['FileHash']){$hash=[string]$r.FileHash}}catch{};if([string]::IsNullOrWhiteSpace($hash)){$hash='Not calculated yet'};$signature='Unknown';try{if($null -ne $r.PSObject.Properties['Signature']){$signature=[string]$r.Signature};if([string]::IsNullOrWhiteSpace($signature) -and $null -ne $r.PSObject.Properties['SignerThumbprint']){$signature=[string]$r.SignerThumbprint}}catch{};if([string]::IsNullOrWhiteSpace($signature)){$signature='Unknown'};$ctx.Details.Text=("State: {0}`nName: {1}`nCategory: {2}`nPlacement: {3}`nPublisher: {4}`n{5}`nSignature: {6}`nSHA-256: {7}`nManual override: {8}`nWhy: {9}`nWhy not identified: {10}`nSources: {11}" -f $stateLabel,$r.Name,(Get-YumOrganizeLabel ([string]$r.Category)),(Get-YumOrganizeLabel ([string]$r.Placement)),$r.Publisher,(Get-YumIdentityText -Record $r),$signature,$hash,$manual,(Get-YumLookupDetailWords -Text ([string]$r.Reason)),(Get-YumLookupDetailWords -Text $unknownReason),(Get-YumLookupDetailWords -Text $sources -Fallback 'YUMRAM''s own list'));if($null -ne $ctx.SelectedResearch){$liveStage=if($null -ne $r.PSObject.Properties['ResearchProgressStage']){[string]$r.ResearchProgressStage}else{''};$liveMessage=if($null -ne $r.PSObject.Properties['ResearchProgressMessage']){[string]$r.ResearchProgressMessage}else{''};$liveLine=if(-not [string]::IsNullOrWhiteSpace($liveStage)){("`nNow: {0}" -f (Get-YumResearchStageWords -Stage $liveStage))}else{''};$ctx.SelectedResearch.Text=((Format-YumResearchSummary -Record $r)+$liveLine)};if($null -ne $ctx.SelectedAction){$doing=Get-YumRecordActionWords -Record $r;$ctx.SelectedAction.Text=$(if($doing){$doing}else{'—'})}};try{if($null -ne $ctx.ManualOrganizationStatus){$ctx.ManualOrganizationStatus.Text=if([bool]$r.ManualOverride){('Your choice: ' + (Get-YumOrganizeLabel -Category ([string]$r.Category)))}else{'No choice made - YUMRAM decides.'}}}catch{}
             } catch { Write-YumLogException -Context 'Intelligence selection update failed' -Exception $_.Exception }
         })
 
@@ -1663,6 +1941,7 @@ $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LI
                 if($null -ne $ctx -and (Test-YumPageShowing -Window $ctx.Window)){
                     try { Get-YumResearchStatusForUi -State $ctx | Out-Null } catch {}
                     Update-YumIntelligenceActivityLook -State $ctx
+                    if($null -ne $ctx['KeepRepaired'] -and $ctx['KeepRepaired'].IsVisible){ $ctx.KeepRepairSeen=$true }
                     try { if((-not $ctx.Busy -and -not $ctx.ResearchBusy) -and ((@($ctx.Data.Records)).Count -eq 0)){[void](Refresh-YumIntelligenceView -State $ctx)} else { Update-YumIntelligenceList -State $ctx } } catch { Write-YumLogException -Context 'Intelligence live UI refresh failed' -Exception $_.Exception }
                 }
             } catch { Write-YumLogException -Context 'Intelligence UI timer failed' -Exception $_.Exception }
@@ -1693,7 +1972,7 @@ $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LI
             $item=$state.Filter.Items[$i]
             if($null -ne $item -and (Get-YumComboItemKey $item) -eq $desiredFilter){$state.Filter.SelectedIndex=$i;break}
         }
-        try { [void](Refresh-YumIntelligenceView -State $state) } catch { Write-YumLogException -Context 'Initial Intelligence view refresh failed' -Exception $_.Exception }
+        if(-not $state.KeepCheck){ try { [void](Refresh-YumIntelligenceView -State $state) } catch { Write-YumLogException -Context 'Initial Intelligence view refresh failed' -Exception $_.Exception } }
         # Attach this Intelligence window to a Research pass that is already running elsewhere.
         try {
             $statusPath=Get-YumResearchStatusPath
@@ -1716,6 +1995,10 @@ $stateLabel=if($null -ne $r.StateText){[string]$r.StateText}else{if($r.Live){'LI
 
         # RUN SCAN is the single normal workflow; unresolved records are automatically researched after inventory is built.
         try{if(-not $state.ResearchBusy){$state.ActivityStatus.Text='Ready';$state.ActivityDetail.Text='What YUMRAM already knows is loaded. Programs it does not know yet are looked up during the next scan.';$state.ActivityProgress.IsIndeterminate=$false;$state.ActivityProgress.Value=0}}catch{}
+        if($state.KeepCheck){   # Q-140: the list comes once the scan has said what it protects
+            try{$state.ActivityStatus.Text='Scanning system';$state.ActivityDetail.Text='Reading processes, services, apps and startup entries, and what identifies them…';$state.ActivityProgress.IsIndeterminate=$true}catch{}
+            try{ Start-YumIntelligenceScanAsync -State $state }catch{ $state.Busy=$false; $state.KeepCheck=$false; Write-YumLogException -Context 'Check of the saved advice could not start' -Exception $_.Exception }
+        }
         # 5.6: hosted as a persistent page (keeps scanning/researching while other pages are open).
         if(-not (Enter-YumPage -Key 'Intelligence' -Window $window -Persistent)){
             [void]$window.Show()
@@ -2166,6 +2449,7 @@ $script:YumPlainLookupWords=@(
     # 5.28.9 (QA MUST 3, group D): what the lookup engine stores (reasons, sources, actions, its progress messages) in the
     # page's own words where What's on my PC shows it. The stored values stay as they are. Whole phrases first, then words.
     # The engine's own sentences and clue names, each as a whole phrase so it reads well (QA: no word-swapped half sentences).
+    @('(?i)\bknown optional background application\b','This name is on YUMRAM''s own list of background programs'),   # Q-165: saved by a version before 5.29.3
     # First: a failed lookup in any saved form (5.28.8 wrote 'Research failed in <stage>: <error>'), before any entry below
     # rewrites the stage inside it.
     @('(?i)Research failed in [^:;]+:','The lookup did not finish:'),
@@ -2190,16 +2474,16 @@ $script:YumPlainLookupWords=@(
     @('(?i)Research queue started with (\d+) records\.','Looking up $1 programs.'),
     @('(?i)Researching item (\d+) of (\d+) \(1 at a time\)\.','Looking up program $1 of $2, one at a time.'),
     @('(?i)Valid cached research reused; re-research suppressed\.','Already known - nothing new to look up.'),
-    @('(?i)Collecting Registry, signature, file metadata, and WinGet evidence\.','Checking the file on this PC: signature, version details and the installed programs list.'),
+    @('(?i)Collecting Registry, signature(,| and) file metadata(, and WinGet)? evidence\.','Checking the file on this PC: signature, version details and the installed programs list.'),
     @('(?i)Local evidence collected; performing web corroboration\.','Checked on this PC; now looking it up online.'),
     @('(?i)Performing web corroboration against configured authority sources\.','Looking it up online on trusted sites.'),
     @('(?i)Research completed without sufficient corroboration\.','Looked up, but not sure enough to identify it.'),
     @('(?i)Research completed without enough evidence to safely identify the item\.','Looked up, but not sure enough to identify it safely.'),
     @('(?i)Research completed but identity remained unresolved\.','Looked up, but not identified.'),
-    @('(?i)Research completed but corroboration was insufficient; item was (terminally )?quarantined[^.;]*\.?','Looked up, but not sure enough what it is; YUMRAM leaves it alone.'),
-    @('(?i)Research completed; corroboration insufficient; quarantined','Looked up; not sure enough, so YUMRAM leaves it alone'),
+    @('(?i)Research completed but corroboration was insufficient; item was (terminally )?quarantined[^.;]*\.?','Looked up, but not sure enough what it is.'),
+    @('(?i)Research completed; corroboration insufficient; quarantined','Looked up; not sure enough'),
     @('(?i)Research completed; identity unresolved','Looked up; not identified'),
-    @('(?i)Online research failed; item was quarantined[^.;]*\.?','The online lookup did not work; YUMRAM leaves it alone.'),
+    @('(?i)Online research failed; item was quarantined[^.;]*\.?','The online lookup did not work.'),
     @('(?i)Online research failed; quarantined','The online lookup did not work'),
     @('(?i)Online research failed:','The online lookup did not work:'),
     @('(?i)Research item failed','The lookup of this program did not work'),
@@ -2208,7 +2492,6 @@ $script:YumPlainLookupWords=@(
     @('(?i)Research queue complete: (\d+) researched; (\d+) resolved from Review; (\d+) unresolved\s*(?:->|→)\s*Unknown; (\d+) research errors pending retry\.','Lookup finished: $1 looked up, $2 identified, $3 not identified, $4 will be tried again.'),
     @('(?i)Research/review before management','Look it up before YUMRAM manages it'),
     @('(?i)Candidate under memory pressure when research supports it','Can be trimmed when memory runs low, once YUMRAM is sure what it is'),
-    @('(?i)Review until identity is corroborated','Left alone until YUMRAM is sure what it is'),
     @('(?i)Research before automatic cleanup','Looked up before any automatic cleanup'),
     @('(?i)Review Research Queue','programs not identified yet'),
     @('(?i)No researchable records were queued\.','Every program is already checked.'),
@@ -2217,7 +2500,7 @@ $script:YumPlainLookupWords=@(
     @('(?i)\bReview Queue\b','Not looked up yet'),
     @('(?i)\bStartup Inventory\b','Starts with Windows'),
     @('(?i)\bresearchable\b','to look up'),
-    @('(?i)terminally quarantined for retry/diagnostics','left alone and tried again on the next scan'),
+    @('(?i)terminally quarantined for (retry/diagnostics|diagnostics/retry)','tried again on the next scan'),
     @('(?i)Using valid cached research; no new research required\.','Already known - nothing new to look up.'),
     @('(?i)no new research (is )?required','nothing new to look up'),
     @('(?i)web research intentionally skipped','not looked up online on purpose'),
@@ -2228,7 +2511,7 @@ $script:YumPlainLookupWords=@(
 # Single words, lower case; a capital first letter is kept (Research -> Lookup).
 $script:YumPlainLookupWordSwaps=@(
     @('corroboration','confirmation'),@('corroborating','confirming'),@('corroborated','confirmed'),@('corroborates','confirms'),@('corroborate','confirm')
-    @('quarantined','left alone'),@('quarantine','set aside')
+    @('quarantined','not identified'),@('quarantine','not identified')   # line 170: nothing was moved, locked or stopped
     @('researched','looked up'),@('researching','looking up'),@('research','lookup')
     @('unresolved','not identified'),@('cached','already known'),@('cache','saved answers')
     @('queued','waiting'),@('queue','list'),@('classification','sorting'),@('classified','sorted')
@@ -2272,14 +2555,46 @@ function Get-YumLookupStatusWords {
     if($Stage -eq 'Research Error'){ return 'The lookup did not work this time - it is tried again on the next scan.' }
     return ('Looking up: {0}' -f (Get-YumResearchStageWords -Stage $Stage))
 }
+# Line 166: no stored text that promises to leave something alone is shown. CPU care and freeing memory don't ask this page, and
+# there is nowhere to approve anything. The second line (WORDS-HALF-PROMISES-QA-v1.md): four texts that are not always true either.
+$script:YumActionPromise='(?i)\bnever\b|^\s*protect\b|\bdo not manage\b|\bleft alone\b|\bleaves? it alone\b|\buser-approved\b|\bexplicit approval\b' +
+    '|^\s*review before management\b|\blook it up before YUMRAM manages it\b|\bonce YUMRAM is sure what it is\b|\bonly acts on it while it runs\b'
 function Get-YumLookupActionWords {
     # "What YUMRAM will do" for a stored action (ActionLane / Recommendation). The stored value stays as it is: the
     # engine compares it.
     param([string]$Action)
     if([string]::IsNullOrWhiteSpace($Action)){ return '' }
     $t=ConvertTo-YumPlainLookupText $Action -PhrasesOnly   # whole known phrases only: never a word-swapped half sentence
+    if($t -match $script:YumActionPromise){ return '' }
     if(Test-YumLookupWordsPlain $t){ return $t }
-    return 'YUMRAM leaves it alone until it is sure what it is.'
+    return ''
+}
+function Get-YumRecordActionWords {
+    # Line 166 (QA's words, D-041 notes 3 to 5): what stands under "What YUMRAM will do" for one entry; '' when there is nothing
+    # that is true for it.
+    param($Record)
+    $g={param([string]$p) if($null -ne $Record -and $null -ne $Record.PSObject.Properties[$p]){[string]$Record.$p}else{''} }
+    $kind=& $g 'Source'; $rec=& $g 'Recommendation'
+    $said=@(@((& $g 'ActionLane'),$rec) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { Get-YumLookupActionWords $_ })
+    $first=''
+    if($kind -eq 'Service'){
+        # Known by the service's own name, not by the list on the VPN page: YUMRAM stops every "YumTunnel$" when it puts in a new VPN part.
+        # An entry saved before 5.29.3 has no such name: then what Windows calls it and what it starts.
+        $svc=& $g 'ServiceName'; $path=& $g 'Path'
+        if($svc -like 'YumTunnel$*' -or $svc -like 'WireGuardTunnel$yum-*' -or (-not $svc -and ((& $g 'Name') -like 'YUMRAM VPN tunnel*' -or $path -match '(?i)/tunnelservice\b.*\\yum-'))){ return 'This belongs to a VPN connection added in YUMRAM.' }
+        elseif($svc -like 'YumTunnel*' -or $path -match '(?i)\\YumTunnel[^\\]*\.exe'){ }   # the part that takes away a left-over internet block: nothing is said
+        # With "Update automatically while I'm away" on, the setup of an update may stop the service of its program.
+        elseif(-not [bool]$script:Yum.Config['AppAutoUpdate']){ $first='YUMRAM doesn''t stop it by itself.' }
+    }
+    elseif($kind -eq 'Process' -and (& $g 'Live') -eq 'True' -and (& $g 'Name') -and (Test-YumOptionalBackgroundProcess -Name (& $g 'Name'))){
+        $first='YUMRAM may ask it to close when RAM is low, but only if you turned that on in Settings.'
+        $said=@($said | Where-Object { $_ -eq 'Manage only when needed to reach target' })
+    }
+    # Protected only because it was in front during the scan: that ends when another program comes to the front.
+    elseif($kind -eq 'Process' -and (& $g 'Case') -eq 'Front' -and (& $g 'Risk') -eq 'Protected' -and (& $g 'ManualOverride') -ne 'True' -and $rec -eq 'Never manage automatically'){
+        $first='Manage only when needed to reach target'
+    }
+    return (@(@($first)+$said | Where-Object { $_ } | Select-Object -Unique) -join "`n")
 }
 function Get-YumLookupDetailWords {
     # The details box: reasons, the clues list and the sources. Each part is made plain; a part that still has a lookup
@@ -2313,6 +2628,41 @@ function Update-YumIntelligenceActivityLook {
         $State.ActivityPercent.Text=if(-not $running){''}elseif($State.ActivityProgress.IsIndeterminate){'working…'}else{'{0:N0} %' -f [double]$State.ActivityProgress.Value}
     }catch{}
 }
+function Show-YumKeepRepair {
+    # Q-140: says once that wrong saved advice was put right. The next visit to the page takes the line away (without numbers).
+    param([Parameter(Mandatory)][hashtable]$State,[int]$Windows=0,[int]$Others=0)
+    $line=$State['KeepRepaired']; if($null -eq $line){ return }
+    $text=Get-YumKeepRepairText -Windows $Windows -Others $Others
+    if($text){ $line.Text=$text; $line.Visibility='Visible'; $State.KeepRepairSeen=$false }
+    elseif([bool]$State['KeepRepairSeen']){ $line.Visibility='Collapsed' }
+}
+function Show-YumPartNotices {
+    # D-047, addendum 4: a notice for each choice by hand after which a part of Windows didn't say "Keep" or "Careful". It stays, on
+    # every visit, until one of its two buttons is pressed; leaving the page is not an answer. The words are QA's.
+    param([Parameter(Mandatory)][hashtable]$State)
+    $box=$State['PartNotices']; if($null -eq $box -or $null -eq $State.Data){ return }
+    $items=@(foreach($r in @($State.Data.Records)){
+        if(-not (Test-YumPartChoiceOpen -Record $r)){ continue }
+        [pscustomobject]@{Record=$r;Name=[string]$r.Name;Title=('{0} is a part of Windows' -f [string]$r.Name);Open='Visible';Done='Collapsed';Result=''
+            Said=('You marked it as "{0}". YUMRAM then said "{1}". That advice was wrong: please leave it on.' -f (Get-YumOrganizeLabel -Category ([string]$r.Category)),(Get-YumRecordAdvice -Record $r).Label)
+            Did='Your choice didn''t turn anything off. At most, YUMRAM freed some of its memory. If you turned it off yourself, please turn it back on in Windows.'}
+    })
+    $box.ItemsSource=[object[]]$items; $box.Visibility=$(if($items.Count){'Visible'}else{'Collapsed'})
+}
+function Set-YumPartNoticeAnswer {
+    # One of the two buttons of a notice was pressed. The notice then says what happened; it is gone on the next visit.
+    param([Parameter(Mandatory)][hashtable]$State,$Item,[switch]$Keep)
+    if($null -eq $Item -or [string]$Item.Open -ne 'Visible'){ return }
+    $choice=Get-YumOrganizeLabel -Category ([string]$Item.Record.Category)
+    if(Set-YumPartAnswer -Record $Item.Record -Keep:$Keep){
+        $Item.Open='Collapsed'; $Item.Result=$(if($Keep){'{0} now says "Keep".' -f $Item.Name}else{'Nothing was changed. {0} is still marked as "{1}".' -f $Item.Name,$choice})
+        Write-YumLog ('A part of Windows that was marked by hand: {0}.' -f $(if($Keep){'the choice was taken away, it says "Keep"'}else{'the choice stays'}))
+    }else{ $Item.Result='That didn''t save. Nothing was changed. Please try again.' }
+    $Item.Done='Visible'
+    $all=@($State.PartNotices.ItemsSource); $State.PartNotices.ItemsSource=$null; $State.PartNotices.ItemsSource=[object[]]$all
+    if($Keep){ Update-YumIntelligenceList -State $State -Force; try{ Update-YumIntelligenceSelectionPanel -State $State }catch{} }
+}
+
 function Start-YumIntelligenceScanAsync {
     param([Parameter(Mandatory)][hashtable]$State)
     if($State.Busy){return}
@@ -2326,7 +2676,7 @@ function Start-YumIntelligenceScanAsync {
     $fg=0
     $gamePid=0
     try{$fg=[int](Get-YumForegroundProcessId)}catch{}
-    try{$snap=Get-YumSnapshotCopy;if($snap -and $snap.Game.Detected){$gamePid=[int]$snap.Game.ProcessId}}catch{}
+    try{$gamePid=Get-YumGamePidToProtect}catch{}
     $knownGames=@()
     $optionalApps=@()
     try{$knownGames=@($script:Yum.Config.KnownGames)}catch{}
@@ -2407,12 +2757,17 @@ function Start-YumIntelligenceScanAsync {
                     }
                     $previousDb=@{}
                     $previousStableDb=@{}
+                    # Q-140: 5.29.0 saved "Turn off is fine" for parts of Windows. What the scan protects now wins over that, once.
+                    $keepRepair=([string]$ctx.State.Data.Status -ne 'Failed' -and $live.Count -gt 0 -and (Test-YumSavedAnswersOld -Items @($script:Yum.IntelligenceDb.Values)))
+                    $keepFixed=0;$keepWindows=0;$keepServices=@{}
+                    if($keepRepair -or @($script:Yum.IntelligenceDb.Values | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['ManualOverride'] -and [bool]$_.ManualOverride -and $null -eq $_.PSObject.Properties['PartWindows'] }).Count){ try{ foreach($ks in @(Get-Service -ErrorAction SilentlyContinue)){ $keepServices[[string]$ks.DisplayName]=[string]$ks.Name } }catch{} }
                     try{foreach($entry in @($script:Yum.IntelligenceDb.GetEnumerator())){if($null -ne $entry -and $null -ne $entry.Value){$previousDb[[string]$entry.Key]=$entry.Value;try{$stableKey=Get-YumStableIntelligenceKey -Record $entry.Value;if(-not [string]::IsNullOrWhiteSpace($stableKey)){$previousStableDb[$stableKey]=$entry.Value}}catch{}}}}catch{}
                     foreach($record in $live){
                         if($null -ne $record){
                             $key=[string]$record.Key
                             $stableKey='';try{$stableKey=Get-YumStableIntelligenceKey -Record $record}catch{}
                             $savedProfile=$null
+                            $record|Add-Member -NotePropertyName PartWindows -NotePropertyValue ([bool]($null -ne $record.PSObject.Properties['ScanKeep'] -and [bool]$record.ScanKeep -and (Test-YumPartOfWindows -Record $record))) -Force
                             if(-not [string]::IsNullOrWhiteSpace($stableKey) -and $previousStableDb.ContainsKey($stableKey)){$savedProfile=$previousStableDb[$stableKey]}
                             elseif(-not [string]::IsNullOrWhiteSpace($key) -and $previousDb.ContainsKey($key)){$savedProfile=$previousDb[$key]}
                             if($null -ne $savedProfile){
@@ -2425,7 +2780,10 @@ function Start-YumIntelligenceScanAsync {
                                     if($currentHash -and $savedHash -and $currentHash -ne $savedHash){$identityCompatible=$false}
                                     if($currentSigner -and $savedSigner -and $currentSigner -ne $savedSigner){$identityCompatible=$false}
                                 }catch{}
-                                if($identityCompatible){try{foreach($field in @('Category','Risk','Placement','ActionLane','Recommendation','ResearchStatus','ResearchComplete','ResearchPerformed','ResearchExhausted','ResearchConfidence','ResearchSources','ResearchLinks','ResearchReason','ResearchErrorState','ResearchStarted','ResearchCompleted','FileHash','SignerThumbprint','IdentityState','IdentityConfidence','UnknownReason','AutoResearchEligible','ManualOverride','ManualOrganizationUpdated')){if($null -ne $savedProfile.PSObject.Properties[$field]){$record|Add-Member -NotePropertyName $field -NotePropertyValue $savedProfile.$field -Force}}}catch{}}
+                                $keepLess=($null -ne $record.PSObject.Properties['ScanKeep'] -and [bool]$record.ScanKeep -and [string]$savedProfile.Risk -ne 'Protected' -and -not [bool]$savedProfile.ManualOverride)
+                                if($keepLess -and (Get-YumRecordAdvice -Record $savedProfile).Label -ne 'Keep' -and (Get-YumRecordAdvice -Record $record).Label -eq 'Keep'){ $keepFixed++; if(Test-YumPartOfWindows -Record $record){ $keepWindows++ } }   # Q-140
+                                if($identityCompatible -and -not (Test-YumSavedAnswerFits -Record $record -Saved $savedProfile)){$identityCompatible=$false}   # Q-095
+                                if($identityCompatible){try{foreach($field in @('Category','Risk','Placement','ActionLane','Recommendation','ResearchStatus','ResearchComplete','ResearchPerformed','ResearchExhausted','ResearchConfidence','ResearchSources','ResearchLinks','ResearchReason','ResearchErrorState','ResearchStarted','ResearchCompleted','FileHash','SignerThumbprint','IdentityState','IdentityConfidence','UnknownReason','AutoResearchEligible','ManualOverride','ManualOrganizationUpdated','PartAnswered')){if($null -ne $savedProfile.PSObject.Properties[$field]){$record|Add-Member -NotePropertyName $field -NotePropertyValue $savedProfile.$field -Force}}}catch{}}
                             }
                             # Clear stale research errors inherited from older queue semantics for protected terminal records.
                             try{
@@ -2461,6 +2819,16 @@ function Start-YumIntelligenceScanAsync {
                         $savedKey=[string]$saved.Key
                         $savedStable='';try{$savedStable=Get-YumStableIntelligenceKey -Record $saved}catch{}
                         if(((-not [string]::IsNullOrWhiteSpace($savedStable)) -and $liveStableKeys.ContainsKey($savedStable)) -or ((-not [string]::IsNullOrWhiteSpace($savedKey)) -and $liveKeys.ContainsKey($savedKey))){continue}
+                        if($keepRepair){
+                            $did='Stays'; try{ $did=Repair-YumSavedPart -Saved $saved -ServiceNames $keepServices }catch{ Write-YumLogException -Context 'Saved advice could not be checked' -Exception $_.Exception }
+                            if($did -eq 'Drop'){ foreach($dk in @($script:Yum.IntelligenceDb.Keys | Where-Object { [object]::ReferenceEquals($script:Yum.IntelligenceDb[$_],$saved) })){ [void]$script:Yum.IntelligenceDb.Remove($dk) }; continue }
+                            if($did -eq 'Corrected'){ $keepFixed++; $keepWindows++ }
+                            if($null -eq $saved.PSObject.Properties['ScanRisk']){ $saved|Add-Member -NotePropertyName ScanRisk -NotePropertyValue '' -Force }
+                        }
+                        if([bool]$saved.ManualOverride -and $null -eq $saved.PSObject.Properties['PartWindows']){   # chosen by hand and not running now: asked once
+                            $partOf=$false; try{ $partOf=[bool](Get-YumSavedPartReason -Saved $saved -ServiceNames $keepServices) }catch{ Write-YumLogException -Context 'A choice by hand could not be checked' -Exception $_.Exception }
+                            $saved|Add-Member -NotePropertyName PartWindows -NotePropertyValue $partOf -Force
+                        }
                         # 5.24.0: a per-user service instance from an earlier sign-in ("…User Service_18fc80") no longer
                         # exists; the live scan now lists it once under its stable name. Drop the old copy for good.
                         if([string]$saved.Source -eq 'Service' -and [string]$saved.Name -match '_[0-9a-f]{4,8}$'){
@@ -2472,7 +2840,7 @@ function Start-YumIntelligenceScanAsync {
                             if($null -eq $saved.PSObject.Properties['Memory']){$saved|Add-Member -NotePropertyName Memory -NotePropertyValue '—' -Force}else{$saved.Memory='—'}
                             if($null -eq $saved.PSObject.Properties['CPU']){$saved|Add-Member -NotePropertyName CPU -NotePropertyValue '—' -Force}else{$saved.CPU='—'}
                             if($null -eq $saved.PSObject.Properties['PID']){$saved|Add-Member -NotePropertyName PID -NotePropertyValue '—' -Force}else{$saved.PID='—'}
-                            $saved.Live=$false;$saved.StateText='Saved';$saved.Reason='Saved earlier; not running or installed right now.'
+                            $saved.Live=$false;$saved.StateText='Saved';Set-YumSavedReason -Saved $saved
                             $merged += $saved
                         } catch { Write-YumLogException -Context ('Saved Intelligence record normalization failed for {0}' -f [string]$saved.Name) -Exception $_.Exception }
                     }
@@ -2480,6 +2848,7 @@ function Start-YumIntelligenceScanAsync {
                     foreach($boundRecord in @($merged)){
                         if($null -eq $boundRecord){continue}
                         [void](Ensure-YumIntelligenceRecordSchema -Record $boundRecord)
+                        Limit-YumMicrosoftAdvice -Record $boundRecord   # Q-141: also what an older version saved
                         if($null -eq $boundRecord.PSObject.Properties['ResearchStatus']){throw ('Intelligence record schema validation failed for {0}: ResearchStatus missing.' -f [string]$boundRecord.Name)}
                         if($null -eq $boundRecord.PSObject.Properties['ManualOverride']){throw ('Intelligence record schema validation failed for {0}: ManualOverride missing.' -f [string]$boundRecord.Name)}
                     }
@@ -2487,6 +2856,8 @@ function Start-YumIntelligenceScanAsync {
                     foreach($live in @($ctx.State.Data.Records)){try{if($null -eq $live.PSObject.Properties['StateText']){$live|Add-Member -NotePropertyName StateText -NotePropertyValue 'LIVE' -Force};if($null -eq $live.PSObject.Properties['Placement']){$live|Add-Member -NotePropertyName Placement -NotePropertyValue '' -Force};if($null -eq $live.PSObject.Properties['ActionLane']){$live|Add-Member -NotePropertyName ActionLane -NotePropertyValue $live.Recommendation -Force}}catch{}}
                     $ctx.State.Data=[pscustomobject]@{Records=@($ctx.State.Data.Records);Timestamp=$ctx.State.Data.Timestamp;ProcessCount=$ctx.State.Data.ProcessCount;ServiceCount=$ctx.State.Data.ServiceCount;AppCount=$ctx.State.Data.AppCount;Errors=@($ctx.State.Data.Errors);Status=$ctx.State.Data.Status;DurationMs=$ctx.State.Data.DurationMs;SavedCount=[int]$script:Yum.IntelligenceDb.Count;DatabaseCount=[int]$script:Yum.IntelligenceDb.Count;ResearchCount=@($ctx.State.Data.Records|Where-Object{$null -ne $_.PSObject.Properties['ResearchPerformed'] -and [bool]$_.ResearchPerformed}).Count;ReviewResolvedCount=@($ctx.State.Data.Records|Where-Object{$null -ne $_.ResearchStatus -and $_.ResearchStatus -in @('Organized','Unknown')}).Count;UnknownCount=@($ctx.State.Data.Records|Where-Object{$_.Risk -eq 'Unknown'}).Count}
                     [void](Save-YumIntelligenceDb -Database $script:Yum.IntelligenceDb)
+                    if($keepFixed -gt 0){ Write-YumLog ('Saved advice put right: {0} say "Keep" again, {1} of them are parts of Windows.' -f $keepFixed,$keepWindows); Show-YumKeepRepair -State $ctx.State -Windows $keepWindows -Others ($keepFixed-$keepWindows) }
+                    Show-YumPartNotices -State $ctx.State
                 } catch {
                     $savedCount=if($null -ne $script:Yum.IntelligenceDb -and $script:Yum.IntelligenceDb -is [hashtable]){[int]$script:Yum.IntelligenceDb.Count}else{0};$ctx.State.Data=[pscustomobject]@{Records=@($ctx.State.Data.Records);Timestamp=$ctx.State.Data.Timestamp;ProcessCount=$ctx.State.Data.ProcessCount;ServiceCount=$ctx.State.Data.ServiceCount;AppCount=$ctx.State.Data.AppCount;Errors=@($ctx.State.Data.Errors)+@('Database merge failed');Status=$ctx.State.Data.Status;DurationMs=$ctx.State.Data.DurationMs;SavedCount=$savedCount;DatabaseCount=$savedCount}
                     Write-YumLogException -Context 'Intelligence database merge failed' -Exception $_.Exception
@@ -2502,6 +2873,7 @@ function Start-YumIntelligenceScanAsync {
                     $ctx.State.RecheckAll=$false
                     $researchInput=@($ctx.State.Data.Records | Where-Object { $null -ne $_ -and [bool]$_.Live -and -not ($null -ne $_.PSObject.Properties['ManualOverride'] -and [bool]$_.ManualOverride) })
                 }
+                $byItself=[bool]$ctx.State['KeepCheck']; $ctx.State.KeepCheck=$false; if($byItself){ $researchInput=@() }   # Q-140: nobody pressed anything, so nothing is looked up
                 Write-YumLog ('Research queue prepared: {0} unresolved records.' -f $researchInput.Count)
                 Update-YumIntelligenceList -State $ctx.State
                 $ctx.State.LastScan.Text=('Updated {0:HH:mm:ss} — {1} processes, {2} services, {3} apps' -f [datetime]$ctx.State.Data.Timestamp,$ctx.State.Data.ProcessCount,$ctx.State.Data.ServiceCount,$ctx.State.Data.AppCount)
@@ -2530,6 +2902,9 @@ function Start-YumIntelligenceScanAsync {
                 }
                 elseif($researchInput.Count -gt 0){
                     $ctx.State.Summary.Text=('Scan finished - {0} programs found. Now looking up {1} that YUMRAM does not know yet.' -f @($ctx.State.Data.Records).Count,$researchInput.Count);Set-YumFooter (' Scan finished - looking up {0} programs.' -f $researchInput.Count)
+                }
+                elseif($byItself){
+                    $ctx.State.Summary.Text=('Scan finished - {0} programs found.' -f @($ctx.State.Data.Records).Count);Set-YumFooter ' Identifying programs finished.'
                 }
                 else{
                     $ctx.State.Summary.Text=('Scan finished - {0} programs found. YUMRAM already knows every one.' -f @($ctx.State.Data.Records).Count);Set-YumFooter ' Identifying programs finished • nothing to look up.'
@@ -2584,7 +2959,7 @@ function Update-YumIntelligenceList {
         'Researching' {$rows=@($rows|Where-Object {[string]$_.ResearchStatus -eq 'Researching'})}
         'Research Errors' {$rows=@($rows|Where-Object {$_.ResearchStatus -eq 'Research Error'})}
         'Cached / Knowledge' {$rows=@($rows|Where-Object {$null -ne $_.PSObject.Properties['ResearchRunDisposition'] -and [string]$_.ResearchRunDisposition -eq 'Cached'})}
-        'Organized' {$rows=@($rows|Where-Object {$_.ResearchStatus -eq 'Organized'})}
+        'Organized' {$rows=@($rows|Where-Object {Test-YumLookupIdentified -Record $_})}
         'Unknown' {$rows=@($rows|Where-Object {$_.ResearchStatus -eq 'Unknown' -or $_.Risk -eq 'Unknown'})}
         'Protected' {$rows=@($rows|Where-Object {$_.Risk -eq 'Protected'})}
         'Games' {$rows=@($rows|Where-Object {$_.Category -match 'Game' -or $_.Category -match '(?i)gaming'})}
@@ -2599,6 +2974,7 @@ function Update-YumIntelligenceList {
     $signature=('{0}|{1}|rev={2}|count={3}' -f $filter,$query,$revision,$rows.Count)
     if($signature -ne [string]$State.LastListSignature){
         $selectedKey=''; try{if($null -ne $State.ListView.SelectedItem){$selectedKey=[string]$State.ListView.SelectedItem.Key}}catch{}
+        Set-YumAdviceLabel -Records @($rows)
         $State.ListView.ItemsSource=[object[]]@($rows)
         try{if($State.ContainsKey('ResultCount') -and $null -ne $State.ResultCount){$State.ResultCount.Text=('{0:N0} of {1:N0} items' -f $rows.Count,$all.Count)}}catch{}
         $State.LastListSignature=$signature
@@ -2611,7 +2987,7 @@ function Update-YumIntelligenceList {
     }
     $live=@($all|Where-Object {$_.Live})
     $needs=@($all|Where-Object {Test-YumResearchUnresolved -Record $_})
-    $resolved=@($all|Where-Object {$_.ResearchStatus -eq 'Organized'})
+    $resolved=@($all|Where-Object {Test-YumLookupIdentified -Record $_})
     $unknown=@($all|Where-Object {$_.ResearchStatus -eq 'Unknown' -or $_.Risk -eq 'Unknown'})
     $protected=@($all|Where-Object {$_.Risk -eq 'Protected'})
     $cached=0;$errors=0;$researching=0
@@ -2705,7 +3081,7 @@ function Show-YumMemoryReclaim {
                 $State.LastGain.Text='—'
                 $State.Summary.Text='No reclaim yet - press Free RAM now to see what YUMRAM takes back.'
                 $State.Measurement.Text='The Center intentionally does not scan processes just to open this window.'
-                $State.Footer.Text='Free RAM now takes a few seconds and never touches what you are using.'
+                $State.Footer.Text='Free RAM now takes a few seconds. It leaves alone the process whose window is in front.'
                 return
             }
             if($rebuild){foreach($row in @($view.Rows)){[void]$State.Items.Items.Add($row)}}

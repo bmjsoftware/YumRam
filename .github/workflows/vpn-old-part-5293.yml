@@ -1,0 +1,40 @@
+# 5.29.3 (Q-127): a VPN set up by the published 5.29.0, then the update, then Connect on the VPN page (refused and allowed).
+# No secrets, read-only rights, no outside VPN service. Text results and three pictures of the VPN page are kept.
+name: vpn-old-part-5293
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Core/VpnTunnel.cs', 'Core/YumTunnel.exe', 'Core/YumVpn.ps1', 'Core/WireGuard.ps1', 'Core/Admin/VpnAdmin.ps1', 'UI/SecurityPage.ps1', 'Tests/Ci/VpnOldPart5293.ps1', '.github/workflows/vpn-old-part-5293.yml' ]
+permissions:
+  contents: read
+jobs:
+  vpn-old-part:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # the v5.29.0 tag is needed
+          persist-credentials: false
+      - name: The VPN of 5.29.0, the update, and Connect
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # read-only: the published 5.29.0, only if the tag build differs
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\VpnOldPart5293.ps1 -Repo $env:GITHUB_WORKSPACE -Out "$env:RUNNER_TEMP\oldpart"
+          exit $LASTEXITCODE
+      - name: Keep the text result and the pictures (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vpn-old-part-${{ matrix.os }}
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/oldpart/result.txt
+            ${{ runner.temp }}/oldpart/page-*.png

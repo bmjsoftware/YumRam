@@ -136,13 +136,15 @@ try{
         [pscustomobject]@{Name='NewOne';Id='N.N';Version='1';Available='2';Source='winget';Truncated=$false},
         [pscustomobject]@{Name='Held';Id='H.H';Version='1';Available='2';Source='winget';Truncated=$false},
         [pscustomobject]@{Name='Renamed';Id='R.R';Version='1';Available='2';Source='winget';Truncated=$false},
-        [pscustomobject]@{Name='Open';Id='O.O';Version='1';Available='2';Source='winget';Truncated=$false})
+        [pscustomobject]@{Name='Open';Id='O.O';Version='1';Available='2';Source='winget';Truncated=$false},
+        [pscustomobject]@{Name='NoFolder';Id='F.F';Version='1';Available='2';Source='winget';Truncated=$false})
     function Get-YumOutdatedApps { [pscustomobject]@{Available=$true;Readable=$true;Apps=$script:AutoApps;Pinned=@();Note=''} }
     $script:AutoApps=$apps
-    foreach($id in 'T.T','H.H','R.R','O.O'){ [void](Update-YumAppKnown -Id $id -Source 'winget' -Publisher 'Pub' -Trusted) }
+    foreach($id in 'T.T','H.H','R.R','O.O','F.F'){ [void](Update-YumAppKnown -Id $id -Source 'winget' -Publisher 'Pub' -Trusted) }
     Set-YumAppHold -Id 'H.H' -Source 'winget' -Mode Always
     function Get-YumWingetPackageInfo { param($Winget,$Id,$Source) [pscustomobject]@{Read=$true;Publisher=$(if($Id -eq 'R.R'){'Someone Else'}else{'Pub'});Homepage='';InstallerType='exe';Version='2'} }
-    function Test-YumAppRunningByName { param($Name) return ($Name -eq 'Open') }
+    # 5.29.3 (Q-037): "can't tell" waits like "open".
+    function Get-YumAppOpenState { param($Name) if($Name -eq 'Open'){'Open'}elseif($Name -eq 'NoFolder'){'Unknown'}else{'NotOpen'} }
     function Test-YumWingetPreflight { param($Winget,$Id,$Source,$Version) [pscustomobject]@{Ok=$true;Reason='';Available=$Version;Text=''} }
     $script:Ran=@()
     function Invoke-YumWingetUpgrade { param($Winget,$Id,$Source,$Version,[switch]$Unattended,[switch]$Install,$Name) $script:Ran+=[pscustomobject]@{Id=$Id;Unattended=[bool]$Unattended}; [pscustomobject]@{Ok=$true;Hex='0x00000000';InstallerCode=0;Reboot=$false;Text='The installer finished.'} }
@@ -151,7 +153,8 @@ try{
     function Test-YumAutoAppUpdateConditions { param([int]$IdleMinutes=10) [pscustomobject]@{Ok=$script:Away;Reason=$(if($script:Away){''}else{'you are using the PC'})} }
     $s=Invoke-YumAutoAppUpdates -Winget 'x'
     Assert-That (($script:Ran | ForEach-Object Id) -join ',' -eq 'T.T' -and [bool]$script:Ran[0].Unattended) ('Only the trusted, same-publisher, closed, not-held program is updated, unattended: '+(($script:Ran | ForEach-Object Id) -join ','))
-    Assert-That (@($s.Updated) -join ',' -eq 'Trusted' -and @($s.Waiting) -contains 'NewOne' -and @($s.Waiting) -contains 'Renamed' -and @($s.Waiting) -contains 'Open') 'The others wait for you.'
+    Assert-That (@($s.Open) -join ',' -eq 'Open' -and @($s.CantTell) -join ',' -eq 'NoFolder' -and (@($s.New) -join ',') -eq 'NewOne,Renamed' -and -not @($s.Failed).Count) 'Each one that waits has its reason.'
+    Assert-That (@($s.Updated) -join ',' -eq 'Trusted' -and @($s.Waiting) -contains 'NewOne' -and @($s.Waiting) -contains 'Renamed' -and @($s.Waiting) -contains 'Open' -and @($s.Waiting) -contains 'NoFolder') 'The others wait for you.'
     $last=@(Get-YumAppUpdateHistory)[0]; Assert-That ($last.Id -eq 'T.T' -and $last.How -eq 'Automatic' -and $last.Outcome -eq 'Updated' -and $last.Now -eq '2') 'The automatic update is in the history, confirmed.'
     function Get-YumWingetInstalledVersion { param($Winget,$Id) return '1' }
     $script:Ran=@(); [void](Invoke-YumAutoAppUpdates -Winget 'x')

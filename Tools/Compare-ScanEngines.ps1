@@ -115,7 +115,7 @@ function Add-CompareEngine([string]$Source,[string]$Ns){
 function Get-CompareRuleFiles {
     $files=@()
     $own=Join-Path $repoRoot 'Core\Rules'
-    if([IO.Directory]::Exists($own)){ $files+=@(Get-ChildItem -LiteralPath $own -File -Include *.yar,*.yara,*.hsb,*.hdb,yumram-false-alarms.txt -Recurse) }
+    if([IO.Directory]::Exists($own)){ $files+=@(Get-ChildItem -LiteralPath $own -File -Recurse | Where-Object { $_.Extension -in '.yar','.yara','.hsb','.hdb' -or $_.Name -eq 'yumram-false-alarms.txt' }) }
     $db=$ThreatDb; if(-not $db){ try{ $db=Get-YumThreatDbFolder }catch{} }
     if($db -and [IO.Directory]::Exists($db)){ $files+=@(Get-ChildItem -LiteralPath $db -File | Where-Object { ($_.Name -match '^yumram_.+\.(yar|yara|hsb|hdb)$' -and $_.Name -ne 'yumram_own.yar') -or $_.Name -eq 'yumram_disabled.txt' }) }
     return @($files)

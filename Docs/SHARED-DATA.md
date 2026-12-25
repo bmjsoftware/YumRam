@@ -3,9 +3,11 @@
 Sharing game results is **off** until you turn it on. One switch, **Share my game results** (Settings > Privacy and
 data), covers both kinds below. Before anything is sent, YUMRAM shows you the exact text of both ("Exactly what is
 shared") and asks once: **Yes, share automatically** or **No thanks**. Nothing is sent without that one yes. Once it is
-on, new results are sent by themselves after each game YUMRAM noticed and after each "Measure games" (at most 5 sends a day; from version 5.29.1 game results at least 10 minutes apart and at most 20 sends a day). YUMRAM notices games while Automatic care is on. A game it noticed is still sent if you turn Automatic care off later; turning off "Share my game results" is what stops sending.
+on, new results are sent by themselves after each game YUMRAM noticed and after each "Measure games" (at most 5 sends a day; from version 5.29.1 game results at least 10 minutes apart and at most 20 sends a day). From version 5.29.3 YUMRAM notices games with Automatic care on or off; before, only while it was on. Turning off "Share my game results" is what stops sending.
 You never have to send anything yourself, and Settings > Privacy and data > "See what is shared" shows it any
 time, in plain words, with the exact text one click away. Turning it off stops sending at once and drops what was not sent yet.
+If you said yes before version 5.29.3 and no game was ever sent from your PC, YUMRAM first shows you once what is sent, with a
+"Stop sharing" button. No game is sent before that notice has been on your screen.
 This page shows what the YUMRAM results
 server keeps from it, field by field. The proof is the server's own code, which is short and public:
 [`Server/community-worker.js`](../Server/community-worker.js). The server keeps only the fields listed in its two
@@ -13,9 +15,38 @@ server keeps from it, field by field. The proof is the server's own code, which 
 
 The examples below are **made up**. They show the shape of a stored result, not anyone's real data.
 
+## What stays on your PC
+
+YUMRAM keeps your last 20 game sessions in a file on your PC (`game-sessions.json`, in YUMRAM's data folder), also when
+sharing is off. From version 5.29.3 it does this with Automatic care on or off, so more PCs have this file. Nothing in it
+leaves your PC unless you said yes to sharing.
+
+From version 5.29.3, while you play, YUMRAM also writes the running session to a second file next to it once a minute
+(`game-session-running.json`), so that it isn't lost when YUMRAM or the PC is closed before the game. It holds the same
+numbers. It is removed when the game closes, when you turn off "Detect games automatically" and with "Delete saved game
+sessions". While a game is running, the file is written again within a minute. After a sudden end it is saved as a normal
+session at the next start. If you restart YUMRAM during a game, that game counts as two sessions.
+
+From version 5.29.3 a game counts as played only once it has been in front for about half a minute, and only the time you play
+it counts. A game that is only open gets no session and is never shared. With **This isn't a game** (Overview) you can take a
+program off the games: no session of it is kept from then on, and those already saved aren't shared. YUMRAM remembers its name
+and place in its settings file on your PC. That list is never shared.
+
+If you turn off "Detect games automatically" (Settings > CPU and gaming), then from version 5.29.3 YUMRAM keeps no new game
+sessions, and games you play from then on aren't shared, even when "Share my game results" is on. A game that is running when
+you turn it off isn't kept either. YUMRAM still checks whether a game it knows is running, only so that it doesn't disturb it:
+it doesn't trim or slow down that game, and its own background jobs wait. Nothing about that is written down or sent. Sessions
+saved before you turned it off stay until you delete them, and those not sent yet can still be shared while sharing is on. To
+stop that, turn off sharing or delete the saved sessions.
+
+To delete them: Settings > CPU and gaming > **Delete saved game sessions** (from version 5.29.3). Sessions that haven't
+been shared yet are then never shared. Results you already shared stay on our server (see below how to have those deleted).
+Your game settings, your "Measure games" results and YUMRAM's log stay on your PC too, and the log can still name games you
+played.
+
 ## 1. Games you played ("yumram-game-sessions")
 
-Sent after each game YUMRAM noticed (it notices games while Automatic care is on; at most 5 times a day; from version 5.29.1 at least 10 minutes apart and at most 20 times a day) once you said yes to "Share my game
+Sent after each game YUMRAM noticed (from version 5.29.3 with Automatic care on or off, before only while it was on; at most 5 times a day; from version 5.29.1 at least 10 minutes apart and at most 20 times a day) once you said yes to "Share my game
 results" (Settings > Privacy and data, or the question after you play or after "Measure games"). If you said yes before
 YUMRAM 5.28.9, results keep going out with only the fields you agreed to then (no FreedGB, StartFreeGB, GpuCheck,
 Priority, PowerMode, VramPeakPct or CommitPeakPct) until YUMRAM has shown you those once, in a notice on its window
@@ -77,7 +108,7 @@ shown to you once before they are added, and you can turn sharing off any time.
 | Machine.Windows | The Windows version and build number | `Windows 11 build 26100` |
 | Machine.Gpu | The model name of the graphics chip games run on (on a PC with two, the faster one) | `Example Graphics 4060` |
 | Machine.RamGB | How much memory (RAM) is installed in the PC, in GB | `32` |
-| Games[].Game | The game's name: its folder name in a game store's library (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot, Rockstar, Amazon, HoYoPlay), YUMRAM's name for a game it knows, or its program's name (letters, digits, spaces and . _ + - only). A game YUMRAM recognised only because its program looks like a game is never shared, and neither is a name with your user or PC name in it | `Example game` |
+| Games[].Game | The game's name: its folder name in a game store's library (Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot, Rockstar, Amazon, HoYoPlay), from version 5.29.3 the name Epic's own launcher gives it when it is installed somewhere else, YUMRAM's name for a game it knows, or its program's name (letters, digits, spaces and . _ + - only). A game YUMRAM recognised only because its program looks like a game is never shared, and neither is a name with your user or PC name in it | `Example game` |
 | Games[].CareLevel | YUMRAM's CPU care level while you played | `Balanced` |
 | Games[].Sessions, Minutes | How many times you played it and for how long in total | `3`, `145` |
 | Games[].CpuAvg, CpuMax | Average and highest processor load while playing, in % | `38`, `91` |

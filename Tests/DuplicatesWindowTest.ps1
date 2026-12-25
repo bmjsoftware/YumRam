@@ -65,7 +65,7 @@ try{
     Assert-That ($g.Count -eq 1 -and @($g[0].Files).Count -eq 3) ('Overlapping folders: the movie''s 3 copies only, never a file as its own copy or a game file: {0} groups' -f $g.Count)
     Assert-That (@($g[0].Files | ForEach-Object { $_.Path } | Select-Object -Unique).Count -eq 3) 'Every copy is a different file.'
     $rows=@(ConvertTo-YumDuplicateRows -Groups $g)
-    Assert-That ($rows[0].GroupName -match '^3 copies of movie\.mp4\s+-\s+3 MB each\s+-\s+6 MB can be freed$') ('Group heading: {0}' -f $rows[0].GroupName)
+    Assert-That ($rows[0].GroupName -match '^3 copies of movie\.mp4\s+-\s+3 MB each\s+-\s+6 MB in extra copies$') ('Group heading: {0}' -f $rows[0].GroupName)
     Assert-That (-not $rows[0].Selected -and $rows[1].Selected -and $rows[2].Selected -and $rows[0].Note -match 'Oldest') 'The oldest copy stays unticked.'
     # A copy edited after the search is kept.
     $c=$b2.Clone(); $c[100]=$c[100] -bxor 1; [IO.File]::WriteAllBytes("$tmp\b\movie (2).mp4",$c)
@@ -127,7 +127,7 @@ try{
     [IO.File]::WriteAllBytes("$t2\hl\four.bin",$hb)
     $hg=@(Find-YumDuplicateFiles -Path "$t2\hl"); $hr=@(ConvertTo-YumDuplicateRows -Groups $hg)
     $one=@($hr | Where-Object { $_.Name -eq 'one.bin' }); $four=@($hr | Where-Object { $_.Name -eq 'four.bin' })
-    Assert-That ($hg.Count -eq 1 -and $hg[0].Wasted -eq 3MB -and $one.Count -eq 1 -and -not $one[0].Selected -and $one[0].Note -match 'another name' -and $four[0].Selected -and $hr[0].GroupName -match '3 MB can be freed$') ('Hard-linked copy not ticked or counted: {0}; {1}' -f $hr[0].GroupName,(@($hr | ForEach-Object { '{0}={1}' -f $_.Name,$_.Selected }) -join ', '))
+    Assert-That ($hg.Count -eq 1 -and $hg[0].Wasted -eq 3MB -and $one.Count -eq 1 -and -not $one[0].Selected -and $one[0].Note -match 'another name' -and $four[0].Selected -and $hr[0].GroupName -match '3 MB in extra copies$') ('Hard-linked copy not ticked or counted: {0}; {1}' -f $hr[0].GroupName,(@($hr | ForEach-Object { '{0}={1}' -f $_.Name,$_.Selected }) -join ', '))
     Remove-Item -LiteralPath "$t2\hl" -Recurse -Force
     # 3. The window.
     [IO.File]::WriteAllBytes("$tmp\a\movie.mp4",$b2); [IO.File]::WriteAllBytes("$tmp\b\movie copy.mp4",$b2); [IO.File]::WriteAllBytes("$tmp\b\movie (2).mp4",$b2)
@@ -150,7 +150,7 @@ try{
     Start-YumDupRemoval -State $st   # hidden window: no question
     Wait-YumTestIdle -State $st
     Assert-That (-not (Test-Path -LiteralPath "$tmp\b\movie copy.mp4") -and (Test-Path -LiteralPath "$tmp\a\movie.mp4") -and (Test-Path -LiteralPath "$tmp\b\movie (2).mp4")) 'Only the ticked copy was moved.'
-    Assert-That ($st.Ui.Summary.Text -match '^Moved 1 to the Recycle Bin - 3 MB freed\.' -and $st.RemovedCount -eq 1) ('After moving: {0}' -f $st.Ui.Summary.Text)
+    Assert-That ($st.Ui.Summary.Text -ceq 'Moved 1 to the Recycle Bin. They still take up space until you empty it.' -and $st.Ui.Summary.Text -notmatch 'freed' -and $st.RemovedCount -eq 1) ('After moving: {0}' -f $st.Ui.Summary.Text)
     Assert-That (@($st.Rows).Count -eq 2 -and $st.Rows[0].GroupName -match '^2 copies of movie\.mp4') 'The heading counts what is left.'
     Initialize-YumRecycleType; Assert-That ([YumRecycle]::InBin("$tmp\b\movie copy.mp4",[datetime]::UtcNow.AddMinutes(-10))) 'The copy is in the Recycle Bin.'
     $st.Rows[1].Selected=$true; Start-YumDupRemoval -State $st; Wait-YumTestIdle -State $st

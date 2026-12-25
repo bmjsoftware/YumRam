@@ -15,7 +15,8 @@ try{
     foreach($d in $prog,$data,$menu){ New-Item -ItemType Directory $d | Out-Null }
     $old=(Get-Date).AddDays(-400)
     $mk={ param([string]$Dir,[string[]]$Files,[datetime]$When) New-Item -ItemType Directory $Dir -Force | Out-Null; foreach($f in $Files){ $p=Join-Path $Dir $f; [IO.File]::WriteAllText($p,('x'*70000)); (Get-Item -LiteralPath $p).LastWriteTime=$When }; (Get-Item -LiteralPath $Dir).LastWriteTime=$When }
-    & $mk (Join-Path $prog 'Zorbly Old Tool') @('settings.ini','readme.txt') $old          # orphan, no programs inside -> ticked
+    & $mk (Join-Path $prog 'Zorbly Old Tool') @('settings.ini','readme.txt') $old          # orphan, no programs inside -> listed, not ticked (5.29.3, Q-055)
+    & $mk (Join-Path $prog 'Emptyo') @() $old                                             # orphan, really empty -> ticked
     & $mk (Join-Path $prog 'Quxx Portable') @('quxx.exe') $old                            # orphan with a program -> listed, not ticked
     & $mk (Join-Path $prog 'Fancy Editor Pro') @('data.bin') $old                         # matches an installed program -> never listed
     & $mk (Join-Path $prog 'Fresh Thing') @('a.txt') (Get-Date)                           # changed recently -> not listed
@@ -33,7 +34,8 @@ try{
     )
     $rows=@(Find-YumOrphanLeftovers -Programs $installed -Roots @(@{P=$prog;Kind='Program'},@{P=$data;Kind='Data'}) -MenuFolders @($menu) -NoSystem)
     $by={ param([string]$Leaf) @($rows | Where-Object { [IO.Path]::GetFileName([string]$_.Path) -eq $Leaf }) | Select-Object -First 1 }
-    $z=& $by 'Zorbly Old Tool'; Assert-That ($null -ne $z -and [bool]$z.Ticked -and [int]$z.Files -eq 2 -and [double]$z.SizeMB -gt 0) 'An old program folder nothing owns is found and ticked, with its file count.'
+    $z=& $by 'Zorbly Old Tool'; Assert-That ($null -ne $z -and -not [bool]$z.Ticked -and [string]$z.Note -match 'plug-ins' -and [int]$z.Files -eq 2 -and [double]$z.SizeMB -gt 0) 'An old program folder nothing owns is found, with its file count, but not ticked: it may hold another program''s plug-ins.'
+    $em=& $by 'Emptyo'; Assert-That ($null -ne $em -and [bool]$em.Ticked -and [int]$em.Files -eq 0) 'Only a really empty one is ticked.'
     $q=& $by 'Quxx Portable'; Assert-That ($null -ne $q -and -not [bool]$q.Ticked -and [string]$q.Note -match 'check before') 'A folder with a program in it is listed but never ticked.'
     foreach($n in 'Fancy Editor Pro','Fresh Thing','Microsoft Something','Used By Service','Recent Settings','Here App.lnk'){ Assert-That ($null -eq (& $by $n)) "Must never be listed: $n" }
     $b=& $by 'Blorpo Games'; Assert-That ($null -ne $b -and -not [bool]$b.Ticked -and [string]$b.Note -match 'your own files') 'An old settings folder is listed, unticked, with a warning about saves.'

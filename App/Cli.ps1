@@ -128,7 +128,7 @@ switch($verb){
             $td=[ordered]@{state='missing';version=$null;builtUtc=$null;ageDays=$null;lastKnownGood=[IO.Directory]::Exists($tdDir+'.previous')}
             if([IO.File]::Exists($mf)){ $ti=[IO.File]::ReadAllText($mf) | ConvertFrom-Json; $td.version=[string]$ti.Version; if($ti.PSObject.Properties['Built'] -and $ti.Built){ $b=[datetime]$ti.Built; $td.builtUtc=(ConvertTo-YumCliTime $b); $td.ageDays=[math]::Round(((Get-Date)-$b).TotalDays,1) }; $td.state=$(if($null -ne $td.ageDays -and $td.ageDays -gt 7){'old'}else{'current'}) }
             $cfg=$script:Yum.Config; $ls=$null
-            if($cfg['OwnScanLast']){ $ls=[ordered]@{timeUtc=(ConvertTo-YumCliTime ([datetime]$cfg['OwnScanLast']));files=[int]$cfg['OwnScanFiles'];found=[int]$cfg['OwnScanFound']} }
+            $ys=Get-YumOwnScanState; if($ys.LastScan){ $ls=[ordered]@{timeUtc=(ConvertTo-YumCliTime $ys.LastScan);files=[int]$ys.Files;found=[int]$ys.Found} }
             $prot=[ordered]@{threatDatabase=$td;lastScan=$ls;ransomwareGuardEnabled=($cfg['RansomGuard'] -ne $false)}
         }catch{ $un+='protection' }
         $running=Test-YumCliAppRunning
@@ -172,7 +172,9 @@ switch($verb){
             try{
                 $o=Get-YumOutdatedApps; $hl=@(Get-YumAppHolds)
                 if(-not $o.Available -or ($o.PSObject.Properties['Readable'] -and -not [bool]$o.Readable)){ $un+=('Program updates (WinGet): '+[string]$o.Note) }
-                else{ $apps=@(@($o.Apps) | ForEach-Object { $h=Get-YumAppHold -App $_ -Holds $hl; [ordered]@{name=[string]$_.Name;id=[string]$_.Id;source=[string]$_.Source;installed=[string]$_.Version;available=[string]$_.Available;held=$(if($h){[string]$h.Mode}else{$null});exactId=(-not [bool]$_.Truncated)} }) }
+                else{
+                    if($o.PSObject.Properties['Complete'] -and -not [bool]$o.Complete){ $un+=('Program updates (WinGet): '+[string]$o.Note) }   # 5.29.3 (Q-034): part of a list is never given out as the whole one
+                    $apps=@(@($o.Apps) | ForEach-Object { $h=Get-YumAppHold -App $_ -Holds $hl; [ordered]@{name=[string]$_.Name;id=[string]$_.Id;source=[string]$_.Source;installed=[string]$_.Version;available=[string]$_.Available;held=$(if($h){[string]$h.Mode}else{$null});exactId=(-not [bool]$_.Truncated)} }) }
             }
             catch{ $un+=('Program updates (WinGet): '+$_.Exception.Message) }
         }

@@ -34,9 +34,11 @@ function Update-YumLeakWatch {
     if($null -ne $State['LeakAt'] -and ($now-[datetime]$State['LeakAt']).TotalSeconds -lt $every){return}
     $State['LeakAt']=$now
     if($null -eq $State['LeakHist']){$State['LeakHist']=@{};$State['Growing']=[hashtable]::Synchronized(@{});$State['LeakNotices']=[System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList));$State['LeakNotified']=@{}}
+    # Q-019: with "Detect games automatically" off the running game is left out: its name goes nowhere, not into the log either.
+    $quietName=''; try{ if(-not (Test-YumGameDetectionOn)){ $quietPid=Get-YumGamePidToProtect; if($quietPid -gt 0 -and $ById.Contains($quietPid)){ $quietName=([string]$ById[$quietPid].ProcessName).ToLowerInvariant() } } }catch{}
     $byName=@{}
     foreach($p in $ById.Values){
-        try{ $n=([string]$p.ProcessName).ToLowerInvariant(); if($script:YumLeakIgnore -contains $n -or [int]$p.Id -eq $PID){continue}; $byName[$n]=[double]$byName[$n]+[double]$p.PagedMemorySize64/1MB }catch{}
+        try{ $n=([string]$p.ProcessName).ToLowerInvariant(); if($script:YumLeakIgnore -contains $n -or [int]$p.Id -eq $PID -or ($quietName -and $n -eq $quietName)){continue}; $byName[$n]=[double]$byName[$n]+[double]$p.PagedMemorySize64/1MB }catch{}
     }
     $keep=30;try{$keep=[math]::Max(10,[int](1800/$every))}catch{}
     $hist=$State['LeakHist']

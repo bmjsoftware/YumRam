@@ -1,0 +1,55 @@
+# YUMRAM 5.29.3 (Q-011, CEO decision (i) and (v)): Microsoft Defender with REAL-TIME protection on, on both GitHub
+# Windows images. Installs and runs YUMRAM for 10 minutes the way a user does, then reads Defender's history.
+# QA 2026-12-22; script Tests/Ci/RealtimeRun5293.ps1. Protection only goes up; GitHub's machines only.
+# Required before 5.29.3 becomes "latest": green on both images, run on the final commit.
+name: realtime-run-5293
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Launcher/**', 'App/**', 'Core/**', 'Config/**', 'UI/**', 'Tools/Build-Release.ps1', 'Tools/Build-Launcher.ps1', 'Tools/Set-ReproducibleExe.ps1', 'Tests/Ci/RealtimeRun5293.ps1', '.github/workflows/realtime-run-5293.yml' ]
+permissions:
+  contents: read
+jobs:
+  realtime:
+    name: realtime (${{ matrix.os }}, ${{ matrix.account }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025 ]
+        # Standard = a normal Windows account, its own line: never a pass for the usual start with administrator rights.
+        account: [ Admin, Standard ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # v5.29.0-v5.29.2 tags: built and compared with the published SHA-256
+          persist-credentials: false
+      - name: Real-time protection on; install and run YUMRAM like a user
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # read-only: the published 5.29.0-5.29.2 SHA-256 (and the setup only if the tag build differs)
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeRun5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Out "$env:RUNNER_TEMP\rt" -Minutes 10 -Account ${{ matrix.account }}
+          exit $LASTEXITCODE
+      # The upload takes files from one drive only: the results are on D:, YUMRAM's own log is on C:.
+      - name: Put YUMRAM's log next to the results
+        if: always()
+        shell: powershell
+        run: |
+          $n = 0
+          foreach ($f in @(Get-ChildItem 'C:\Users\yumqa*\AppData\Local\Programs\YUMRAM-RT*\YUMRAM.log', "$env:LOCALAPPDATA\Programs\YUMRAM*\YUMRAM.log" -ErrorAction SilentlyContinue)) { $n++; Copy-Item -LiteralPath $f.FullName -Destination "$env:RUNNER_TEMP\rt\YUMRAM-$n.log" }
+          "$n log(s) copied"
+      # The setup itself is not kept: its SHA-256 is in realtime-run.txt.
+      - name: Keep the results (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
+        with:
+          name: realtime-run-5293-${{ matrix.os }}-${{ matrix.account }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\rt\realtime-run.txt
+            ${{ runner.temp }}\rt\realtime-run.json
+            ${{ runner.temp }}\rt\b-new\SHA256SUMS*
+            ${{ runner.temp }}\rt\YUMRAM-*.log

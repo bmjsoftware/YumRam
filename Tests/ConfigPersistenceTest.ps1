@@ -11,6 +11,7 @@ try {
     Copy-Item (Join-Path $repoRoot 'VERSION') (Join-Path $tmp 'VERSION')
     $user=Get-Content (Join-Path $repoRoot 'Config\default-config.json') -Raw | ConvertFrom-Json
     $user.MinimumAvailableGB=7.5
+    $user.Version='5.3.0'             # written by an old version: only then are old defaults raised (Q-039)
     $user.Mode='Safe'
     $user.Logging=$false
     $user.SafeProcessesPerPass=4      # custom (not the old default 2) -> must survive migration
@@ -33,6 +34,18 @@ try {
     Update-YumConfigValue -Name MinimumAvailableGB -Value 9
     Initialize-YumConfig
     if([double]$script:Yum.Config.MinimumAvailableGB -ne 9){throw "Changed target did not persist across restart: $($script:Yum.Config.MinimumAvailableGB)"}
+    # Q-039: a value the person picks stays, also when it is what an old version came with. Two starts, every such value.
+    $picked=@{SafeProcessesPerPass=3;BalancedProcessesPerPass=5;AggressiveProcessesPerPass=8;MinimumCleanIntervalSeconds=30;GPUIntervalSeconds=3.0;AutoMemoryAreaAssistSeconds=45;ReclaimMaxProcessActions=3;ResearchInterItemDelayMs=250}
+    foreach($k in $picked.Keys){ Update-YumConfigValue -Name $k -Value $picked[$k] }
+    foreach($n in 1,2){ Initialize-YumConfig; foreach($k in $picked.Keys){ if([double]$script:Yum.Config[$k] -ne [double]$picked[$k]){ throw ("{0}: picked {1}, after start {2} it is {3}" -f $k,$picked[$k],$n,$script:Yum.Config[$k]) } } }
+    foreach($ver in '','5.15.3','not a version'){
+        $old=Get-Content (Join-Path $tmp 'config.json') -Raw | ConvertFrom-Json; $old.MinimumCleanIntervalSeconds=30
+        if($ver){ $old.Version=$ver }else{ $old.PSObject.Properties.Remove('Version') }
+        $old | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $tmp 'config.json') -Encoding UTF8
+        Initialize-YumConfig; if([int]$script:Yum.Config.MinimumCleanIntervalSeconds -ne 15){ throw ("Settings from an old version ({0}) were not raised." -f $ver) }
+    }
+    $old=Get-Content (Join-Path $tmp 'config.json') -Raw | ConvertFrom-Json; $old.MinimumCleanIntervalSeconds=30; $old.Version='5.29.2'; $old | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $tmp 'config.json') -Encoding UTF8
+    Initialize-YumConfig; if([int]$script:Yum.Config.MinimumCleanIntervalSeconds -ne 30){ throw 'An update from 5.29.2 changed a picked value.' }
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

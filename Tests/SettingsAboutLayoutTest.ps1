@@ -18,6 +18,8 @@ try{
     # --- Settings ---
     $code=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Dialogs.ps1'))
     $names=@([regex]::Match($code,"\`$names=@\(([^)]*)\)").Groups[1].Value -split ',' | ForEach-Object { $_.Trim().Trim("'") } | Where-Object { $_ })
+    # D-041: "Nothing is saved until you press Apply, and Close without Apply keeps your current settings." Compared at the end.
+    $oldCfgFile=$script:Yum.ConfigFile; $script:Yum.ConfigFile=Join-Path $tmp 'config.json'; [IO.File]::WriteAllText($script:Yum.ConfigFile,'as it was'); $cfgWas=$script:Yum.Config | ConvertTo-Json -Depth 8
     Show-YumSettings
     $w=$global:YumTestWindow; $st=$w.Tag; $sh=$st.Shell; $u=$st.Ui
     foreach($n in $names){ Assert-That ($null -ne $w.FindName($n)) "Settings.xaml lost the control $n (setting keys must not go unreachable)." }
@@ -26,7 +28,7 @@ try{
     for($i=0;$i -lt 6;$i++){ $sh.Nav.SelectedIndex=$i; Assert-That ($sh.Pages.SelectedIndex -eq $i) "The list opens page $i." }
     Assert-That (@($sh.Pages.ItemContainerStyle.Setters | Where-Object { $_.Property.Name -eq 'Visibility' -and [string]$_.Value -eq 'Collapsed' }).Count -eq 1) 'The old tab headers are hidden (the list on the left is the only navigation).'
     # Where things live now.
-    $expect=@{UpdateCheckEnabled='General';ElevationMode='General';GlobalHotkey='General';ThemeList='Appearance';MinimumAvailable='Memory';Mode='Memory';CpuBalanceEnabled='CPU and gaming';GamePowerMode='CPU and gaming';EnableOnlineResearch='Privacy and data';CommunityShareResults='Privacy and data';CommunityLastShared='Privacy and data';TelemetryInterval='Advanced';CleanInterval='Advanced';CpuSystemPercent='Advanced';SafePressure='Advanced'}
+    $expect=@{UpdateCheckEnabled='General';ElevationMode='General';GlobalHotkey='General';ThemeList='Appearance';MinimumAvailable='Memory';Mode='Memory';CpuBalanceEnabled='CPU and gaming';GamePowerMode='CPU and gaming';EnableOnlineResearch='Privacy and data';UpdatesAutoCheck='Privacy and data';CommunityShareResults='Privacy and data';CommunityLastShared='Privacy and data';TelemetryInterval='Advanced';CleanInterval='Advanced';CpuSystemPercent='Advanced';SafePressure='Advanced'}
     foreach($k in $expect.Keys){ $p=Get-YumSettingsPageOf ($w.FindName($k)); Assert-That ($null -ne $p -and [string]$p.Header -eq $expect[$k]) ("{0} is on {1}, expected {2}" -f $k,$(if($p){$p.Header}else{'nothing'}),$expect[$k]) }
     # Every visible setting can be found by search.
     $idx=@($sh.Index); Assert-That ($idx.Count -ge 40) ('Search index: '+$idx.Count)
@@ -64,7 +66,14 @@ try{
     $wantGoal='4.0'; $ag=Get-YumAutoMemoryGoalGB -InstalledGB (Get-YumInstalledRamGB) -Mode 'Balanced'; if($ag -gt 0){ $wantGoal=$ag.ToString('0.##',[Globalization.CultureInfo]::InvariantCulture) }
     Assert-That ($u.MinimumAvailable.Text -eq $wantGoal -and [bool]$st.GoalAuto -and $u.ElevationMode.SelectedIndex -eq $elev -and $u.StartWithWindows.IsChecked -eq $sw -and $sh.Unsaved.Visibility -eq 'Visible') 'Full reset: every page, but not the administrator choice or start with Windows; marked unsaved.'
     Assert-That ($code -match 'Update-YumSettingsUnsaved -State \$sender\.Tag') 'Apply clears the marker.'
+    # Everything is changed on every page, and still nothing is saved: not while it is open, not after Close.
+    $turned=0; foreach($k in @($u.Keys)){ $c=$u[$k]; if($c -is [System.Windows.Controls.TextBox]){ $c.Text='77'; $turned++ }elseif($c -is [System.Windows.Controls.CheckBox]){ $c.IsChecked=-not [bool]$c.IsChecked; $turned++ }elseif($c -is [System.Windows.Controls.ComboBox] -and $c.Items.Count -gt 1){ $c.SelectedIndex=($c.SelectedIndex+1) % $c.Items.Count; $turned++ } }
+    Assert-That ($turned -ge 40) ('Boxes changed: '+$turned)
+    $same={ ($script:Yum.Config | ConvertTo-Json -Depth 8) -ceq $cfgWas -and [IO.File]::ReadAllText($script:Yum.ConfigFile) -ceq 'as it was' }
+    Assert-That (& $same) 'Nothing is saved before Apply: not by a change, not by Reset.'
     $st.Asked=$true; $w.Close()
+    Assert-That (& $same) 'Close without Apply keeps the settings as they were.'
+    $script:Yum.ConfigFile=$oldCfgFile
     # Screen readers: every visible text box and choice has a name.
     [xml]$sx=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Settings.xaml'))
     $ns=New-Object Xml.XmlNamespaceManager $sx.NameTable; $ns.AddNamespace('p','http://schemas.microsoft.com/winfx/2006/xaml/presentation'); $ns.AddNamespace('x','http://schemas.microsoft.com/winfx/2006/xaml')
@@ -80,8 +89,9 @@ try{
     $info=[string]$a.FindName('SupportInfo').Text
     Assert-That ($info -match [regex]::Escape([string]$script:Yum.Config.Version) -and $info -match 'Windows (10|11)' -and $info -match 'PowerShell 5\.1' -and $info -match 'administrator') ('This copy: '+$info)
     Assert-That (-not ($env:USERNAME -and $info -match [regex]::Escape('\'+$env:USERNAME+'\')) -and $info -notmatch [regex]::Escape([string]$env:COMPUTERNAME)) 'No user name or PC name in the support details.'
+    $script:Yum.Config['UpdatesAutoCheck']=$false; Assert-That ((Get-YumAboutPrivacyText) -match 'looking for program and driver updates off') 'Privacy shows the switch for program and driver updates.'; $script:Yum.Config['UpdatesAutoCheck']=$true
     $script:Yum.Config['EnableOnlineResearch']=$false; Assert-That ((Get-YumAboutPrivacyText) -match 'looking up unknown programs online off') 'Privacy shows the switches as set now.'
-    $script:Yum.Config['EnableOnlineResearch']=$true;  Assert-That ((Get-YumAboutPrivacyText) -match 'looking up unknown programs online on' -and (Get-YumAboutPrivacyText) -match 'update checks (on \((with the weekly game tips file|game tips file off)\)|off)  •' -and (Get-YumAboutPrivacyText) -match 'sharing your game results (on|off)\.' -and (Get-YumAboutPrivacyText) -notmatch 'benchmark|how your games run') 'Each purpose separately: the game tips file with the update check, and sharing your own (one switch, 5.28.9).'
+    $script:Yum.Config['EnableOnlineResearch']=$true;  Assert-That ((Get-YumAboutPrivacyText) -match 'looking up unknown programs online on' -and (Get-YumAboutPrivacyText) -match 'checks for a new YUMRAM (on \((with the weekly game tips file|game tips file off)\)|off)  •' -and (Get-YumAboutPrivacyText) -match 'sharing your game results (on|off)\.' -and (Get-YumAboutPrivacyText) -notmatch 'benchmark|how your games run') 'Each purpose separately: the game tips file with the update check, and sharing your own (one switch, 5.28.9).'
     $ax=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\About.xaml'))
     Assert-That ($ax -match 'not yet signed with a code-signing certificate' -and $ax -notmatch '(?i)digitally signed by|Authenticode-signed') 'About does not claim code signing that is not done yet (GitHub #9).'
     Assert-That ($ax -notmatch 'Style="\{StaticResource Tile\}"') 'The wall of feature tiles is gone.'

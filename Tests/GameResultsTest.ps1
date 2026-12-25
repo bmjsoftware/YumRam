@@ -95,7 +95,7 @@ try{
     function Update-YumConfigValue { param($Name,$Value) $script:Yum.Config[$Name]=$Value }
     function Show-YumToast { param($Kind,$Text) }
     ConvertTo-Json -InputObject @($s4) -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
-    $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityShareResults']=$true; $c['CommunityShareAsked']=$true; $c['CommunityGamesListVersion']=$null; $c['CommunityGamesSentThrough']=''; $c['CommunityShareFrom']=''; $c['CommunitySendDay']=''
+    $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityShareResults']=$true; $c['CommunityShareAsked']=$true; $c['CommunityFirstSendNotice']=$true; $c['CommunityGamesListVersion']=$null; $c['CommunityGamesSentThrough']=''; $c['CommunityShareFrom']=''; $c['CommunitySendDay']=''
     Assert-That (-not (Test-YumGamesShareListAgreed)) 'Sharing turned on in 5.28.8: the new list is not agreed yet.'
     # 5.29.1 (owner via CEO, "never stop sending"): nothing waits on the answer - the results go out with only the
     # numbers agreed to in 5.28.8; the few new ones are added after a yes.

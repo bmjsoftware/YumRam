@@ -106,7 +106,7 @@
               <DockPanel><TextBlock DockPanel.Dock="Right" Text="biggest boost" Style="{StaticResource Caption}" Foreground="{StaticResource Warning}" VerticalAlignment="Center"/>
                 <TextBlock Text="Deep reclaim" Style="{StaticResource SectionTitle}" Margin="0"/></DockPanel>
               <TextBlock Style="{StaticResource Tick}" Text="  Everything in Free RAM now, plus:"/>
-              <TextBlock Style="{StaticResource Tick}" Text="  Trims active programs too (up to 32)"/>
+              <TextBlock Style="{StaticResource Tick}" Text="  Takes more memory from more idle programs (up to 32)"/>
               <TextBlock Style="{StaticResource Tick}" Text="  Empties every program's memory at once *"/>
               <TextBlock Style="{StaticResource Tick}" Text="  Clears the standby cache *"/>
                   <TextBlock Style="{StaticResource Tick}" Text="  Merges identical memory pages, every time *"/>

@@ -142,7 +142,7 @@
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="StartWithWindows" Content="Start YUMRAM when I sign in to Windows" Margin="0"/>
             <CheckBox x:Name="StartMonitoringAutomatically" Content="Start looking after memory as soon as YUMRAM opens" Style="{StaticResource Gap}"/>
-            <CheckBox x:Name="CloseToBackground" Content="The X button keeps YUMRAM running in the background" Style="{StaticResource Gap}" ToolTip="On: closing the window hides it and YUMRAM keeps protecting your RAM and games. Right-click the tray icon (near the clock) and choose Exit YUMRAM to quit fully."/>
+            <CheckBox x:Name="CloseToBackground" Content="The X button keeps YUMRAM running in the background" Style="{StaticResource Gap}" ToolTip="On: closing the window hides it, and YUMRAM stays open. Right-click the tray icon (near the clock) and choose Exit YUMRAM to quit fully."/>
             <TextBlock Text="To quit fully: right-click the tray icon near the clock and choose Exit YUMRAM. Recommended: on." Style="{StaticResource Detail}"/>
             <CheckBox x:Name="MinimizeToTray" Content="Minimize to the notification area instead of the taskbar" Style="{StaticResource Gap}"/>
             <CheckBox x:Name="MiniBarOnMinimize" Content="Minimize or close to a small floating bar (RAM, CPU, GPU, disk)" Style="{StaticResource Gap}" ToolTip="The bar stays on top and can be dragged anywhere. Its – button hides it to the tray icon near the clock (it may be under the ^ arrow)."/>
@@ -163,7 +163,7 @@
               <ComboBox x:Name="ElevationMode" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Administrator rights when YUMRAM starts">
                 <ComboBoxItem Content="Ask each time (Windows prompt)" Tag="Ask"/>
                 <ComboBoxItem Content="Start without asking (set up once)" Tag="NoPrompt"/>
-                <ComboBoxItem Content="Never - run without administrator" Tag="Never"/>
+                <ComboBoxItem Content="Never - start without administrator" Tag="Never"/>
               </ComboBox></Grid>
             <TextBlock x:Name="ElevationHint" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
             <!-- 5.28.9 (TODO 170): a choice that needs administrator once has its fix here (Update-YumElevationRestartButton). -->
@@ -272,7 +272,7 @@
       <TabItem Header="Memory">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="Memory" Style="{StaticResource PageTitle}"/>
-          <TextBlock Text="How much RAM YUMRAM keeps free and how far it may go to get there. Windows, security software, drivers, your game and the app you are using are never touched." Style="{StaticResource PageIntro}"/>
+          <TextBlock Text="How much RAM YUMRAM keeps free and how far it may go to get there. By itself it never takes memory from Windows, security software, drivers, your game or the app you are using." Style="{StaticResource PageIntro}"/>
           <TextBlock Text="Goal" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
@@ -281,7 +281,7 @@
                 <TextBlock x:Name="MemoryGoalAutoNote" Style="{StaticResource RowHint}" Foreground="{StaticResource Success}" Margin="0,6,20,0" Visibility="Collapsed"/></StackPanel>
               <TextBox x:Name="MinimumAvailable" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Memory goal in GB"/></Grid>
             <Grid Style="{StaticResource Row}" Margin="0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text="How far it may go" Style="{StaticResource RowLabel}"/><TextBlock Text="Safe: only low-risk idle apps. Balanced (recommended): also signed apps. Aggressive: any identified app." Style="{StaticResource RowHint}"/></StackPanel>
+              <StackPanel><TextBlock Text="How far it may go" Style="{StaticResource RowLabel}"/><TextBlock Text="Safe: only apps rated low-risk. Balanced (recommended): also signed apps. Aggressive: any identified app." Style="{StaticResource RowHint}"/></StackPanel>
               <ComboBox x:Name="Mode" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Mode"><ComboBoxItem Content="Safe — minimal intervention" Tag="Safe"/><ComboBoxItem Content="Balanced — recommended" Tag="Balanced"/><ComboBoxItem Content="Aggressive — maximum reclaim" Tag="Aggressive"/></ComboBox></Grid>
             <!-- 5.15.2: hidden - it only repeated the memory goal and confused people (kept for the code that fills it) -->
             <Grid Style="{StaticResource Row}" Margin="0,14,0,0" Visibility="Collapsed"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
@@ -290,8 +290,8 @@
           </StackPanel></Border>
           <TextBlock Text="Extras when RAM is low" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <CheckBox x:Name="EnableOptionalBackground" Content="Close approved optional background apps when RAM is low" Margin="0"/>
-            <TextBlock Text="Only apps you approved. They are asked to close, never killed." Style="{StaticResource Detail}"/>
+            <CheckBox x:Name="EnableOptionalBackground" Content="When RAM is low, ask these background programs to close" Margin="0"/>
+            <TextBlock Text="Windows Widgets, the Xbox Game Bar helper, and the web helpers of Steam and Epic Games. YUMRAM only asks them and never forces them to close. It doesn't ask while it sees a game running, or in the mode &quot;Safe&quot;." Style="{StaticResource Detail}"/>
             <CheckBox x:Name="EnableOptionalServices" Content="Temporarily stop approved optional services (restarted when YUMRAM exits)" Style="{StaticResource Gap}"/>
           </StackPanel></Border>
           <TextBlock Text="When automatic care starts and how long it waits: Advanced." Style="{StaticResource Caption}" Margin="2,0,0,8"/>
@@ -306,7 +306,7 @@
           <TextBlock Text="CPU care" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="CpuBalanceEnabled" Content="Keep the app I am using smooth when a background program hogs the CPU" Margin="0"/>
-            <TextBlock Text="The busy background program is briefly lowered and put back as soon as it calms down. The app you are using, your game, Windows and services are never touched. Works with or without memory care." Style="{StaticResource Detail}" Margin="0,3,90,20"/>
+            <TextBlock Text="The busy background program is briefly lowered and put back as soon as it calms down. The program whose window is in front, a game YUMRAM recognises, Windows' core processes and services are left alone. Works with or without memory care." Style="{StaticResource Detail}" Margin="0,3,90,20"/>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="240"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="How strong" Style="{StaticResource RowLabel}"/>
                 <TextBlock Text="Gentle: it waits its turn. Balanced (recommended): also keeps it off part of the CPU and undoes that if it did not help. Strong: Windows' Efficiency mode, steps in sooner - best on battery." Style="{StaticResource RowHint}"/></StackPanel>
@@ -333,13 +333,23 @@
           <TextBlock Text="Games" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="AutoDetectGames" Content="Detect games automatically" Margin="0"/>
+            <TextBlock Text="Also works while Automatic care is off. YUMRAM then notices your game, measures memory and processor while you play, and frees no memory. It keeps your last 20 game sessions on this PC, even when &quot;Share my game results&quot; is off. You can delete them here." Style="{StaticResource Detail}"/>
+            <TextBlock Text="Off: YUMRAM keeps no new game sessions, and games you play from now on aren't shared. Games saved before this can still be shared while sharing is on. To stop that, turn off sharing or delete the saved sessions. YUMRAM still checks whether a game it knows is running, only so that it doesn't disturb it. Gaming power mode, game CPU priority, the anti-stutter option and the light RAM clean do nothing then." Style="{StaticResource Detail}"/>
+            <DockPanel Margin="0,10,0,0">
+              <Button x:Name="GameSessionsDelete" DockPanel.Dock="Left" Content="Delete saved game sessions" Style="{StaticResource GhostButton}" Margin="0,0,14,0" ToolTip="Asks first. Results you already shared stay with us."/>
+              <TextBlock x:Name="GameSessionsNow" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DockPanel x:Name="GameNotGamesRow" Margin="0,10,0,0" Visibility="Collapsed">
+              <Button x:Name="GameNotGamesClear" DockPanel.Dock="Left" Content="Count them as games again" Style="{StaticResource GhostButton}" Margin="0,0,14,0"/>
+              <TextBlock x:Name="GameNotGamesNow" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </DockPanel>
             <CheckBox x:Name="ProtectGame" Content="Never trim the active game" Style="{StaticResource Gap}"/>
-            <CheckBox x:Name="AutoCleanOnGameStart" Content="Light RAM clean when a game is noticed" Style="{StaticResource Gap}" ToolTip="Runs after YUMRAM notices a game that is already running (a normal, light clean). To prepare memory BEFORE a game starts, use Play with YUMRAM below."/>
-            <CheckBox x:Name="GameStandbyGuard" Content="Anti-stutter while I play: empty Windows' standby cache when free memory runs low" Style="{StaticResource Gap}" ToolTip="Like ISLC: while a game runs, when free memory is below 1 GB and the standby cache is above 1 GB, YUMRAM empties the standby cache (at most every 30 s). Helps some games that stutter when Windows is slow to hand out memory. Off by default."/>
+            <CheckBox x:Name="AutoCleanOnGameStart" Content="Light RAM clean when a game is noticed" Style="{StaticResource Gap}" ToolTip="Only while Automatic care is on. Runs after YUMRAM notices a game that is already running (a normal, light clean). To prepare memory BEFORE a game starts, use Play with YUMRAM below."/>
+            <CheckBox x:Name="GameStandbyGuard" Content="Anti-stutter while I play: empty Windows' standby cache when free memory runs low" Style="{StaticResource Gap}" ToolTip="Only while Automatic care is on. Like ISLC: while a game runs, when free memory is below 1 GB and the standby cache is above 1 GB, YUMRAM empties the standby cache (at most every 30 s). Helps some games that stutter when Windows is slow to hand out memory. Off by default."/>
             <TextBlock Text="Needs YUMRAM to run as administrator. Off by default." Style="{StaticResource Detail}"/>
             <Grid Style="{StaticResource Row}" Margin="0,20,0,18"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="Game CPU priority" Style="{StaticResource RowLabel}"/><TextBlock Text="CPU scheduling only; this does not add RAM or GPU power." Style="{StaticResource RowHint}"/></StackPanel>
-              <ComboBox x:Name="GamePriority" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Game CPU priority"><ComboBoxItem Content="Keep existing"/><ComboBoxItem Content="Normal (default)"/><ComboBoxItem Content="Above normal (game preference)"/><ComboBoxItem Content="High (advanced)"/></ComboBox></Grid>
+              <ComboBox x:Name="GamePriority" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="Game CPU priority"><ComboBoxItem Content="Keep existing (default)"/><ComboBoxItem Content="Normal"/><ComboBoxItem Content="Above normal (game preference)"/><ComboBoxItem Content="High (advanced)"/></ComboBox></Grid>
             <Border Style="{StaticResource Inset}">
               <StackPanel>
                 <CheckBox x:Name="GamePowerMode" Content="Gaming power mode: use a faster Windows power plan while I play, and put my plan back after" Margin="0"/>
@@ -356,7 +366,7 @@
           </StackPanel></Border>
           <TextBlock Text="Play with YUMRAM" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
-            <TextBlock Style="{StaticResource Detail}" Margin="0" Text="Start a game from YUMRAM (or from a desktop shortcut it makes) and it first takes memory back from programs that are idle right now, then starts the game. Your launcher's own shortcuts are never changed."/>
+            <TextBlock Style="{StaticResource Detail}" Margin="0" Text="Start a game from YUMRAM (or from a desktop shortcut it makes) and it first takes memory back from programs that are idle right now, then starts the game. If you ask for a desktop shortcut, it takes the place of the game's own one; the original is kept and comes back when you remove the game from the list."/>
             <DockPanel Margin="0,14,0,0">
               <Button x:Name="GamePlayOpen" DockPanel.Dock="Left" Content="Play with YUMRAM…" Style="{StaticResource GhostButton}" Margin="0,0,14,0" ToolTip="Add your games, play them, or put a shortcut on the desktop."/>
               <TextBlock x:Name="GamePlayNow" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -377,11 +387,17 @@
       <TabItem Header="Privacy and data">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel MaxWidth="820" HorizontalAlignment="Left">
           <TextBlock Text="Privacy and data" Style="{StaticResource PageTitle}"/>
-          <TextBlock Text="YUMRAM has no tracking, analytics or ads and no account. Everything it measures stays on this PC. Each feature that goes online has its own switch below, and each one does only what its text says." Style="{StaticResource PageIntro}"/>
+          <TextBlock Text="YUMRAM has no tracking, analytics or ads and no account. Some features go online: a few by themselves, such as the checks for updates, and others only when you use them." Style="{StaticResource PageIntro}"/>
           <TextBlock Text="Naming programs YUMRAM does not know" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <CheckBox x:Name="EnableOnlineResearch" Content="Look up unknown programs online" Margin="0" ToolTip="Off unless you turn it on. Only for programs YUMRAM cannot identify on this PC. What's on my PC sends the program's name, publisher and product name to Bing (Microsoft) and opens up to 4 of the most trustworthy result pages. Look it up in Uninstall programs sends the program's name and publisher to Pollinations.ai (a free automated text service) and, if that has none, to Wikipedia. Nothing else is sent: no files, no ID, no account."/>
             <TextBlock Text="Off unless you turn it on. For programs YUMRAM cannot identify on this PC: the program, publisher and product name go to Bing (Microsoft), then up to 4 of the most trustworthy result pages open (for example the publisher's own site) - those sites see a visit from YUMRAM. Look it up in Uninstall programs sends the name and publisher to Pollinations.ai (a free automated text service), then Wikipedia. When off, programs are still identified locally (signatures, installed-software records, services, Store packages)." Style="{StaticResource Detail}"/>
+          </StackPanel></Border>
+          <!-- 5.29.3 (D-046): the check was there before, but no page offered its switch. -->
+          <TextBlock Text="Updates for your programs and drivers" Style="{StaticResource GroupTitle}"/>
+          <Border Style="{StaticResource Group}"><StackPanel>
+            <CheckBox x:Name="UpdatesAutoCheck" Content="Look for program, driver and firmware updates automatically" Margin="0"/>
+            <TextBlock Text="On unless you turn it off. About 3 minutes after YUMRAM starts and then about every 4 hours, YUMRAM asks two parts of Windows which updates there are: Windows Package Manager (winget) and Windows Update. They contact their own servers, normally Microsoft's, and those see your internet address. YUMRAM waits with this while you play a game it has noticed. This check itself installs nothing. When off, YUMRAM asks only when you use the Updates or Health check page, or if you turned on &quot;Update automatically while I'm away&quot; on the Updates page." Style="{StaticResource Detail}"/>
           </StackPanel></Border>
           <TextBlock Text="Game results" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
@@ -405,8 +421,8 @@
               <TextBlock Text="Game tips file: off (you turned it off before)." Style="{StaticResource Detail}" VerticalAlignment="Center" Margin="0,0,10,0"/>
               <Button x:Name="PrivacyTipsTurnOn" Content="Turn on" Style="{StaticResource GhostButton}" AutomationProperties.Name="Turn the game tips file on"/>
             </WrapPanel>
-            <TextBlock Text="The VPN, speed tests, DNS test, VirusTotal look-ups and Report a problem go online only when you use them. The privacy policy lists every one, what it contacts and what is sent." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-            <TextBlock Text="Settings, logs, statistics and learned data stay in the YUMRAM folder on this PC and are never uploaded." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <TextBlock Text="The privacy policy says more about the VPN, speed tests, DNS test, VirusTotal look-ups and Report a problem." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <TextBlock Text="Settings, logs, statistics and learned data are kept in the YUMRAM folder on this PC. Of these, only what you choose to share (your game results) or put in a report yourself is sent. The VPN's settings, key and log are in C:\ProgramData\YUMRAM." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <WrapPanel Margin="0,14,0,0">
               <Button x:Name="GoUpdates" Content="Update settings" Style="{StaticResource GhostButton}" Margin="0,0,8,0"/>
               <Button x:Name="PrivacyDetails" Content="Read the privacy policy" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="https://bmjsoftware.github.io/privacy.html - opens in your browser."/>
@@ -451,7 +467,7 @@
           <TextBlock Text="When CPU care steps in" Style="{StaticResource GroupTitle}"/>
           <Border Style="{StaticResource Group}"><StackPanel>
             <Grid Style="{StaticResource Row}"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
-              <StackPanel><TextBlock Text="The whole PC is at least (%)" Style="{StaticResource RowLabel}"/><TextBlock Text="Total CPU use. Below this nothing is changed. Default 70." Style="{StaticResource RowHint}"/></StackPanel>
+              <StackPanel><TextBlock Text="The whole PC is at least (%)" Style="{StaticResource RowLabel}"/><TextBlock Text="Total CPU use from which YUMRAM steps in. Default 70. While a game is in front, it steps in at 50 at the latest." Style="{StaticResource RowHint}"/></StackPanel>
               <TextBox x:Name="CpuSystemPercent" Grid.Column="1" VerticalAlignment="Top" AutomationProperties.Name="CPU care: whole PC percent"/></Grid>
             <Grid Style="{StaticResource Row}" Margin="0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
               <StackPanel><TextBlock Text="...and one background program uses at least (%)" Style="{StaticResource RowLabel}"/><TextBlock Text="Share of all CPU cores, for 2 seconds in a row. Default 10." Style="{StaticResource RowHint}"/></StackPanel>

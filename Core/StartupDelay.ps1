@@ -220,7 +220,7 @@ function Invoke-YumStartupWatch {
             $due=$q | Where-Object { $since -ge [int]$_.Seconds } | Select-Object -First 1
             if($due){
                 $w.Queue=@($q | Where-Object { $_ -ne $due }); $w.Next=$now.ToBinary()
-                if($null -eq $w.Apps){ $w.Apps=@(); try{ $w.Apps=@(Get-YumStartupApps -SkipExtras) }catch{} }; Start-YumDelayedApp -Item $due -Apps $(if(@($w.Apps).Count){$w.Apps}else{$null})
+                if($null -eq $w.Apps){ $w.Apps=@(); try{ $w.Apps=@(Get-YumStartupApps -SkipExtras -NoAdvice) }catch{} }; Start-YumDelayedApp -Item $due -Apps $(if(@($w.Apps).Count){$w.Apps}else{$null})
             }
         }
         # 3. 5.28.4: startup impact per program, read once about 90 s after sign-in.
@@ -255,7 +255,7 @@ function Start-YumDelayedApp {
             $same=if([string]$Item.Signer){ [string]$id.Signer -eq [string]$Item.Signer }else{ [string]$id.Sha256 -eq [string]$Item.Sha256 }
             if(-not $same){ & $giveBack 'the program file is not the same one as when Start later was chosen'; return }
         }
-        $running=$false; try{ if([string]$Item.ExePath){ $running=(@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try{ [string]$_.Path -ieq [string]$Item.ExePath }catch{ $false } }).Count -gt 0) } }catch{}
+        $running=$false; try{ if([string]$Item.ExePath){ $running=(@(Get-Process -ErrorAction SilentlyContinue | Where-Object { try{ [string][YumRamProcActivity]::ImagePath($_.Id) -ieq [string]$Item.ExePath }catch{ $false } }).Count -gt 0) } }catch{}
         if($running){ return }
         $wd=$null; try{ if([IO.File]::Exists($file)){ $wd=[IO.Path]::GetDirectoryName($file) } }catch{}
         if(Test-YumIsElevated){

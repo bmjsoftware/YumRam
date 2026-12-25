@@ -252,7 +252,7 @@ function Test-YumCpuBalanceEligible {
     # Pure policy check (unit-tested). $P: Name, Id, SessionId, Priority, Path.
     param($P,[int]$ForegroundPid,[string]$ForegroundName,[int]$GamePid,$Settings)
     $n=([string]$P.Name).ToLowerInvariant()
-    if([int]$P.Id -le 4 -or [int]$P.Id -eq $PID -or [int]$P.Id -eq $ForegroundPid -or ($GamePid -gt 0 -and [int]$P.Id -eq $GamePid)){return 'protected-id'}
+    if([int]$P.Id -le 4 -or [int]$P.Id -eq $PID -or [int]$P.Id -eq $ForegroundPid -or ($GamePid -gt 0 -and [int]$P.Id -eq $GamePid) -or (Test-YumRunningGamePid -Id ([int]$P.Id))){return 'protected-id'}
     if($ForegroundName -and $n -eq $ForegroundName.ToLowerInvariant()){return 'same app as foreground'}
     if([int]$P.SessionId -eq 0){return 'service'}
     try{ $gc=$script:Yum['GameCpu']; if($null -ne $gc -and $gc.Pids.ContainsKey([int]$P.Id)){return 'per-game CPU profile'} }catch{}   # 5.28.4 (#13): the profile owns it
@@ -429,6 +429,14 @@ function Get-YumCpuBalanceHeld {
     return ,$a
 }
 
+function Get-YumCpuBusyAt {
+    # 5.29.3 (line 42): the total CPU use from which CPU care steps in. The person's setting - but while a game is in
+    # front, 50 % at the latest (5.15.2). Settings says exactly this. Tested.
+    param([double]$SystemPercent,[bool]$Gaming)
+    if($Gaming){ return [math]::Min($SystemPercent,50.0) }
+    return $SystemPercent
+}
+
 function Invoke-YumCpuBalanceTick {
     $st=Get-YumCpuBalanceState
     $cfg=Get-YumCpuBalanceSettings
@@ -466,6 +474,8 @@ function Invoke-YumCpuBalanceTick {
     try{ if([int]$script:Yum['CpuCareForegroundOverride'] -gt 0){$fgPid=[int]$script:Yum['CpuCareForegroundOverride']} }catch{}   # measurement tests only
     $gamePid=0;try{$snap=Get-YumSnapshotCopy;if($snap -and $snap.Game -and $snap.Game.Detected){$gamePid=[int]$snap.Game.ProcessId}}catch{}
     try{ if([int]$script:Yum['CpuCareGameOverride'] -gt 0){$gamePid=[int]$script:Yum['CpuCareGameOverride']} }catch{}             # measurement tests only
+    # Q-019: with "Detect games automatically" off a game is only never slowed down; $gamePid (what suits this game) stays 0.
+    $protectPid=$gamePid; if($protectPid -le 0){ try{ $protectPid=Get-YumGamePidToProtect }catch{} }
     $usage=@{};$byId=@{};$total=0.0;$newLast=@{}
     $snapAll=$null;try{$snapAll=[YumProcTree]::Snapshot()}catch{}   # 5.15: one call (~4 ms) instead of one per process
     $st['Snapshot']=$snapAll
@@ -521,7 +531,7 @@ function Invoke-YumCpuBalanceTick {
     # Focused re-test (7 passes, heavy test game vs a saturating load): in every run where CPU care did nothing
     # (game at ~8 FPS instead of 90-113), the whole PC measured 50-55 % - just under the 70 % trigger - while
     # the game was starved to 6 % CPU. YUMRAM's reading itself matched Windows' counters.
-    $busyAt=if($gamingNow){[math]::Min([double]$cfg.SystemPercent,50.0)}else{[double]$cfg.SystemPercent}
+    $busyAt=Get-YumCpuBusyAt -SystemPercent ([double]$cfg.SystemPercent) -Gaming ([bool]$gamingNow)
     $st['BusyAt']=$busyAt
 
     # 1) Restore: exited, now foreground/same app, calm, or the PC is no longer busy.
@@ -531,6 +541,7 @@ function Invoke-YumCpuBalanceTick {
         $pct=if($usage.ContainsKey($id)){[double]$usage[$id]}else{0.0}
         $r.LastPercent=$pct
         if($id -eq $fgPid -or ($fgName -and [string]$r.Name -ieq $fgName)){Restore-YumCpuBalanceProcess -Record $r -Why 'you switched to it';continue}
+        if($id -eq $protectPid -or (Test-YumRunningGamePid -Id $id)){Restore-YumCpuBalanceProcess -Record $r -Why 'it is a game';continue}   # 5.29.3 (Q-178): noticed as a game only after it was held back
         # Measured flip-flop: once room is made the hog itself keeps the PC near 50 %, so "PC calm" fired,
         # the hog was restored, took everything again and was restrained again. With room made, only the
         # hog quieting down counts as calm.
@@ -554,9 +565,9 @@ function Invoke-YumCpuBalanceTick {
         if([int]$hot[$id] -lt $cfg.HotSeconds){continue}
         $p=$byId[$id]
         $prio='';try{$prio=[string]$p.PriorityClass}catch{continue}   # access denied -> not ours to change
-        $path='';try{$path=[string]$p.Path}catch{}
+        $path='';try{$path=[string][YumRamProcActivity]::ImagePath($id)}catch{}
         $sess=0;try{$sess=[int]$p.SessionId}catch{}
-        $why=Test-YumCpuBalanceEligible -P ([pscustomobject]@{Name=$p.ProcessName;Id=$id;SessionId=$sess;Priority=$prio;Path=$path}) -ForegroundPid $fgPid -ForegroundName $fgName -GamePid $gamePid -Settings $cfg
+        $why=Test-YumCpuBalanceEligible -P ([pscustomobject]@{Name=$p.ProcessName;Id=$id;SessionId=$sess;Priority=$prio;Path=$path}) -ForegroundPid $fgPid -ForegroundName $fgName -GamePid $protectPid -Settings $cfg
         if($why){continue}
         # Children of the foreground app (e.g. a game's helper) are part of what you are using.
         if($null -eq $parents){ $parents=@{}; try{ if($null -ne $snapAll){ foreach($kv in $snapAll.GetEnumerator()){ $parents[[int]$kv.Key]=[int]$kv.Value.Parent } } else { $parents=[YumProcTree]::Parents() } }catch{} }

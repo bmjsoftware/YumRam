@@ -103,13 +103,13 @@ try{
     # An online-only file is stood in for by a local file marked Offline (the attribute cloud placeholders carry).
     $cloud=Join-Path $sh 'online-only.docx'; [IO.File]::WriteAllText($cloud,'cloud'); [IO.File]::SetAttributes($cloud,[IO.FileAttributes]::Offline)
     $r=Invoke-YumShred -Paths @((Join-Path $sh 'plain.txt'),$cloud,(Join-Path $sh 'jn'))
-    Assert-That ([int]$r.Shredded -eq 2 -and [int]$r.CloudOnly -eq 1) ('One file shredded, the link removed, one online-only file deleted: {0}' -f $r.Message)
+    Assert-That ([int]$r.Shredded -eq 1 -and [int]$r.Links -eq 1 -and [int]$r.CloudOnly -eq 1) ('One file shredded, the link removed and counted apart (5.29.3, line 241), one online-only file deleted: {0}' -f $r.Message)
     Assert-That (-not (Test-Path -LiteralPath $cloud) -and -not (Test-Path -LiteralPath (Join-Path $sh 'plain.txt')) -and -not (Test-Path -LiteralPath (Join-Path $sh 'jn'))) 'All three are gone.'
     Assert-That ((Get-Content -LiteralPath (Join-Path $sh 'target\keep.txt')) -eq 'keep me') 'The junction''s target is untouched.'
     Assert-That ([string]$r.Message -match 'Only deleted, not shredded: 1 file' -and [string]$r.Message -match 'nothing on this PC to overwrite') ('The result says the online-only file was only deleted: {0}' -f $r.Message)
     [IO.File]::WriteAllText($cloud,'cloud'); [IO.File]::SetAttributes($cloud,[IO.FileAttributes]::Offline)
     $r2=Invoke-YumShred -Paths @($cloud)
-    Assert-That (-not ([string]$r2.Message -match 'cannot be recovered') -and [int]$r2.Shredded -eq 0) ('Only online-only files: never "cannot be recovered": {0}' -f $r2.Message)
+    Assert-That (-not ([string]$r2.Message -match 'Recovery programs can') -and [int]$r2.Shredded -eq 0) ('Only online-only files: never "cannot be recovered": {0}' -f $r2.Message)
 
     # ---- 5. Texts and the Uninstaller link ----
     $dc=@($real | Where-Object { $_.Key -eq 'Delivery' })[0]

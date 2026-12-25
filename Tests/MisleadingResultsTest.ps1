@@ -25,9 +25,9 @@ function Read-YumSource([string]$File){ return [IO.File]::ReadAllText((Join-Path
 $safe='Your own files are never in these folders'
 foreach($k in 'PreviousWindows','DiskCheck','DriverSetup'){ $u=Get-YumCleanupUndoText -Key $k; Assert-That ($u -notmatch $safe -and $u -match '^No\.|^No,') ("{0}: says it cannot be undone and does not promise your files are never there: {1}" -f $k,$u) }; Pass
 Assert-That ((Get-YumCleanupUndoText -Key 'PreviousWindows') -match 'go back' -and (Get-YumCleanupUndoText -Key 'DiskCheck') -match 'your own files' -and (Get-YumCleanupUndoText -Key 'DriverSetup') -match 'C:\\AMD') 'Each says why in plain words.'; Pass
-Assert-That ((Get-YumCleanupUndoText -Key 'OldInstallers') -match 'Recycle Bin' -and (Get-YumCleanupUndoText -Key 'Recycle') -match 'permanent' -and (Get-YumCleanupUndoText -Key 'UserTemp') -match $safe) 'Installers can be put back; the Recycle Bin is permanent; temp files keep the old promise.'; Pass
+Assert-That ((Get-YumCleanupUndoText -Key 'OldInstallers') -match 'Recycle Bin' -and (Get-YumCleanupUndoText -Key 'Recycle') -match 'permanent' -and (Get-YumCleanupUndoText -Key 'Browser') -match '^No, removing them is permanent') 'Installers can be put back; the Recycle Bin and a cache are gone for good.'; Pass
 $cats=@(Get-YumDiskJunkCategories)
-foreach($c in $cats){ $u=Get-YumCleanupUndoText -Key ([string]$c.Key); if([string]$c.Effect -match '(?i)open the folder first|Open folder first|go back to the previous Windows'){ Assert-That ($u -notmatch $safe) ('{0} may hold your files - no "never in these folders": {1}' -f $c.Key,$u) } }; Pass
+foreach($c in $cats){ $u=Get-YumCleanupUndoText -Key ([string]$c.Key); Assert-That ($u -notmatch $safe -and $u -notmatch 'Nothing to undo') ('{0}: no "never in these folders": {1}' -f $c.Key,$u) }; Pass
 Assert-That ((Read-YumSource 'UI\DiskCleanupPage.ps1') -match 'ExplainUndo\.Text=Get-YumCleanupUndoText') 'The page uses the per-category text.'; Pass
 
 # --- A failed read is never "nothing found"
@@ -74,8 +74,8 @@ $m1=Get-YumDefenderUndoMessage -Back 0 -Left @($lf) -Tamper $true
 $m2=Get-YumDefenderUndoMessage -Back 1 -Left @($lf[0]) -Tamper $false
 $m3=Get-YumDefenderUndoMessage -Back 0 -Left @($ue) -Readable $false
 Assert-That ($m0 -match 'back to the settings') 'Undo worked: says so.'; Pass
-Assert-That ($m1 -match '^Windows blocked the change \(PUA, WMI\): Tamper Protection is on' -and $m1 -match 'stay on, which is safe' -and $m1 -match 'Protection history, select that block and choose Allow \(or Restore' -and $m1 -match 'no Allow button for blocks by this rule\.' -and $m1 -notmatch 'blocked website') ('Tamper Protection refused: says Windows blocked it, why, and what to do: '+$m1); Pass
-Assert-That ($m2 -match '^Undo: 1 put back, but Windows blocked the change for 1 \(PUA\): a policy .* keeps it as it is\. It stays on, which is safe\.' -and $m1 -match 'keeps them as they are\. They stay on') ('Partly refused by a policy: '+$m2); Pass
+Assert-That ($m1 -match '^Windows blocked the change \(PUA, WMI\): Tamper Protection is on' -and $m1 -match 'They stay on\.' -and $m1 -notmatch 'which is safe' -and $m1 -match 'Protection history, select that block and choose Allow \(or Restore' -and $m1 -match 'no Allow button for blocks by this rule\.' -and $m1 -notmatch 'blocked website') ('Tamper Protection refused: says Windows blocked it, why, and what to do: '+$m1); Pass
+Assert-That ($m2 -match '^Undo: 1 put back, but Windows blocked the change for 1 \(PUA\): a policy .* keeps it as it is\. It stays on\.' -and $m1 -match 'keeps them as they are\. They stay on') ('Partly refused by a policy: '+$m2); Pass
 Assert-That ($m3 -match 'could not be confirmed' -and $m3 -match 'Nothing was forgotten') 'Unreadable: not confirmed, nothing forgotten.'; Pass
 $m4=Get-YumDefenderUndoMessage -Back 1 -Left @([pscustomobject]@{Key='asr-old';Value=0;Name='Old rule'}) -Tamper $true -Status $stBack
 $m5=Get-YumDefenderUndoMessage -Back 0 -Left @($lf[0],[pscustomobject]@{Key='asr-old';Value=0;Name='Old rule'}) -Tamper $true -Status $stKept

@@ -73,7 +73,12 @@ try{
     Assert-That ($r.Count -eq 1) ('The Security page lists it ({0}).' -f (($rows | ForEach-Object { $_.Name }) -join '; '))
     $rt=([string]$r[0].Text+' | '+[string]$r[0].ActionText)   # fields, not Out-String (it wraps at the console width)
     Assert-That ($rt -match 'New file' -and $rt -match 'before it was opened' -and $rt -match 'Quarantine the file') ('The line says it is a new file, not a running program: {0}' -f $rt)
-    Assert-That ([string](@($rows | Where-Object { $_.Name -eq 'YUMRAM Guard' })[0].Text) -match 'new files are checked as they arrive') 'The Guard line says new files are checked.'
+    # 5.29.3 (Q-022): the line goes by what really runs. This test calls only the file check, so the Guard's own turn (LastGuardTick) is set here.
+    $guardLine={ [string](@(ConvertTo-YumGuardRows | Where-Object { $_.Name -eq 'YUMRAM Guard' })[0].Text) }
+    $script:Yum.LastGuardTick=[datetime]::MinValue
+    Assert-That ((& $guardLine) -notmatch 'new files are checked as they arrive') 'No Guard turn yet: the line does not claim that new files are checked.'
+    $script:Yum.LastGuardTick=Get-Date
+    Assert-That ((& $guardLine) -match 'new files are checked as they arrive') ('The Guard line says new files are checked: {0}' -f (& $guardLine))
     # The same file deleted: its alert goes by itself on the next Guard tick.
     Remove-Item -LiteralPath $bad2 -Force
     $script:Yum.GuardKnown=@{1=$true}; $script:Yum.LastGuardTick=[datetime]::MinValue; Invoke-YumGuardTick

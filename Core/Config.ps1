@@ -99,6 +99,8 @@ function New-YumRamRuntime {
         GameWasRunning = $false
         GameSession = $null          # 5.27.5: the running game's session (Core\Games.ps1)
         GameSessionLast = $null
+        GameSessionLock = New-Object object   # Q-019: game-sessions.json is written by the controller and deleted by the window
+        GameSessionsDeleted = 0
         GamePriorityBlocked = [hashtable]::Synchronized(@{})   # games whose anti-cheat refuses a priority change
         DeviceKind = ''
         # 5.27.5: YUMRAM Guard (Core\Guard.ps1) - written by the controller worker, read by the window.
@@ -256,11 +258,41 @@ function Merge-YumHashtable {
     }
 }
 
+function Start-YumRecycleBatch {
+    # 5.29.3 (Q-051): one removal of several items. Windows keeps a Recycle Bin only up to its size and then deletes the oldest
+    # things in it for good - with many items at once that is what was moved a moment ago. From here on Get-YumRecycleBinRoom
+    # counts what this removal already moved, per drive, and says no when the next item would not fit together with it.
+    $script:YumRecycleBatch=@{}
+}
+
+function Get-YumRecycleBinNote {
+    # What to tell the person before several items go to the Recycle Bin: '' when they fit next to what is in it. -Items: Path, Size.
+    param([object[]]$Items)
+    $sum=@{}
+    foreach($i in @($Items | Where-Object { $null -ne $_ })){ $r=''; try{ $r=[IO.Path]::GetPathRoot([IO.Path]::GetFullPath([string]$i.Path)) }catch{}; if($r){ $sum[$r]=[double]$(if($sum.ContainsKey($r)){$sum[$r]}else{0})+[double]$i.Size } }
+    $out=@()
+    foreach($r in @($sum.Keys | Sort-Object)){
+        $room=Get-YumRecycleBinRoom -Path $r -Bytes 0
+        if(-not $room.Fits -or [double]$room.CapBytes -le 0){ continue }   # no Recycle Bin here: each item is left alone and says so
+        $cap=[double]$room.CapBytes; $d=$r.TrimEnd('\')
+        if($sum[$r] -gt $cap*0.95){ $out+=('The Recycle Bin of {0} holds {1}, so YUMRAM moves only as much as fits and leaves the rest where it is.' -f $d,(Format-YumBytes $cap)) }
+        $used=Get-YumRecycleBinUsed -Path $r
+        if($used -gt 0 -and ($used+[Math]::Min($sum[$r],$cap)) -gt $cap*0.95){ $out+=('The Recycle Bin of {0} already has {1} in it. To make room, Windows deletes the oldest things in it for good. If you may still need something from there, press Cancel and look first.' -f $d,(Format-YumBytes $used)) }
+    }
+    return ($out -join "`r`n`r`n")
+}
+
+function Get-YumRecycleBinUsed {
+    # How much of yours is in the Recycle Bin of this path's drive, from Windows' own records. 0 when unknown.
+    param([string]$Path)
+    try{ Initialize-YumRecycleType; return [double][YumRecycle]::Used($Path) }catch{ return 0.0 }
+}
+
 function Get-YumRecycleBinRoom {
     # 5.28.5: can Path (Bytes, or measured) really go to the Recycle Bin? Windows deletes for good - silently, with the
     # "only error dialogs" option YUMRAM uses - what is too big for the bin, or on a drive without one, or when the bin
     # is set to "don't move files to the Recycle Bin". Callers then refuse instead of calling that "moved to the
-    # Recycle Bin". Here (Config.ps1) because every background job loads this file. Returns @{Fits;Why}.
+    # Recycle Bin". Here (Config.ps1) because every background job loads this file. Returns @{Fits;Why;Bytes;CapBytes}.
     param([string]$Path,[long]$Bytes=-1)
     try{
         $full=[IO.Path]::GetFullPath($Path); $root=[IO.Path]::GetPathRoot($full)
@@ -298,10 +330,13 @@ function Get-YumRecycleBinRoom {
                 }
             }
         }
-        if([double]$Bytes -gt $bin.CapBytes){ return [pscustomobject]@{Fits=$false;Why=('it is too big for the Recycle Bin ({0:N1} GB)' -f ($Bytes/1GB))} }
-        return [pscustomobject]@{Fits=$true;Why=''}
+        if([double]$Bytes -gt $bin.CapBytes){ return [pscustomobject]@{Fits=$false;Why=('it is too big for the Recycle Bin ({0:N1} GB)' -f ($Bytes/1GB));Bytes=[double]$Bytes;CapBytes=[double]$bin.CapBytes} }
+        # 5.29.3 (Q-051): together with what this removal already moved (5 % kept free for how Windows rounds sizes up).
+        $batch=Get-Variable -Name YumRecycleBatch -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        if($null -ne $batch -and $batch.ContainsKey($letter) -and ([double]$batch[$letter]+[double]$Bytes) -gt $bin.CapBytes*0.95){ return [pscustomobject]@{Fits=$false;Why='the Recycle Bin is full with what was just moved';Bytes=[double]$Bytes;CapBytes=[double]$bin.CapBytes} }
+        return [pscustomobject]@{Fits=$true;Why='';Bytes=[double]$Bytes;CapBytes=[double]$bin.CapBytes}
     }catch{
-        return [pscustomobject]@{Fits=$true;Why=''}   # could not tell: same as before 5.28.5
+        return [pscustomobject]@{Fits=$true;Why='';Bytes=0.0;CapBytes=0.0}   # could not tell: same as before 5.28.5
     }
 }
 
@@ -359,6 +394,15 @@ public static class YumRecycle {
         try { string root = Path.GetPathRoot(Path.GetFullPath(path)); if (root == null || root.Length < 2 || root[1] != ':') return false;
               var sb = new System.Text.StringBuilder(1024); if (QueryDosDeviceW(root.Substring(0, 2), sb, sb.Capacity) == 0) return false;
               return sb.ToString().StartsWith(@"\??\"); } catch { return false; }
+    }
+    // 5.29.3 (Q-051): the sizes in the records of what is in your Recycle Bin on that drive.
+    public static long Used(string anyPathOnDrive) {
+        long sum = 0;
+        var d = new DirectoryInfo(BinDir(Path.GetPathRoot(Path.GetFullPath(anyPathOnDrive)))); if (!d.Exists) return 0;
+        foreach (var f in d.GetFiles("$I*")) {
+            try { using (var s = f.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { var b = new byte[16]; if (s.Read(b, 0, 16) == 16) { long n = BitConverter.ToInt64(b, 8); if (n > 0) sum += n; } } } catch { }
+        }
+        return sum;
     }
     static string BinDir(string root) { return Path.Combine(root, "$Recycle.Bin", WindowsIdentity.GetCurrent().User.Value); }
     public static string OriginalPath(string iFile) {
@@ -456,6 +500,8 @@ function Move-YumToRecycleBin {
         }
         throw $why
     }
+    $batch=Get-Variable -Name YumRecycleBatch -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if($null -ne $batch){ $l=$full.Substring(0,2).ToUpperInvariant(); $batch[$l]=[double]$(if($batch.ContainsKey($l)){$batch[$l]}else{0})+[double]$room.Bytes }
     return [bool]([YumRecycle]::InBin($full,$since))
 }
 
@@ -578,11 +624,13 @@ function Initialize-YumConfig {
 
     $defaults = New-YumConfigFromDefaults
     $loaded = $false
+    $savedVersion = ''   # 5.29.3 (Q-039): the version that wrote config.json; the defaults always hold this version's number
     $savedGoal = $false; $savedGoalValue = $null; $savedAuto = $false; $savedAutoValue = $null
     if (Test-Path -LiteralPath $script:Yum.ConfigFile) {
         try {
             $current = ConvertTo-YumHashtable ((Get-Content -LiteralPath $script:Yum.ConfigFile -Raw) | ConvertFrom-Json)
             if ($null -eq $current -or -not ($current -is [System.Collections.IDictionary])) { throw 'config.json does not hold settings' }
+            if ($current.Contains('Version')) { $savedVersion = [string]$current['Version'] }
             $savedGoal = $current.Contains('MinimumAvailableGB')   # 5.28.9 (G1): before a bad value is dropped below
             if ($savedGoal) { $savedGoalValue = $current['MinimumAvailableGB'] }
             $savedAuto = $current.Contains('MemoryGoalAuto'); if ($savedAuto) { $savedAutoValue = $current['MemoryGoalAuto'] }
@@ -620,12 +668,15 @@ function Initialize-YumConfig {
     }
     # 5.28.6 (GitHub #39): a notice an earlier start of YUMRAM kept for this one.
     if (-not [string]$script:Yum['ConfigResetNotice']) {
-        try { $nf = Get-YumConfigResetNoticePath; if ([IO.File]::Exists($nf)) { $t = ([IO.File]::ReadAllText($nf)).Trim(); if ($t) { $script:Yum['ConfigResetNotice'] = $(if ($t.Length -gt 400) { $t.Substring(0, 400) } else { $t }) } } } catch { }
+        try { $nf = Get-YumConfigResetNoticePath; if ([IO.File]::Exists($nf)) { $t = ([IO.File]::ReadAllText($nf)).Trim(); if ($t) { $script:Yum['StartNote'] = $t
+                # 5.29.3 (D-065): the updater's "didn't finish" is for versions before 5.29.3. This one says it itself, with both versions (Invoke-YumUnfinishedUpdateWatch).
+                $own = $t.StartsWith("The last update didn't finish.") -and [IO.File]::Exists((Join-Path ([string]$script:Yum.ConfigDirectory) 'update-attempts.json'))
+                if (-not $own) { $script:Yum['ConfigResetNotice'] = $(if ($t.Length -gt 400) { $t.Substring(0, 400) } else { $t }) } } } } catch { }
     }
     $script:Yum.Config = $defaults
     # 5.16.1 repair: name lists must hold names. A list once saved as {} was shown in Settings as
     # 'system.collections.specialized.ordereddictionary' and saved back as an entry. Objects and such type names are dropped.
-    foreach($lk in 'CpuBalanceExclusions','ProtectedProcesses','KnownGames','OptionalBackgroundProcesses'){
+    foreach($lk in 'CpuBalanceExclusions','ProtectedProcesses','KnownGames','OptionalBackgroundProcesses','NotGames'){
         if(-not $script:Yum.Config.Contains($lk)){continue}
         $lv=$script:Yum.Config[$lk]
         $bad=($lv -is [System.Collections.IDictionary]) -or (@(@($lv) | Where-Object { -not ($_ -is [string]) -or [string]$_ -match '^(?i)system\.(collections|management)\.' }).Count -gt 0)
@@ -652,8 +703,11 @@ function Initialize-YumConfig {
     # 5.3.1 migration: raise values that are still at the old (too timid) defaults. Anything the
     # user changed away from the old default is left alone.
     # Each entry: @(new value, old default, older default...). 5.4 raised the per-pass defaults again.
+    # 5.29.3 (Q-039): only for settings written by a version before 5.16, the first with all of these values. It ran at every
+    # start, so someone who picked 30 seconds between cleanups, or 3 programs per round, got 15 and 10 back the next time.
     $oldDefaults=@{AutoMemoryAreaAssistSeconds=@(600,45);SafeProcessesPerPass=@(6,2,3);BalancedProcessesPerPass=@(10,3,5);AggressiveProcessesPerPass=@(16,5,8);MinimumCleanIntervalSeconds=@(15,30);ReclaimMaxProcessActions=@(8,3);GPUIntervalSeconds=@(5.0,3.0);ResearchInterItemDelayMs=@(50,250)}
-    foreach($k in $oldDefaults.Keys){
+    $fromOld=$loaded; try{ if($savedVersion -and [version]($savedVersion -replace '-r\d+$','') -ge [version]'5.16'){ $fromOld=$false } }catch{}
+    foreach($k in @($oldDefaults.Keys | Where-Object { $fromOld })){
         try{
             if(-not $script:Yum.Config.Contains($k)){continue}
             $entry=@($oldDefaults[$k]);$current=[double]$script:Yum.Config[$k]
@@ -686,6 +740,7 @@ function Initialize-YumConfig {
     # 5.28.9 (owner, CEO), once: the two game-sharing switches became one (Convert-YumShareSwitches).
     Convert-YumShareSwitches -Config $script:Yum.Config
     Import-YumInstallChoices
+    Set-YumOnlineLookupsCheck -Config $script:Yum.Config -Existing $loaded
     $versionPath=Join-Path $script:Yum.Root 'VERSION'
     $runtimeVersion=''
     if(Test-Path -LiteralPath $versionPath){try{$candidateVersion=(Get-Content -LiteralPath $versionPath -Raw -ErrorAction Stop).Trim();if($candidateVersion -match '^\d+\.\d+\.\d+(-r\d{1,4})?$'){$runtimeVersion=$candidateVersion}}catch{}}
@@ -704,6 +759,16 @@ function Initialize-YumConfig {
     if ([string]::IsNullOrWhiteSpace($dbName)) { $dbName = 'intelligence-db.json' }
     $script:Yum.IntelligenceDbFile = Join-Path $script:Yum.ConfigDirectory $dbName
     [void](Save-YumConfig)
+}
+
+function Set-YumOnlineLookupsCheck {
+    # 5.29.3 (Q-038, CEO), once per config: Reset in Settings could turn "Look up unknown programs online" on without a word, so
+    # a saved "on" may not be the person's choice. It goes off, and YUMRAM asks once (Request-YumOnlineLookupsAnswer,
+    # UI\CommunityDialog.ps1); nothing is looked up before the answer. A new install keeps what was ticked in setup.
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config,[bool]$Existing)
+    if($Config.Contains('OnlineLookupsCheck5293')){ return }
+    $Config['OnlineLookupsCheck5293']=$true
+    if($Existing -and [bool]$Config['EnableOnlineResearch']){ $Config['EnableOnlineResearch']=$false; $Config['OnlineLookupsAsk']=$true }
 }
 
 function Convert-YumShareSwitches {

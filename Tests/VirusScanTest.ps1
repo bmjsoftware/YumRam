@@ -72,11 +72,18 @@ try{
     $script:Yum.Pages=@{}
     $old=Join-Path $watch 'already-here.bin'; [IO.File]::WriteAllBytes($old,$bytes)   # was there before: not scanned
     $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground
+    $firstOp=$(if($null -eq $script:Yum.ClamBg.Ps){'none'}else{[string]$script:Yum.ClamBg.Op})   # what the first look started, if anything
+    # One thing per look: a look that started a job of its own (after the scan above: the once-per-version check of the last scan's
+    # finds) is followed by looks that only wait for it, and the one that collects it does nothing else. The app's timer goes on
+    # looking every 10 seconds; the same here, so that the new file below meets a look that is free.
+    $looks=0; while($null -ne $script:Yum.ClamBg.Ps -and $looks -lt 300){ Start-Sleep -Milliseconds 200; $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground; $looks++ }
+    Assert-That ($null -eq $script:Yum.ClamBg.Ps) ('The job the first look started ({0}) is collected within a minute.' -f $firstOp)
+    if($firstOp -eq 'recheck'){ Assert-That ([string]$script:Yum.Config['OwnScanRecheckedVersion'] -eq [string]$script:Yum.Config['Version']) 'The last scan''s finds are checked again once per version, and that is noted.' }
     $script:Yum.ClamBg.Since=(Get-Date).AddSeconds(-1); (Get-Item $old).LastWriteTime=(Get-Date).AddMinutes(-5)
     Start-Sleep -Milliseconds 1200
     $newbad=Join-Path $watch 'new-download.bin'; [IO.File]::WriteAllBytes($newbad,$bytes)
     $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground
-    Assert-That ($script:Yum.ClamBg.Pending.Count -eq 1 -and $null -eq $script:Yum.ClamBg.Ps) 'A new file waits until it stops changing.'
+    Assert-That ($script:Yum.ClamBg.Pending.Count -eq 1 -and $null -eq $script:Yum.ClamBg.Ps) ('A new file waits until it stops changing. Waiting: {0}; job running: {1}. quiet={2} first={3} watch={4} rt={5} dir={6} newer={7} seen={8}' -f $script:Yum.ClamBg.Pending.Count,$(if($null -eq $script:Yum.ClamBg.Ps){'none'}else{[string]$script:Yum.ClamBg.Op}),$(try{[bool](Test-YumGameQuiet)}catch{'error: '+$_.Exception.Message}),$firstOp,($script:Yum.Config['ClamWatchDownloads'] -eq $true),($script:Yum.Config['GuardEnabled'] -ne $false -and $script:Yum.Config['GuardFiles'] -ne $false),[IO.Directory]::Exists($watch),@(Get-ChildItem -LiteralPath $watch -File | Where-Object { $_.LastWriteTime -ge $script:Yum.ClamBg.Since }).Count,$script:Yum.ClamBg.Seen.Count)
     foreach($k in @($script:Yum.ClamBg.Pending.Keys)){ $script:Yum.ClamBg.Pending[$k].At=(Get-Date).AddSeconds(-10) }
     $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground
     # 5.27.9: another antivirus (GitHub's runner has Defender) can touch a brand-new file, which changes its time stamp -

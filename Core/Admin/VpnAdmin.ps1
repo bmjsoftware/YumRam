@@ -464,15 +464,31 @@ function Invoke-VpnUnblock {
     # before 5.28.9 does not know the command (exit 2) and left no persistent filters: nothing to do. '' = done.
     param([string]$N)
     if(-not (Test-VpnTunnelName $N)){ return 'The tunnel name has characters Windows does not allow.' }
-    $exe=Join-Path $script:VpnRoot 'YumTunnel.exe'
-    if(-not [IO.File]::Exists($exe)){ return '' }
-    $pr=Get-VpnFolderProblem -Path $script:VpnRoot
-    if(-not $pr -and (Test-VpnReparse $exe)){ $pr='YumTunnel.exe is a link.' }
-    if(-not $pr){ $pr=Get-VpnItemProblem -Path $exe -IsDir $false }
-    if($pr){ return ('The VPN''s internet block was not removed, because YUMRAM''s VPN folder is not safe: {0}' -f $pr) }
-    $r=Invoke-VpnTool -File $exe -Arguments ('--unblock {0}' -f $N) -TimeoutSeconds 60
-    if($r.Code -eq 0 -or $r.Code -eq 2){ return '' }
-    return ('The VPN''s internet block could not be removed: {0}' -f ([string]$r.Output).Trim())
+    # 5.29.3 (Q-048, QA): with the engine gone (deleted, or taken away by a virus scanner) this said "done", the marker went,
+    # and the PC stayed without internet. Now YumUnblock.exe, a copy of the same engine, does it, or a fresh copy of the
+    # engine this YUMRAM ships (-EngineFile, checked by its SHA-256). While the marker is there, only a real "done" counts.
+    $marker=Join-Path $script:VpnStatus ($N+'.session')
+    $exes=@('YumTunnel.exe','YumUnblock.exe' | ForEach-Object { Join-Path $script:VpnRoot $_ } | Where-Object { [IO.File]::Exists($_) }); $made=''
+    try{
+        if(-not $exes.Count){
+            if(-not [IO.File]::Exists($marker)){ return '' }
+            Protect-VpnFolder -Path $script:VpnRoot
+            $made=Join-Path $script:VpnRoot ('YumTunnel-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
+            Copy-VpnEngineChecked -Source $EngineFile -Hash $EngineHash -To $made; $exes=@($made)
+        }
+        $pr=Get-VpnFolderProblem -Path $script:VpnRoot
+        if($pr){ return ('The VPN''s internet block was not removed, because YUMRAM''s VPN folder is not safe: {0}' -f $pr) }
+        $why=''
+        foreach($exe in $exes){
+            $pr=$(if(Test-VpnReparse $exe){ [IO.Path]::GetFileName($exe)+' is a link.' }else{ Get-VpnItemProblem -Path $exe -IsDir $false })
+            if($pr){ $why=('The VPN''s internet block was not removed, because YUMRAM''s VPN folder is not safe: {0}' -f $pr); continue }
+            $r=Invoke-VpnTool -File $exe -Arguments ('--unblock {0}' -f $N) -TimeoutSeconds 60
+            if($r.Code -eq 0 -or ($r.Code -eq 2 -and -not [IO.File]::Exists($marker))){ return '' }
+            $why=('The VPN''s internet block could not be removed: {0}' -f $(if($r.Code -eq 2){'this VPN engine is too old for it.'}else{([string]$r.Output).Trim()}))
+        }
+        return $why
+    }catch{ return ('The VPN''s internet block could not be removed: {0}' -f $_.Exception.Message) }
+    finally{ if($made -and [IO.File]::Exists($made)){ try{ [IO.File]::Delete($made) }catch{} } }
 }
 
 function Get-VpnBootId {
@@ -557,6 +573,29 @@ function Set-VpnServiceSid {
     param([string]$Service)
     $r=Invoke-VpnSc ('sidtype "{0}" unrestricted' -f $Service)
     if($r.Code -ne 0){ throw ('Windows did not give the tunnel service its own identity: {0}' -f $r.Output.Trim()) }
+}
+
+function Remove-VpnLeftBlock {
+    # 5.29.3 (Q-048, QA): an internet block whose tunnel, engine and marker are gone (YUMRAM was uninstalled with the VPN on).
+    # Nothing names it any more, so "--unblock <name>" can't be used. YumTunnelUnblock can: it removes the block of every YUMRAM
+    # tunnel that isn't on this PC or is stopped. It is installed from the checked engine, run once and taken away again when
+    # it wasn't there before. YUMRAM asks Windows afterwards whether the block is really gone.
+    $svc='YumTunnelUnblock'; $had=[bool](Get-Service -Name $svc -ErrorAction SilentlyContinue)
+    if(@(Get-Service -Name 'YumTunnel$*' -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -ne 'Stopped' }).Count){ throw 'A YUMRAM VPN is running. Use Turn VPN off or Disconnect on the VPN page.' }
+    Protect-VpnFolder -Path $script:VpnRoot
+    try{
+        Install-VpnUnblockService -Source $EngineFile -Hash $EngineHash
+        $r=Invoke-VpnSc ('start "{0}"' -f $svc)
+        if($r.Code -ne 0){ throw ('Windows did not start the VPN unblock service: {0}' -f ([string]$r.Output).Trim()) }
+        for($i=0;$i -lt 240;$i++){ if([string](Get-Service -Name $svc).Status -eq 'Stopped'){ break }; Start-Sleep -Milliseconds 250 }
+        if([string](Get-Service -Name $svc).Status -ne 'Stopped'){ throw 'Removing the VPN''s internet block took too long.' }
+    }finally{
+        if(-not $had){
+            [void](Invoke-VpnSc ('delete "{0}"' -f $svc))
+            $exe=Join-Path $script:VpnRoot 'YumUnblock.exe'
+            for($i=0;$i -lt 20 -and [IO.File]::Exists($exe);$i++){ try{ [IO.File]::Delete($exe) }catch{ Start-Sleep -Milliseconds 250 } }
+        }
+    }
 }
 
 function Register-VpnBootCleanup {
@@ -898,6 +937,8 @@ if($Action){
                 $text=$null
             }
             'Remove' { $err+=@(Remove-VpnTunnel) }
+            # 5.29.3 (Q-048): a block without a tunnel (see Remove-VpnLeftBlock).
+            'RemoveLeftBlock' { Remove-VpnLeftBlock; $state='Done' }
             # 5.28.8: a tunnel added with an older YumTunnel.exe gets the one this YUMRAM ships (hash-checked; running
             # tunnels are stopped and started again by Install-VpnEngine). Nothing else changes.
             'UpdateEngine' {

@@ -23,7 +23,7 @@ try{
     # ---- 1. Policies and the trim planner
     $q=Get-YumReclaimPolicy -Mode Quick; $d=Get-YumReclaimPolicy -Mode Deep; $g=Get-YumReclaimPolicy -Mode GamePrep
     Assert-That ([double]$d.CpuPct -le [double]$q.CpuPct -and [double]$g.CpuPct -le [double]$q.CpuPct) 'Deep and Game preparation are never looser about busy programs than Free RAM.'
-    Assert-That ([bool]$g.StrictUnknown -and -not [bool]$q.StrictUnknown -and -not [bool]$g.FullEmpty) 'Game preparation protects unknown programs and never empties a whole working set.'
+    Assert-That (-not [bool]$g.FullEmpty) 'Game preparation never empties a whole working set.'   # programs it can't look at: PromiseTrimTest, for every kind
     Assert-That (-not [bool]$d.FullEmpty) 'Emptying a whole working set is off unless ReclaimAllowFullEmpty is turned on.'
     Assert-That (@($g.Keep) -contains 'discord' -and @($g.Keep) -contains 'steamwebhelper' -and @($q.Keep) -contains 'obs64' -and -not (@($q.Keep) -contains 'discord')) 'Overlays kept everywhere; voice chat and launchers kept for games.'
     Assert-That ((Get-YumReclaimTrimBytes -WorkingSetBytes 1GB -Policy $q) -eq 256MB) 'Free RAM: a quarter.'
@@ -51,7 +51,7 @@ try{
         (Add-Sim 109 'mylauncher' @(@(5,1000,100),@(5,1000,100)))
     )
     $script:SimCands=$c
-    $script:YumReclaimApi.Candidates={ param($TopN,$ForegroundPid,$GamePid,$MinimumWorkingSetMB,$StrictUnknown) $script:LastStrict=[bool]$StrictUnknown; $script:SimCands }
+    $script:YumReclaimApi.Candidates={ param($TopN,$ForegroundPid,$GamePid,$MinimumWorkingSetMB) $script:SimCands }
     $script:YumReclaimApi.Sample={ param([int]$Id) $n=[int]$script:SimCalls[$Id]; $script:SimCalls[$Id]=$n+1; $a=@($script:Sim[$Id]); if($n -lt $a.Count){ $v=$a[$n] }else{ $v=$a[-1] }; if($null -eq $v){ return $null }; return [long[]]@($v) }
     $script:YumReclaimApi.ImagePath={ param([int]$Id) $p=@($script:SimPath[$Id]); $k=[math]::Min($p.Count-1,[math]::Max(0,[int]$script:SimCalls[$Id]-2)); [string]$p[$k] }
     $script:YumReclaimApi.Open={ param([int]$Id) Get-Process -Id $ping.Id }
@@ -62,7 +62,6 @@ try{
     $script:FakeSnap=[pscustomobject]@{ForegroundProcessId=0;Game=[pscustomobject]@{Detected=$true;ProcessId=108;ProcessName='thegame'}}
     $r=Invoke-YumReclaimProcessPass -Mode GamePrep -ProtectNames @('mylauncher.exe')
     $why=@{}; foreach($row in $r.Rows){ $why[[string]$row.Process]=('{0}: {1}' -f $row.Result,$row.Reason) }
-    Assert-That ($script:LastStrict) 'Game preparation asks the candidate search to leave unknown programs alone.'
     Assert-That ($script:Trims.Count -eq 1 -and $why['PING'] -like 'Completed*') ('Only the idle program is trimmed: '+(($why.GetEnumerator() | ForEach-Object { $_.Key+' = '+$_.Value }) -join ' | '))
     Assert-That ($why['busycpu'] -like 'Skipped: Busy right now*') ('Busy CPU: '+$why['busycpu'])
     Assert-That ($why['busydisk'] -like 'Skipped: Reading or writing*') ('Busy disk: '+$why['busydisk'])
@@ -72,6 +71,13 @@ try{
     Assert-That ($why['obs64'] -like 'Skipped: Kept ready*' -and $why['mylauncher'] -like 'Skipped: Kept ready*') 'Overlay and the named launcher kept.'
     Assert-That ($why['thegame'] -like 'Skipped: In use or protected*') ('The running game is never trimmed: '+$why['thegame'])
     Assert-That ([int64]$script:Trims[0] -le 1GB -and [int64]$script:Trims[0] -gt 0) 'A bounded partial trim was asked.'
+    # Free RAM now looks at the window in front once more right before each program: someone may have switched to it meanwhile.
+    foreach($k in @($script:SimCalls.Keys)){ $script:SimCalls[$k]=0 }; $script:Trims.Clear(); $front=(Get-Command Get-YumForegroundProcessId).ScriptBlock
+    function Get-YumForegroundProcessId { 101 }
+    $r=Invoke-YumReclaimProcessPass -Mode Quick; $row=@($r.Rows | Where-Object { [string]$_.Process -eq 'idleapp' })
+    $row=@($r.Rows | Where-Object { [int]$_.PID -eq 101 })   # by its number: the stand-in for "Open" gives every trimmed one the same name
+    Assert-That ($row.Count -eq 1 -and [string]$row[0].Result -eq 'Skipped' -and [string]$row[0].Reason -like 'In use or protected*') ('The program that came to the front meanwhile is left alone: {0}' -f (@($r.Rows | ForEach-Object { '{0} {1}: {2}, {3}' -f $_.PID,$_.Process,$_.Result,$_.Reason }) -join ' | '))
+    Set-Item function:Get-YumForegroundProcessId -Value $front
     # Deep: the same busy checks (no bypass any more), and the time budget / action limit.
     foreach($k in @($script:SimCalls.Keys)){ $script:SimCalls[$k]=0 }; $script:Trims.Clear(); $script:FakeSnap=$null
     $r=Invoke-YumReclaimProcessPass -Mode Deep

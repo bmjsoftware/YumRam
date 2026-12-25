@@ -374,7 +374,7 @@ function Register-YumUpdaterFailure {
         $why=$(if($Message -match '^Windows security'){ 'Windows security stopped its updater before it could start' }else{ 'its updater stopped before it could install the update' })
         try{
             $n=2; $a=Get-YumUpdateAttempts; if($a -and [string]$a.Version -eq [string]$ver -and $a.PSObject.Properties['Count']){ $n=[math]::Max(2,[int]$a.Count) }
-            ([pscustomobject]@{Version=[string]$ver;Count=$n;Last=(Get-Date).ToString('o');Reason=$why} | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
+            ([pscustomobject]@{Version=[string]$ver;Count=$n;Last=(Get-Date).ToString('o');Reason=$why;Told=$true} | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
         }catch{}
     }
     try{ $script:Yum['UpdateInstallNow']=$false; $script:Yum['UpdateStaged']='' }catch{}
@@ -537,6 +537,13 @@ function Get-YumRollbackVersion {
         return [string]$v
     }catch{ return '' }
 }
+function Get-YumRollbackQuestion {
+    # What "Go back to version ..." asks first. Up to 5.29.2 it also says what the older version does (QA's words, version 2; D-051).
+    param([Parameter(Mandatory)][string]$Version)
+    $c=Compare-YumVersion -A $Version -B '5.29.2'; $old=''
+    if($null -eq $c -or $c -le 0){ $old=("`n`nYUMRAM {0} can delete some of your own files when it cleans up. Switch off ""Automatic weekly clean"" before you go back, and don't press ""Clean selected"" there. It also has other problems that are fixed in the version you have now." -f $Version) }
+    return (("Go back to YUMRAM {0}?" -f $Version)+$old+("`n`nYUMRAM closes and opens again as version {0} in a few seconds. Your settings and data stay as they are. The newer version is then only installed when you press Install and restart." -f $Version))
+}
 function Invoke-YumRollback {
     # For a "Go back to the previous version" button: starts YUMRAM.exe --rollback, which closes this YUMRAM (it saves
     # and puts back what it changed), restores the previous version and starts it. Returns @{Success;Message}.
@@ -577,7 +584,7 @@ function Receive-YumQuitSignal {
     $own=$false; try{ $own=[bool]$script:Yum.SingleInstanceOwned }catch{}
     if(-not $own){ return $false }
     if(-not $Signal.WaitOne(0)){ return $false }
-    try{ Write-YumLog 'Asked to close by YUMRAM.exe (uninstall or going back to the previous version); closing.' }catch{}
+    try{ Write-YumLog 'Asked to close by YUMRAM.exe (setup, uninstall or going back to the previous version); closing.' }catch{}
     try{ Exit-YumApp }catch{}
     return $true
 }
@@ -592,10 +599,32 @@ function Add-YumUpdateAttempt {
     }catch{}
 }
 
+function Get-YumUnfinishedUpdate {
+    # 5.29.3 (D-048, D-065): the version of an update that an earlier YUMRAM started and that never landed, or ''. It is said
+    # after one try, whether YUMRAM or "Install and restart" started it. '' while that try can still be running (90 seconds),
+    # for a try of this YUMRAM itself, and once it was said (Set-YumUnfinishedUpdateTold).
+    param([datetime]$Now=(Get-Date),[datetime]$Started=(Get-Process -Id $PID).StartTime)
+    try{
+        $a=Get-YumUpdateAttempts
+        if($null -eq $a -or -not $a.PSObject.Properties['Last'] -or ($a.PSObject.Properties['Told'] -and [bool]$a.Told)){ return '' }
+        $last=[datetime]$a.Last
+        if($last -ge $Started -or ($Now-$last).TotalSeconds -lt 90){ return '' }
+        return [string]$a.Version
+    }catch{ return '' }
+}
+function Set-YumUnfinishedUpdateTold {
+    # The count and the reason stay: two tries of one version still stop the automatic ones. The next try is said again.
+    try{
+        $a=Get-YumUpdateAttempts; if($null -eq $a){ return }
+        $a | Add-Member -NotePropertyName Told -NotePropertyValue $true -Force
+        ($a | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumUpdateAttemptsPath) -Encoding UTF8
+    }catch{}
+}
+
 function Get-YumTrustedUpdateExePath { return (Join-Path ([string]$script:Yum.ConfigDirectory) 'update-trusted.json') }
 function Get-YumTrustedUpdateExe {
     # 5.28.5: SHA-256 of the updater programs (YUMRAM.exe) YUMRAM itself downloaded and checked against the signed list.
-    # Guard does not flag those while they run from YUMRAM's own update folder in Temp (it did: "Worth a look").
+    # Guard does not flag those while they run from YUMRAM's own update folder (it did: "Worth a look").
     try{ $p=Get-YumTrustedUpdateExePath; if([IO.File]::Exists($p)){ return @(([IO.File]::ReadAllText($p) | ConvertFrom-Json) | ForEach-Object { ([string]$_).ToLowerInvariant() } | Where-Object { $_ -match '^[0-9a-f]{64}$' }) } }catch{}
     return @()
 }
@@ -608,13 +637,32 @@ function Add-YumTrustedUpdateExe {
         [IO.File]::WriteAllText((Get-YumTrustedUpdateExePath),(ConvertTo-Json -InputObject @($all)))
     }catch{}
 }
+function Get-YumUpdateWorkBases {
+    # 5.29.3: where an update is downloaded and unpacked, best place first. YUMRAM's own folder (Runtime\Updates), so the
+    # new YUMRAM.exe no longer starts from Windows' temporary folder; Temp only when that folder cannot be used (a
+    # YUMRAM without administrator rights in a folder it may not write to). The admin-only copy of the no-prompt start
+    # keeps using its own admin-only Temp: the user's folder must never feed it.
+    $temp=[IO.Path]::GetFullPath([string]$env:TEMP).TrimEnd('\')
+    $own=''
+    try{
+        if(-not [IO.File]::Exists((Join-Path ([string]$script:Yum.Root) 'install-root.txt')) -and [string]$script:Yum.ConfigDirectory){
+            $rt=Join-Path ([IO.Path]::GetFullPath([string]$script:Yum.ConfigDirectory)) 'Runtime'; $own=Join-Path $rt 'Updates'
+            foreach($d in $rt,$own){ if([IO.Directory]::Exists($d) -and ([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint)){ $own=''; break } }   # never through a link
+        }
+    }catch{ $own='' }
+    if($own){ return @($own,$temp) }
+    return @($temp)
+}
 function Test-YumUpdateWorkPath {
-    # True for a path inside one of YUMRAM's own update folders in Temp (%TEMP%\YUMRAM-update-<version>[-<12 hex>]\...).
+    # True for a path inside one of YUMRAM's own update folders (<place>\YUMRAM-update-<version>[-<12 hex>]\..., where
+    # <place> is one of Get-YumUpdateWorkBases).
     param([string]$Path)
-    $t=[IO.Path]::GetFullPath([string]$env:TEMP).TrimEnd('\')+'\'
     try{ $f=[IO.Path]::GetFullPath([string]$Path) }catch{ return $false }
-    if(-not $f.StartsWith($t,[StringComparison]::OrdinalIgnoreCase)){ return $false }
-    return ($f.Substring($t.Length) -match '^YUMRAM-update-[0-9][0-9.]*(-[0-9a-f]{12})?\\')
+    foreach($base in @(Get-YumUpdateWorkBases)){
+        $t=$base.TrimEnd('\')+'\'
+        if($f.StartsWith($t,[StringComparison]::OrdinalIgnoreCase) -and $f.Substring($t.Length) -match '^YUMRAM-update-[0-9][0-9.]*(-[0-9a-f]{12})?\\'){ return $true }
+    }
+    return $false
 }
 
 # ------------------------------------------------------------------ 5.29.0 (TODO, CEO 2026-12-14): the real-time file
@@ -686,7 +734,7 @@ function Remove-YumOldUpdateFolders {
         $D.Delete($false)
     }
     try{
-        foreach($d in @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'YUMRAM-update-*' -ErrorAction SilentlyContinue)){
+        foreach($d in @(Get-YumUpdateWorkBases | Where-Object { [IO.Directory]::Exists($_) } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Directory -Filter 'YUMRAM-update-*' -ErrorAction SilentlyContinue })){
             if($d.Name -notmatch '^YUMRAM-update-[0-9][0-9.]*(-[0-9a-f]{12})?$'){ continue }
             if($d.Attributes -band [IO.FileAttributes]::ReparsePoint){ continue }
             $applied=$false
@@ -696,7 +744,7 @@ function Remove-YumOldUpdateFolders {
             try{ & $rmTree $d; $n++ }catch{}
         }
     }catch{}
-    if($n){ try{ Write-YumLog ('Removed {0} old update folder(s) from Temp.' -f $n) }catch{} }
+    if($n){ try{ Write-YumLog ('Removed {0} old update folder(s).' -f $n) }catch{} }
     return $n
 }
 
@@ -709,9 +757,13 @@ function Install-YumUpdate {
     # An existing path is never deleted now; a new name is picked instead.
     $work=''
     try{
-        for($try=0;$try -lt 5 -and -not $work;$try++){
-            $cand=Join-Path $env:TEMP ('YUMRAM-update-{0}-{1}' -f [string]$Info.Latest,[guid]::NewGuid().ToString('N').Substring(0,12))
-            if(-not (Test-Path -LiteralPath $cand)){ $di=[IO.Directory]::CreateDirectory($cand); if(-not ($di.Attributes -band [IO.FileAttributes]::ReparsePoint)){ $work=$cand } }
+        # 5.29.3: in YUMRAM's own folder; the next place is only tried when nothing can be made in the one before.
+        foreach($base in @(Get-YumUpdateWorkBases)){
+            for($try=0;$try -lt 5 -and -not $work;$try++){
+                $cand=Join-Path $base ('YUMRAM-update-{0}-{1}' -f [string]$Info.Latest,[guid]::NewGuid().ToString('N').Substring(0,12))
+                try{ if(-not (Test-Path -LiteralPath $cand)){ $di=[IO.Directory]::CreateDirectory($cand); if(-not ($di.Attributes -band [IO.FileAttributes]::ReparsePoint)){ $work=$cand } } }catch{ break }
+            }
+            if($work){ break }
         }
         if(-not $work){throw 'Could not make a work folder for the update.'}
         # 5.27.7 (issue #9): no valid signed manifest for exactly this version and file = nothing is downloaded.

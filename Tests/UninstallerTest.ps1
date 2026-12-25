@@ -30,7 +30,7 @@ Assert-That ((Get-YumProgramAdvice 'Some Game' 'Some Studio').Advice -eq 'Your c
 # 2. End to end with a fake program (this account only).
 $tag=[guid]::NewGuid().ToString('N').Substring(0,8)
 $leaf="YumUninstallProbe$tag"
-$inst=Join-Path $env:LOCALAPPDATA $leaf; $data=Join-Path $env:APPDATA $leaf; $other=Join-Path $env:LOCALAPPDATA ($leaf+'Other')
+$inst=Join-Path $env:LOCALAPPDATA "Programs\$leaf"; $data=Join-Path $env:APPDATA $leaf; $other=Join-Path $env:LOCALAPPDATA ($leaf+'Other')
 $menu=Join-Path $env:APPDATA ('Microsoft\Windows\Start Menu\Programs\{0}.lnk' -f $leaf)
 $ukey="HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$leaf"; $skey="HKCU:\Software\$leaf"
 $tmp=Join-Path $env:TEMP ('yum-unin-'+$tag); New-Item -ItemType Directory $tmp | Out-Null
@@ -62,6 +62,7 @@ try{
     $deadline=(Get-Date).AddSeconds(15); while((Test-YumProgramStillInstalled -Program $p) -and (Get-Date) -lt $deadline){ Start-Sleep -Milliseconds 200 }
     Assert-That (-not (Test-YumProgramStillInstalled -Program $p)) 'Windows no longer lists it.'
 
+    # 5.29.3 (Q-057): it is installed where programs of one account belong; elsewhere a folder with files left is not ticked.
     # Leftovers: install folder + shortcut + registry ticked; its settings folder listed but not ticked; a folder
     # with a similar name and a folder used by another program are never offered.
     $usedByOther=[pscustomobject]@{Name='Other program';RegistryPath='HKCU\x';InstallLocation=(Join-Path $env:LOCALAPPDATA ($leaf+'Other'));DisplayIcon='';UninstallString=''}

@@ -3,6 +3,7 @@ config.json
 wireguard-tunnels.json
 defender-boost-undo.json
 game-sessions.json
+game-session-running.json
 vpn-state.json
 YUMRAM.log
 *.log
@@ -85,6 +86,7 @@ delayed-start.json
 delayed-start.json.bak
 delayed-start-session.txt
 dns-undo.json
+dns-undo-more.json
 game-power.json
 game-cpu-profiles.json
 game-cpu-state.json

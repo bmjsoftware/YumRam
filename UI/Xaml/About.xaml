@@ -96,13 +96,13 @@
           <Button x:Name="WhatsNew" AutomationProperties.Name="What's new" Style="{StaticResource LinkTile}" ToolTip="The release notes of every version, on GitHub.">
             <StackPanel><TextBlock Text="&#xE789;" Style="{StaticResource TileIcon}"/><TextBlock Text="What's new" Style="{StaticResource TileName}"/><TextBlock Text="Release notes" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
-          <Button x:Name="ReportProblem" AutomationProperties.Name="Report a problem" Style="{StaticResource LinkTile}" ToolTip="Opens GitHub's bug-report form in your browser, filled in with YUMRAM's version, your Windows version, CPU, RAM and the last lines of the log (your user name, PC name and user folder are removed). You can read and edit everything there; nothing is posted until you press Create. Sending it on GitHub needs a free GitHub account; the report is also copied, so you can paste it somewhere else instead.">
+          <Button x:Name="ReportProblem" AutomationProperties.Name="Report a problem" Style="{StaticResource LinkTile}" ToolTip="Shows you the report first: YUMRAM's version, your Windows version, CPU, RAM and the last lines of the log (your user name, PC name and user folder are removed). You can change or delete anything. Then it opens GitHub's bug-report form in your browser, filled in. It is public only after you press Create there. Sending it on GitHub needs a free GitHub account; the report is also copied, so you can paste it somewhere else instead.">
             <StackPanel><TextBlock Text="&#xEBE8;" Style="{StaticResource TileIcon}"/><TextBlock Text="Report a problem" Style="{StaticResource TileName}"/><TextBlock Text="You check it before it is sent" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
           <Button x:Name="EmailProblem" AutomationProperties.Name="E-mail a problem" Style="{StaticResource LinkTile}" ToolTip="Opens your mail program addressed to bmjsoftware@gmail.com (subject: YUMRAM problem report) and copies the same report, cleaned of your user name, PC name, account and folder names. Paste it in, read it, then send. No account needed.">
             <StackPanel><TextBlock Text="&#xE715;" Style="{StaticResource TileIcon}"/><TextBlock Text="E-mail a problem" Style="{StaticResource TileName}"/><TextBlock Text="No account needed" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
-          <Button x:Name="PrivacyDetails" AutomationProperties.Name="Privacy policy" Style="{StaticResource LinkTile}" ToolTip="https://bmjsoftware.github.io/privacy.html - every network feature, who it contacts and what is sent.">
+          <Button x:Name="PrivacyDetails" AutomationProperties.Name="Privacy policy" Style="{StaticResource LinkTile}" ToolTip="https://bmjsoftware.github.io/privacy.html - what YUMRAM goes online for, who it contacts and what we know about what is sent.">
             <StackPanel><TextBlock Text="&#xE72E;" Style="{StaticResource TileIcon}"/><TextBlock Text="Privacy policy" Style="{StaticResource TileName}"/><TextBlock Text="What goes online and why" Style="{StaticResource TileHint}"/></StackPanel>
           </Button>
           <Button x:Name="OpenProject" AutomationProperties.Name="Project page" Style="{StaticResource LinkTile}" ToolTip="github.com/bmjsoftware/YumRam">
@@ -116,11 +116,11 @@
           <StackPanel>
             <TextBlock Text="What YUMRAM does" Style="{StaticResource GroupTitle}"/>
             <Border Style="{StaticResource Group}"><StackPanel x:Name="Capabilities">
-              <TextBlock Style="{StaticResource Body}" Text="One free program to keep a Windows PC fast, clean and safe - with no account, no ads and nothing that runs behind your back."/>
+              <TextBlock Style="{StaticResource Body}" Text="One free program to look after a Windows PC: memory, speed, clean-up and security. No account and no ads."/>
               <Grid Margin="0,14,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                <TextBlock Text="&#xE9D9;" Style="{StaticResource Glyph}"/><TextBlock Grid.Column="1" Style="{StaticResource Body}" Text="Keeps RAM and CPU free for the app or game you are using; Windows, security software and your game are never touched."/></Grid>
+                <TextBlock Text="&#xE9D9;" Style="{StaticResource Glyph}"/><TextBlock Grid.Column="1" Style="{StaticResource Body}" Text="Keeps RAM and CPU free for the app or game you are using. By itself it never takes memory from Windows, security software or your game."/></Grid>
               <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}"/><TextBlock Grid.Column="1" Style="{StaticResource Body}" Text="Cleans disk space, removes programs with their leftovers, and turns off Windows bloat - with undo."/></Grid>
+                <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}"/><TextBlock Grid.Column="1" Style="{StaticResource Body}" Text="Cleans disk space, removes programs with their leftovers, and turns off Windows bloat (you can undo that)."/></Grid>
               <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <TextBlock Text="&#xE7B5;" Style="{StaticResource Glyph}"/><TextBlock Grid.Column="1" Style="{StaticResource Body}" Text="Startup apps, updates for programs and drivers, and a one-click health check."/></Grid>
               <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -132,7 +132,7 @@
           <StackPanel Grid.Column="2">
             <TextBlock Text="Privacy" Style="{StaticResource GroupTitle}"/>
             <Border Style="{StaticResource Group}"><StackPanel>
-              <TextBlock Style="{StaticResource Body}" Text="No tracking, analytics or ads. Settings, logs, statistics and learned data stay in the YUMRAM folder on this PC. YUMRAM goes online only for features that need it, each with its own switch or only when you click it."/>
+              <TextBlock Style="{StaticResource Body}" Text="No tracking, analytics or ads. YUMRAM keeps settings, logs, statistics and learned data in its own folder on this PC. Game results are sent only if you turn on sharing. Some features go online: a few by themselves, such as the checks for updates, and others only when you use them."/>
               <Border Background="{StaticResource Bg}" CornerRadius="8" Padding="14,10" Margin="0,14,0,0">
                 <StackPanel>
                   <TextBlock Text="ON THIS PC NOW" Style="{StaticResource StatLabel}" Margin="0,0,0,4"/>

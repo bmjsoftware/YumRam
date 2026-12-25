@@ -128,7 +128,7 @@
               <TextBlock x:Name="ExplainPath" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
               <Button x:Name="OpenLocation" Content="  Show in File Explorer" Margin="0,8,0,0" HorizontalAlignment="Left" ToolTip="Open the folder that contains this program, with the file selected."/>
               <TextBlock Text="Your rules for it" Style="{StaticResource Question}"/>
-              <CheckBox x:Name="RuleNeverTrim" Content="Never trim this program" ToolTip="Free RAM now, Deep reclaim and automatic care will leave its memory alone."/>
+              <CheckBox x:Name="RuleNeverTrim" Content="Never trim this program" ToolTip="Free RAM now and automatic care leave its memory alone. Deep reclaim still empties it, together with every other program's."/>
               <CheckBox x:Name="RuleNeverHold" Content="Never hold back its CPU" Margin="0,6,0,0" ToolTip="CPU care will never lower its priority or move it off cores."/>
             </StackPanel>
           </StackPanel>
@@ -140,7 +140,7 @@
     <DockPanel Grid.Row="3" Margin="0,12,0,0">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
         <Button x:Name="EndTask" Content="Close program…" Margin="0,0,8,0" Foreground="{StaticResource Danger}"
-                ToolTip="Ask the selected program to close. YUMRAM asks you twice before forcing it, and never closes protected programs."/>
+                ToolTip="Ask the selected program to close. YUMRAM asks you twice before forcing it."/>
         <Button x:Name="Close" Content="Done" Style="{StaticResource PrimaryButton}" MinWidth="90"/>
       </StackPanel>
       <TextBlock x:Name="Details" Text="Updating every 2 seconds." Style="{StaticResource Caption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,0,16,0"/>

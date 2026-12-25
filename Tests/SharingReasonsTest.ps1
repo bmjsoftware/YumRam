@@ -78,7 +78,7 @@ try{
     # through the send step: several sends take every game exactly once; nothing is marked shared before it was sent
     $c0=$script:Yum.Config
     foreach($k in 'CommunityGamesSentThrough','CommunityShareFrom','CommunitySendDay','CommunitySendCount','CommunityLastProblem','CommunityLastProblemAt'){ $c0[$k]=$null }
-    $c0['CommunityShareResults']=$true; $c0['CommunityShareAsked']=$true; $c0['CommunityGamesListVersion']=$script:YumGamesShareListVersion; $c0['CommunityEndpoint']='https://results.example.test'
+    $c0['CommunityShareResults']=$true; $c0['CommunityShareAsked']=$true; $c0['CommunityFirstSendNotice']=$true; $c0['CommunityGamesListVersion']=$script:YumGamesShareListVersion; $c0['CommunityEndpoint']='https://results.example.test'
     ConvertTo-Json -InputObject $s45 -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
     function Get-YumCommunityMachine { $machine }
     function Get-YumCommunityGpuName { 'X' }
@@ -194,7 +194,7 @@ try{
     $hidden={ $script:Yum.Window=$null }
     $shown={ $script:Yum.Window=[pscustomobject]@{IsVisible=$true;WindowState=[System.Windows.WindowState]::Normal} }
     $later={ $script:Yum['CommunityGamesNextTry']=[datetime]::UtcNow.AddMinutes(-1) }   # a minute went by
-    $fresh={ param([hashtable]$old) foreach($k in @($c.Keys | Where-Object { $_ -like 'Community*' })){ $c.Remove($k) }; foreach($k in $old.Keys){ $c[$k]=$old[$k] }; $c['CommunityEndpoint']='https://results.example.test'; Convert-YumShareSwitches -Config $c }
+    $fresh={ param([hashtable]$old) foreach($k in @($c.Keys | Where-Object { $_ -like 'Community*' })){ $c.Remove($k) }; foreach($k in $old.Keys){ $c[$k]=$old[$k] }; $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityFirstSendNotice']=$true; Convert-YumShareSwitches -Config $c }
     $game=@((& $ses 'Game Two' 40 @{Started=[datetime]::UtcNow.AddMinutes(-30).ToString('o')}))
     ConvertTo-Json -InputObject $game -Depth 4 | Set-Content -LiteralPath (Join-Path $tmp 'game-sessions.json') -Encoding UTF8
     foreach($case in @(

@@ -146,10 +146,10 @@
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7E8;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Startup apps" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <TextBlock x:Name="NavHeadStorage" Text="Storage" Style="{StaticResource NavGroup}"/>
-          <Button x:Name="DiskCleanup" Style="{StaticResource NavButton}" ToolTip="Free disk space: caches and leftovers that rebuild themselves, and what is using your disk. Never your files. (Ctrl+9)" AutomationProperties.Name="Disk cleanup">
+          <Button x:Name="DiskCleanup" Style="{StaticResource NavButton}" ToolTip="Free disk space: caches and leftovers of Windows and your programs, and what is using your disk. (Ctrl+9)" AutomationProperties.Name="Disk cleanup">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xEA99;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Disk cleanup" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
-          <Button x:Name="Uninstaller" Style="{StaticResource NavButton}" ToolTip="Uninstall programs and Store apps, then clean up what they leave behind (Recycle Bin and registry backup, so nothing is lost for good). (Ctrl+0)" AutomationProperties.Name="Uninstall programs">
+          <Button x:Name="Uninstaller" Style="{StaticResource NavButton}" ToolTip="Uninstall programs and Store apps, then clean up what they leave behind. Leftovers normally go to the Recycle Bin and registry entries are backed up first. (Ctrl+0)" AutomationProperties.Name="Uninstall programs">
             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74D;" Style="{StaticResource NavGlyph}"/><TextBlock Text="Uninstall programs" Style="{StaticResource NavLabel}"/></StackPanel>
           </Button>
           <TextBlock x:Name="NavHeadProtect" Text="Protection" Style="{StaticResource NavGroup}"/>
@@ -220,6 +220,26 @@
         <Grid x:Name="OverviewBody" Height="{Binding ViewportHeight, ElementName=OverviewScroll}" MinHeight="520">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <StackPanel x:Name="OverviewBanners" Grid.Row="0">
+        <!-- 5.29.3 (D-065): YUMRAM.exe is gone from YUMRAM's folder (Invoke-YumOwnExeWatch). Stays until the file is back. -->
+        <Border x:Name="ExeBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Warning}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
+          <StackPanel>
+            <TextBlock Text="YUMRAM.exe is missing from YUMRAM's folder." FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock Text="YUMRAM keeps running until you close it. After that, it can't be opened from its icon." Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+            <TextBlock Text="Look in Windows Security, under &quot;Protection history&quot;, whether an entry names YUMRAM." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"><Run FontWeight="SemiBold" Text="If there is one:"/><Run Text=" leave Windows Security on, don't press Allow, and don't restore anything. Tell us the name it shows, with &quot;Report a problem&quot; on the About page."/></TextBlock>
+            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"><Run FontWeight="SemiBold" Text="If there is none:"/><Run Text=" run YUMRAM's setup again. It puts the file back and keeps your settings."/></TextBlock>
+          </StackPanel>
+        </Border>
+        <!-- 5.29.3 (D-065): the last update never landed (Invoke-YumUnfinishedUpdateWatch). Said once. -->
+        <Border x:Name="UnfinishedBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Warning}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
+          <DockPanel>
+            <Button x:Name="UnfinishedOk" DockPanel.Dock="Right" Content="OK" Style="{StaticResource GhostButton}" MinWidth="70" Margin="12,0,0,0" VerticalAlignment="Center"/>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock x:Name="UnfinishedTitle" Text="" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock x:Name="UnfinishedText" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
         <!-- 5.10: update banner (hidden until a verified update is available) -->
         <Border x:Name="UpdateBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,12" VerticalAlignment="Top">
           <DockPanel>
@@ -239,11 +259,11 @@
           <DockPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
               <Button x:Name="IntelLater" Content="Not now" Style="{StaticResource GhostButton}" Margin="0,0,8,0" ToolTip="Hide this. What's on my PC is always in the menu on the left."/>
-              <Button x:Name="IntelRun" Content="Identify my programs" Style="{StaticResource PrimaryButton}" MinWidth="170" ToolTip="Opens What's on my PC and identifies every program on this PC, offline. Nothing is changed or removed."/>
+              <Button x:Name="IntelRun" Content="Identify my programs" Style="{StaticResource PrimaryButton}" MinWidth="170" ToolTip="Opens What's on my PC and checks every program on this PC. It goes online only if &quot;Look up unknown programs online&quot; is on. Nothing is changed or removed."/>
             </StackPanel>
             <StackPanel VerticalAlignment="Center">
               <TextBlock Text="New here? Let YUMRAM get to know your PC first" FontWeight="SemiBold"/>
-              <TextBlock Text="One scan (a minute or two) learns every program, service and startup entry on this PC and what each one is, so Free RAM, Startup apps and Windows bloat can tell what is safe to touch. Nothing is changed or removed." Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+              <TextBlock Text="One scan (a minute or two) learns every program, service and startup entry on this PC and what each one is, so Free RAM, Startup apps and Windows bloat know more about it. Nothing is changed or removed." Style="{StaticResource Caption}" TextWrapping="Wrap"/>
             </StackPanel>
           </DockPanel>
         </Border>
@@ -425,7 +445,7 @@
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <Button x:Name="FreeRam" Content="Free RAM now" Style="{StaticResource PrimaryButton}" MinHeight="36" Margin="0,0,8,0"
-                            ToolTip="Takes back memory that idle programs are not using. Protected programs, the window you are using and games are never touched."/>
+                            ToolTip="Takes back memory that idle programs are not using. The process whose window is in front and a game while YUMRAM sees that it's running are left alone."/>
                     <Button x:Name="DeepReclaim" Grid.Column="1" Content="Deep" MinHeight="36" Padding="14,4"
                             ToolTip="Deep reclaim: Free RAM now, plus emptying Windows' memory cache (needs administrator). Programs may feel slower for a few seconds. Skipped while a game runs."/>
                   </Grid>
@@ -460,10 +480,10 @@
                 <StackPanel>
                   <DockPanel>
                     <Button x:Name="Monitor" DockPanel.Dock="Right" Content=" Turn on" Padding="10,4" VerticalAlignment="Center"
-                            ToolTip="On: YUMRAM keeps free RAM above your goal automatically. Off: nothing happens automatically."/>
+                            ToolTip="On: YUMRAM keeps free RAM above your goal automatically. Off: YUMRAM frees no memory by itself."/>
                     <TextBlock Text="Automatic care" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" ToolTip="On: YUMRAM keeps free RAM above your goal by itself."/>
                   </DockPanel>
-                  <TextBlock x:Name="QuickMonitorStatus" Text="Off: nothing happens automatically" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Warning}" Margin="0,2,0,0"/>
+                  <TextBlock x:Name="QuickMonitorStatus" Text="Off: YUMRAM frees no memory by itself" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Warning}" Margin="0,2,0,0"/>
                   <TextBlock x:Name="QuickMonitorTelemetry" Text="" Style="{StaticResource Caption}" Margin="0,4,0,0" Visibility="Collapsed"/>
                   <Border Height="1" Background="{StaticResource Line}" Margin="0,12,0,10"/>
                   <Grid>
@@ -493,6 +513,8 @@
                   <!-- 5.27.5: game goal while playing, the last game's short report and laptop/desktop-aware advice. -->
                   <TextBlock x:Name="GameInfo" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
                   <TextBlock x:Name="GameAdvice" Style="{StaticResource Caption}" Foreground="#FDE68A" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                  <Button x:Name="GameNotOne" Content="This isn't a game" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Visibility="Collapsed"
+                          ToolTip="For a program YUMRAM takes for a game by mistake, or a small companion you don't want counted. YUMRAM then treats it like any other program."/>
                   <!-- 5.28.8 (group 7, 1b): the graphics-chip fix and the power-plan restore are warning bars (Info) with the fix
                        button inside; the card is narrow, so the button sits under the sentence. -->
                   <Border x:Name="GameGpuBar" Style="{StaticResource InfoBar}" Tag="Info" Margin="0,8,0,0" Visibility="Collapsed">
@@ -523,7 +545,7 @@
 
               <!-- 5.8/5.11: CPU care -->
               <Border Style="{StaticResource Card}" Margin="0,0,0,12" Padding="16,14"
-                      ToolTip="When the PC is busy and a background program hogs the CPU, YUMRAM briefly lowers that program's priority so the app you are using stays smooth. It is put back as soon as it calms down. The app you are using and your game are never touched.">
+                      ToolTip="When the PC is busy and a background program hogs the CPU, YUMRAM briefly lowers that program's priority so the app you are using stays smooth. It is put back as soon as it calms down. The program whose window is in front and a game YUMRAM recognises are left alone.">
                 <StackPanel>
                   <DockPanel Margin="0,0,0,6">
                     <CheckBox x:Name="CpuBalanceToggle" DockPanel.Dock="Right" Content="On" VerticalAlignment="Center" AutomationProperties.Name="CPU balance"/>
@@ -540,12 +562,13 @@
               <Expander Header="Game protection" IsExpanded="False" Margin="0,0,0,12">
                 <StackPanel>
                   <CheckBox x:Name="AutoGame" Content="Detect games automatically"/>
+                  <TextBlock Text="Also works while Automatic care is off. Your last 20 game sessions are kept on this PC, even when you don't share results. Delete them in Settings > CPU and gaming." Style="{StaticResource Caption}" Margin="0,0,0,6"/>
                   <CheckBox x:Name="ProtectGame" Content="Never trim the active game"/>
-                  <CheckBox x:Name="AutoClean" Content="Light RAM clean when a game is noticed" ToolTip="Runs after YUMRAM notices a game that is already running (a normal, light clean). To prepare memory BEFORE a game starts, use Play a game with YUMRAM."/>
+                  <CheckBox x:Name="AutoClean" Content="Light RAM clean when a game is noticed" ToolTip="Only while Automatic care is on. Runs after YUMRAM notices a game that is already running (a normal, light clean). To prepare memory BEFORE a game starts, use Play a game with YUMRAM."/>
                   <TextBlock Text="Game CPU priority" Style="{StaticResource Caption}" Margin="0,10,0,6"/>
                   <ComboBox x:Name="PriorityBox" AutomationProperties.Name="Game CPU priority">
-                    <ComboBoxItem Content="Keep existing"/>
-                    <ComboBoxItem Content="Normal (default)"/>
+                    <ComboBoxItem Content="Keep existing (default)"/>
+                    <ComboBoxItem Content="Normal"/>
                     <ComboBoxItem Content="Above normal (game preference)"/>
                     <ComboBoxItem Content="High (advanced)"/>
                   </ComboBox>

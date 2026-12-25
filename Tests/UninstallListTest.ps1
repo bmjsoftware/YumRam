@@ -13,6 +13,7 @@ function Get-CsList([string]$Name){
     return @([regex]::Matches($m.Groups[1].Value,'"([^"]+)"') | ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() })
 }
 $files=Get-CsList 'OwnFiles'; $dirs=Get-CsList 'OwnDirs'; $patterns=Get-CsList 'OwnFilePatterns'
+$dirs+=@('diagnostics','runtime')   # 5.29.3: emptied by the names of YUMRAM's files in them (Tests\UninstallSharedFolderTest.ps1)
 
 # Names joined to the settings folder anywhere in the code: Join-Path $script:Yum.ConfigDirectory 'x' and
 # Join-Path ([string]$script:Yum.ConfigDirectory) 'x'. Only the first part counts (threat-db\file -> threat-db).
@@ -55,7 +56,7 @@ Assert-That ($built.Contains('config.damaged-*.json')) 'Names built with -f are 
 $missingBuilt=@(foreach($n in $built){ if($files -contains $n -or $dirs -contains $n){ continue }; if(@($patterns | Where-Object { $n -like $_ -or $_ -eq $n }).Count){ continue }; $n })
 Assert-That ($missingBuilt.Count -eq 0) ('Uninstall would leave these built names behind - add them to OwnFiles/OwnDirs/OwnFilePatterns in Launcher\YumramLauncher.cs: {0}' -f ($missingBuilt -join ', '))
 foreach($n in 'threat-db.previous','threat-db.new'){ Assert-That ($dirs -contains $n) ('OwnDirs is missing {0}' -f $n) }
-foreach($n in 'config.damaged-*.json','*.tmp'){ Assert-That ($patterns -contains $n) ('OwnFilePatterns is missing {0}' -f $n) }
+foreach($n in 'config.damaged-*.json','research-live-results*.tmp'){ Assert-That ($patterns -contains $n) ('OwnFilePatterns is missing {0}' -f $n) }
 Assert-That ($cs -match 'HasAdminLeftovers\(\)' -and $cs -match "'Vpn','VpnStatus','WireGuard','Results','Work'") 'ProgramData\YUMRAM\Results and Work go too (with the administrator step).'
 $missing=@(foreach($n in $names){ if($files -contains $n -or $dirs -contains $n){ continue }; if(@($patterns | Where-Object { $n -like $_ }).Count){ continue }; $n })
 Assert-That ($missing.Count -eq 0) ('Uninstall would leave these behind - add them to OwnFiles/OwnDirs in Launcher\YumramLauncher.cs: {0}' -f ($missing -join ', '))

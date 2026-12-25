@@ -46,7 +46,7 @@ try{
     Set-YumLeftoverAutoFlags -Rows $rows
     $auto=@{}; foreach($r in $rows){ $auto[[string]$r.Path]=[bool]$r.Auto }
     Assert-That ($auto[(Join-Path $pf 'Plain App')]) 'A program folder in Program Files with only program files is removed automatically.'
-    $gs=$rows[1]; Assert-That (-not $gs.Auto -and -not $gs.Ticked -and $gs.Note -match 'saves or documents') 'A program folder with a Saves folder is never automatic and not even ticked.'
+    $gs=$rows[1]; Assert-That (-not $gs.Auto -and -not $gs.Ticked -and $gs.Note -match 'saves, mods or documents') 'A program folder with a Saves folder is never automatic and not even ticked.'
     $da=$rows[2]; Assert-That (-not $da.Auto -and -not $da.Ticked) 'A program folder with a document is never automatic and not ticked.'
     $pa=$rows[3]; Assert-That (-not $pa.Auto -and $pa.Ticked) 'A program folder with pictures is not automatic (stays ticked for review).'
     Assert-That (-not $rows[4].Auto -and -not $rows[5].Auto) 'Settings folders in AppData are never automatic, ticked or not.'

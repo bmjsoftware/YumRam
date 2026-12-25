@@ -41,13 +41,13 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $known = "$env:RUNNER_TEMP\known"
           New-Item -ItemType Directory $known | Out-Null
-          $json = gh release list --repo $env:GITHUB_REPOSITORY --limit 200 --json tagName,isDraft,isPrerelease
+          $json = gh release list --repo bmjsoftware/YumRam --limit 200 --json tagName,isDraft,isPrerelease
           if ($LASTEXITCODE -ne 0) { throw 'The releases could not be read' }
           $versions = @(($json | ConvertFrom-Json) | Where-Object { -not $_.isDraft -and -not $_.isPrerelease -and $_.tagName -match '^v\d+\.\d+\.\d+$' } | ForEach-Object { [version]$_.tagName.Substring(1) } | Where-Object { $_ -ge [version]'5.28.9' } | Sort-Object)
           if ($versions.Count -lt 4) { throw "Only $($versions.Count) published versions found" }
           foreach ($version in $versions) {
             $v = "$version"; $d = "$env:RUNNER_TEMP\published\$v"; $names = "YUMRAM-$v.zip", "YUMRAM-Setup-$v.exe"
-            gh release download "v$v" --repo $env:GITHUB_REPOSITORY --dir "$env:RUNNER_TEMP\sums\$v" --pattern 'SHA256SUMS.txt'
+            gh release download "v$v" --repo bmjsoftware/YumRam --dir "$env:RUNNER_TEMP\sums\$v" --pattern 'SHA256SUMS.txt'
             if ($LASTEXITCODE -ne 0) { throw "No SHA256SUMS.txt for $v" }
             $sums = @(Get-Content "$env:RUNNER_TEMP\sums\$v\SHA256SUMS.txt")
             $same = { @($names | Where-Object { $n = $_; (Test-Path "$d\$n") -and $sums -contains ((Get-FileHash "$d\$n" -Algorithm SHA256).Hash.ToLowerInvariant() + "  $n") }).Count -eq 2 }
@@ -58,7 +58,7 @@ jobs:
             }
             if (-not (& $same)) {
               $how = 'downloaded'
-              gh release download "v$v" --repo $env:GITHUB_REPOSITORY --dir $d --clobber --pattern $names[0] --pattern $names[1]
+              gh release download "v$v" --repo bmjsoftware/YumRam --dir $d --clobber --pattern $names[0] --pattern $names[1]
               if ($LASTEXITCODE -ne 0) { throw "$v could not be downloaded" }
               if (-not (& $same)) { throw "$v does not match its SHA256SUMS.txt" }
             }

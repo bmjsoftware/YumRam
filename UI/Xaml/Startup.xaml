@@ -26,7 +26,7 @@
       </StackPanel>
       <StackPanel>
         <TextBlock Text="Startup apps" Style="{StaticResource AppTitle}"/>
-        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Programs that start by themselves when you sign in. Every one that starts uses RAM all day, even if you never open it. Turning one off does not uninstall it - you can still open it yourself, and turn it back on here or in Task Manager.&#10;&#10;Our advice:  Turn off (recommended) nothing breaks&#10;Your call depends whether you use it&#10;Keep on Windows, security or your devices need it" ToolTipService.ShowDuration="60000"><Run Text="Programs that start when you sign in, and what they cost."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
+        <TextBlock Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="Wrap" ToolTip="Programs that start by themselves when you sign in. Some of them use RAM all day, even if you never open them. Turning one off does not uninstall it - you can still open it yourself, and turn it back on here or in Task Manager.&#10;&#10;Our advice:&#10;Keep on (required): YUMRAM checked that it's security or anti-cheat software&#10;Careful: better leave it on&#10;Your call: only you know if you need it" ToolTipService.ShowDuration="60000"><Run Text="Programs that start when you sign in, and what they cost."/><Run Text="  &#xE946;" FontSize="12"/></TextBlock>
       </StackPanel>
     </DockPanel>
 
@@ -37,7 +37,7 @@
         <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Start with Windows" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumOn" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
         <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Turned off" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumOff" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
         <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="RAM they use now" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumRam" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
-        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Safe to turn off" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumSuggest" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
+        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,8,0"><StackPanel><TextBlock Text="Your call" Style="{StaticResource StatLabel}"/><TextBlock x:Name="SumSuggest" Text="--" Style="{StaticResource StatValue}" FontSize="22"/></StackPanel></Border>
       </UniformGrid>
       <ProgressBar x:Name="PageBusy" Style="{StaticResource PageBusy}" Margin="0,0,0,3"/>
     </StackPanel>
@@ -87,9 +87,8 @@
                   <TextBlock x:Name="AdviceText" Text="{Binding AdviceLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"/>
                 </Border>
                 <DataTemplate.Triggers>
-                  <DataTrigger Binding="{Binding Suggestion}" Value="Turn off"><Setter TargetName="AdviceText" Property="Foreground" Value="{StaticResource Success}"/></DataTrigger>
                   <DataTrigger Binding="{Binding Suggestion}" Value="Keep"><Setter TargetName="AdviceText" Property="Foreground" Value="{StaticResource Pink}"/></DataTrigger>
-                  <DataTrigger Binding="{Binding Suggestion}" Value="Careful"><Setter TargetName="AdviceText" Property="Foreground" Value="{StaticResource Pink}"/></DataTrigger>
+                  <DataTrigger Binding="{Binding Suggestion}" Value="Careful"><Setter TargetName="AdviceText" Property="Foreground" Value="#F87171"/></DataTrigger>
                   <DataTrigger Binding="{Binding Suggestion}" Value="Your call"><Setter TargetName="AdviceText" Property="Foreground" Value="{StaticResource Info}"/></DataTrigger>
                 </DataTemplate.Triggers>
               </DataTemplate></GridViewColumn.CellTemplate>
@@ -104,7 +103,7 @@
             <TextBlock Text="Should I turn it off?" Style="{StaticResource StatLabel}"/>
             <TextBlock x:Name="ExplainTitle" Text="Click a program" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Brand}" TextWrapping="Wrap" Margin="0,4,0,0"/>
             <TextBlock x:Name="ExplainSub" Text="" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
-            <TextBlock x:Name="ExplainAdvice" Text="Pick a program to see what it is, how much RAM it uses right now, and whether it is safe to stop it from starting with Windows." Style="{StaticResource Answer}" Margin="0,10,0,0"/>
+            <TextBlock x:Name="ExplainAdvice" Text="Pick a program to see what it is, how much RAM it uses right now, and what happens if it no longer starts with Windows." Style="{StaticResource Answer}" Margin="0,10,0,0"/>
             <StackPanel x:Name="ExplainBody" Visibility="Collapsed">
               <TextBlock Text="Right now" Style="{StaticResource Question}"/>
               <TextBlock x:Name="ExplainNow" Style="{StaticResource Answer}"/>

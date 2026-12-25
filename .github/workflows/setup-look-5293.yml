@@ -1,0 +1,28 @@
+# YUMRAM 5.29.3 (line 182, D-068): a silent installation nobody opens looks for a minute whether YUMRAM.exe is still there.
+# Only on GitHub's machines: Tests/Ci/SetupLook5293.ps1 installs YUMRAM, also through winget with an entry of its own.
+name: setup-look-5293
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Launcher/YumramSetup.cs', 'Tests/Ci/SetupLook5293.ps1', '.github/workflows/setup-look-5293.yml' ]
+permissions:
+  contents: read
+jobs:
+  setup-look:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The setup, and the setup through winget
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\SetupLook5293.ps1 -Repo $env:GITHUB_WORKSPACE -Out "$env:RUNNER_TEMP\look5293"
+          exit $LASTEXITCODE
+      - name: Keep the results (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
+        with:
+          name: setup-look-5293
+          retention-days: 14
+          path: ${{ runner.temp }}\look5293\setup-look-5293.txt

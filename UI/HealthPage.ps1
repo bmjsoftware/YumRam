@@ -12,7 +12,10 @@ function Select-YumSimpleRows {
     param([object[]]$Rows,[string]$What='checks')
     $all=@($Rows | Where-Object { $null -ne $_ })
     $need=@($all | Where-Object { [string]$_.State -in 'Bad','Warning' -or ($null -ne $_.PSObject.Properties['Known'] -and [bool]$_.Known) -or [string]$_.Area -eq 'Speed' })
-    $fine=$all.Count-$need.Count
+    # 5.29.3 (Q-064): a check that gave no answer is not "fine". Those come on one line of their own, by name.
+    $none=@(@($all | Where-Object { $null -ne $_.PSObject.Properties['NotMade'] -and [bool]$_.NotMade -and $need -notcontains $_ }))
+    $fine=$all.Count-$need.Count-$none.Count
+    if($none.Count){ $need+=[pscustomobject]@{Area='';Name=$(if($none.Count -eq 1){'1 check gave no answer'}else{'{0} checks gave no answer' -f $none.Count});State='Info';StateText='Not checked';Text=((@($none | ForEach-Object { ([string]$_.Name) -replace ':? not checked$','' }) -join ', ')+'.');Advice='That doesn''t mean something is wrong, but YUMRAM can''t say these are fine. Detailed view shows why for each.';Page='';Action='';ActionText='';Count=$none.Count;Known=$false;OriginalState='Info';OriginalStateText='Not checked';OriginalAdvice='';Data=$null;NotMade=$true} }
     if($fine -gt 0){ $need+=[pscustomobject]@{Area='';Name=$(if($need.Count){'{0} other {1} are fine' -f $fine,$What}else{'All {0} {1} are fine' -f $fine,$What});State='Good';StateText='All good';Text='Switch to Detailed view (top right) to see each one with its numbers.';Advice='Nothing to do here. Detailed view lists every check with what YUMRAM measured.';Page='';ActionText='';Count=0;Known=$false;OriginalState='Good';OriginalStateText='';Action='';Data=$null;Summary=$true} }
     return $need
 }
@@ -53,10 +56,11 @@ function Update-YumHealthView {
     $ui.Score.Text=[string]$r.Score; $ui.ScoreLabel.Text=[string]$r.Label
     $col=if($r.Score -ge 90){'Success'}elseif($r.Score -ge 75){'Brand'}elseif($r.Score -ge 55){'Warning'}else{'Danger'}
     try{ $ui.Score.Foreground=$ui.Score.TryFindResource($col) }catch{}
-    $ui.Status.Text=$(if($r.Bad){'{0} thing{1} to fix' -f $r.Bad,$(if($r.Bad -eq 1){''}else{'s'})}elseif($r.Warning){'{0} thing{1} worth a look' -f $r.Warning,$(if($r.Warning -eq 1){''}else{'s'})}else{'All good'})
-    try{ $ui.Status.Foreground=$ui.Status.TryFindResource($(if($r.Bad){'Danger'}elseif($r.Warning){'Warning'}else{'Success'})) }catch{}
-    $ui.Detail.Text=('Checked {0:g}. {1}' -f [datetime]$r.Checked,$(if((Get-YumViewMode) -eq 'Simple'){'Each card has a button that opens the page that fixes it.'}else{'Click a line to see what it means and open the page that fixes it.'}))
-    $ui.Counts.Text=('{0} to fix  •  {1} worth a look  •  {2} good' -f $r.Bad,$r.Warning,@($r.Items | Where-Object { $_.State -eq 'Good' }).Count)
+    $none=(Get-YumHealthNotMade -Items @($r.Items)).Count   # 5.29.3 (Q-064): said next to the score, never "All good"
+    $ui.Status.Text=$(if($r.Bad){'{0} thing{1} to fix' -f $r.Bad,$(if($r.Bad -eq 1){''}else{'s'})}elseif($r.Warning){'{0} thing{1} worth a look' -f $r.Warning,$(if($r.Warning -eq 1){''}else{'s'})}elseif($none){'Nothing wrong found'}else{'All good'})
+    try{ $ui.Status.Foreground=$ui.Status.TryFindResource($(if($r.Bad){'Danger'}elseif($r.Warning){'Warning'}elseif($none){'Info'}else{'Success'})) }catch{}
+    $ui.Detail.Text=('Checked {0:g}. {1}' -f [datetime]$r.Checked,$(if((Get-YumViewMode) -eq 'Simple'){'Many cards have a button that takes you to the right page.'}else{'Click a line to see what it means. Many have a button that takes you to the right page.'}))
+    $ui.Counts.Text=('{0} to fix  •  {1} worth a look  •  {2} good' -f $r.Bad,$r.Warning,@($r.Items | Where-Object { $_.State -eq 'Good' }).Count)+$(if($none){'  •  {0} not checked' -f $none}else{''})
     $ui.Bar.IsIndeterminate=$false; $ui.Bar.Value=100
     $ui.Details.Text=('Health score {0} ({1}) • {2} checks • {3:T}' -f $r.Score,$r.Label,@($r.Items).Count,[datetime]$r.Checked)
 }
@@ -89,7 +93,8 @@ function Update-YumHealthBars {
     } else { Hide-YumInfoBar -Bar $ui.DriveBar }
     $restart=@($items | Where-Object { [string]$_.Page -eq 'restart' }) | Select-Object -First 1
     if($null -ne $restart){
-        Set-YumInfoBar -Bar $ui.RestartBar -Kind Look -Bold 'Windows needs a restart' -Text 'to finish installing updates.' -ButtonText 'Restart now'
+        $rw=Get-YumRestartBarWords -Name ([string]$restart.Name)   # 5.29.3 (line 206): says "updates" only when Windows' own updates wait
+        Set-YumInfoBar -Bar $ui.RestartBar -Kind Look -Bold $rw.Bold -Text $rw.Text -ButtonText 'Restart now'
         $ui.RestartBarFix.Tag=@{State=$State;Row=$restart}
     } else { Hide-YumInfoBar -Bar $ui.RestartBar }
     return ($null -ne $drive)
@@ -161,10 +166,16 @@ function Start-YumHealthCheck {
         if($null -ne $res){ $st.Report=$res; try{ Save-YumHealthLast -Report $res }catch{}; $script:Yum['LastHealthLink']=[datetime]::MinValue; try{ Update-YumHealthLink }catch{} } else { $ui.Status.Text='Not checked'; $ui.Detail.Text='The health check stopped before it finished.'   # 5.28.8 (group 7, part 4): Try again and Copy details instead of a pointer to the log
             if(Test-YumPageShowing -Window $st.Window){ [void](Show-YumProblem -Heading 'The health check stopped before it finished.' -Message 'Nothing was changed on this PC.' -ErrorInfo $err -Context 'Health check' -ActionText 'Try again' -OnAction { param($a) Start-YumHealthCheck -State $a } -ActionArgument $st) } }
         Update-YumHealthView -State $st
-        try{ if($null -ne $res){ Show-YumToast -Text ('Health score {0} - {1}' -f $res.Score,$res.Label) } }catch{}
+        try{ if($null -ne $res){ Show-YumToast -Text (Get-YumHealthToastText -Report $res) } }catch{}
         Start-YumHealthPendingTest -State $st
     })
     $t.Start()
+}
+
+function Get-YumHealthToastText {
+    param($Report)
+    $n=(Get-YumHealthNotMade -Items @($Report.Items)).Count   # 5.29.3 (Q-064)
+    return ('Health score {0} - {1}{2}' -f $Report.Score,$Report.Label,$(if($n){' ({0} not checked)' -f $n}else{''}))
 }
 
 function Start-YumHealthPendingTest {
@@ -323,7 +334,7 @@ function Get-YumHealthLastPath { return (Join-Path ([string]$script:Yum.ConfigDi
 function Save-YumHealthLast {
     param($Report)
     $upd=0; $sec=0; foreach($i in @($Report.Items)){ try{ if($i.Area -eq 'Updates' -and $i.State -in 'Bad','Warning'){ $upd+=[int]$i.Count }; if($i.Area -in 'Security','Network' -and $i.State -in 'Bad','Warning'){ $sec+=[math]::Max(1,[int]$i.Count) } }catch{} }
-    try{ ([pscustomobject]@{Score=$Report.Score;Label=$Report.Label;Bad=$Report.Bad;Warning=$Report.Warning;UpdatesCount=$upd;SecurityCount=$sec;Checked=([datetime]$Report.Checked).ToString('o')} | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumHealthLastPath) -Encoding UTF8 }catch{}
+    try{ ([pscustomobject]@{Score=$Report.Score;Label=$Report.Label;Bad=$Report.Bad;Warning=$Report.Warning;UpdatesCount=$upd;SecurityCount=$sec;NotMade=(Get-YumHealthNotMade -Items @($Report.Items)).Count;Checked=([datetime]$Report.Checked).ToString('o')} | ConvertTo-Json) | Set-Content -LiteralPath (Get-YumHealthLastPath) -Encoding UTF8 }catch{}
 }
 function Get-YumHealthLast {
     try{ $p=Get-YumHealthLastPath; if([IO.File]::Exists($p)){ return (Get-Content -LiteralPath $p -Raw | ConvertFrom-Json) } }catch{}
@@ -372,12 +383,12 @@ function Update-YumHealthLink {
     $b=$script:Yum.Ui['HealthLink']; if($null -eq $b){ return }
     if(((Get-Date)-[datetime]$script:Yum['LastHealthLink']).TotalSeconds -lt 20){ return }
     $script:Yum['LastHealthLink']=Get-Date
-    $h=$null; try{ $pg=$script:Yum.Pages['Health']; if($pg -and $pg.Window.Tag -and $pg.Window.Tag['Report']){ $r=$pg.Window.Tag.Report; $h=[pscustomobject]@{Score=$r.Score;Bad=$r.Bad;Warning=$r.Warning;Checked=$r.Checked} } }catch{}
+    $h=$null; try{ $pg=$script:Yum.Pages['Health']; if($pg -and $pg.Window.Tag -and $pg.Window.Tag['Report']){ $r=$pg.Window.Tag.Report; $h=[pscustomobject]@{Score=$r.Score;Bad=$r.Bad;Warning=$r.Warning;Checked=$r.Checked;NotMade=(Get-YumHealthNotMade -Items @($r.Items)).Count} } }catch{}
     if($null -eq $h){ $h=Get-YumHealthLast }
     # 5.28.8 (group 7, 1a): no arrow at the end - it is a button that runs or shows the check, not a link.
     if($null -eq $h){ $b.Content='Run a health check'; return }
     $age=999; try{ $age=((Get-Date)-[datetime]$h.Checked).TotalDays }catch{}
-    $what=if([int]$h.Bad){'{0} to fix' -f [int]$h.Bad}elseif([int]$h.Warning){'{0} to look at' -f [int]$h.Warning}else{'all good'}
+    $what=if([int]$h.Bad){'{0} to fix' -f [int]$h.Bad}elseif([int]$h.Warning){'{0} to look at' -f [int]$h.Warning}elseif($null -ne $h.PSObject.Properties['NotMade'] -and [int]$h.NotMade){'{0} not checked' -f [int]$h.NotMade}else{'all good'}   # 5.29.3 (Q-064)
     $b.Content=if($age -gt 7){'Health {0} · checked {1:N0} days ago' -f [int]$h.Score,$age}else{'Health {0} · {1}' -f [int]$h.Score,$what}
     try{ $b.Foreground=$b.TryFindResource($(if([int]$h.Bad -or $age -gt 7){'Warning'}else{'Text'})) }catch{}
 }
@@ -418,7 +429,7 @@ function Invoke-YumHealthReminder {
         $script:Yum['LastHealthReminderTick']=Get-Date
         if($null -eq $script:Yum['StartedAt']){ $script:Yum['StartedAt']=Get-Date; return }
         if(((Get-Date)-[datetime]$script:Yum['StartedAt']).TotalMinutes -lt 10){ return }
-        try{ if($script:Yum.Snapshot -and $script:Yum.Snapshot.Game -and [bool]$script:Yum.Snapshot.Game.Detected){ return } }catch{}
+        if((Get-YumGamePidToProtect -Snapshot $script:Yum.Snapshot) -gt 0){ return }
         $last=Get-YumHealthLast; $age=999; try{ if($last){ $age=((Get-Date)-[datetime]$last.Checked).TotalDays } }catch{}
         if($age -lt 7){ return }
         $nudged=[datetime]::MinValue; try{ if($script:Yum.Config['HealthReminderAt']){ $nudged=[datetime]$script:Yum.Config['HealthReminderAt'] } }catch{}

@@ -1,0 +1,41 @@
+# YUMRAM 5.29.3 (D-026): ONE game noticed and shared by the real installed YUMRAM, to a local stand-in only (never the
+# live results server: config points at https://localhost, hosts sends the live name to 0.0.0.0). QA 2026-12-22;
+# script Tests/Ci/GameShare5293.ps1. It installs and runs a real YUMRAM.exe, so it runs only on GitHub's machines.
+# Round one: on the PR head (built here). Round two: draft-check.yml passes -Files with the draft's exact files.
+name: game-share-5293
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'Launcher/**', 'App/**', 'Core/**', 'Config/**', 'UI/**', 'Server/community-worker.js', 'Tests/Ci/GameShare5293.ps1', '.github/workflows/game-share-5293.yml' ]
+permissions:
+  contents: read
+jobs:
+  game-share:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ 'windows-2022', 'windows-2025' ]
+        care: [ 'off', 'on' ]   # memory care: off as on a new install (G1), on (G2)
+        notice: [ 'seen', 'unseen' ]   # unseen (Q-019): shared before, but the notice before the first game was never seen - nothing may be sent
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: One game noticed and shared (stand-in server only)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\GameShare5293.ps1 -Repo "$env:GITHUB_WORKSPACE" -Out "$env:RUNNER_TEMP\gs" ${{ matrix.care == 'on' && '-MemoryCareOn' || '' }} ${{ matrix.notice == 'unseen' && '-NoticeUnseen' || '' }}
+          exit $LASTEXITCODE
+      - name: Keep the results (14 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
+        with:
+          name: game-share-5293-${{ matrix.os }}-${{ matrix.care }}-${{ matrix.notice }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}\gs\game-share-5293.txt
+            ${{ runner.temp }}\gs\game-share-5293.json
+            ${{ runner.temp }}\gs\sent-body.json
+            ${{ runner.temp }}\gs\stand-in\requests.txt
+            ${{ runner.temp }}\gs\YUMRAM.log

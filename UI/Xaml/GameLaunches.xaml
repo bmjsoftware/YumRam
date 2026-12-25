@@ -15,7 +15,7 @@
     <StackPanel Margin="0,0,0,12">
       <TextBlock Text="Play with YUMRAM" FontSize="22" FontWeight="SemiBold"/>
       <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"
-                 Text="Press Play and YUMRAM first takes memory back from programs that are idle right now, then starts the game - so it loads into room that is ready. It never touches the game, its launcher, voice chat, overlays or anti-cheat, and it never empties the whole cache (the game would read it back from disk). If preparing takes longer than a few seconds, the game starts anyway."/>
+                 Text="Press Play and YUMRAM first takes memory back from programs that are idle right now, then starts the game - so it loads into room that is ready. It never empties the whole cache (the game would read it back from disk). If preparing takes longer than a few seconds, the game starts anyway."/>
     </StackPanel>
 
     <Grid Grid.Row="1">

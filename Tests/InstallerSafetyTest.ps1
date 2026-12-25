@@ -73,7 +73,7 @@ try{
     function Install-Old { if(Test-Path $inst){ Remove-Item $inst -Recurse -Force }; New-Item -ItemType Directory (Join-Path $inst 'App'),(Join-Path $inst 'Core') | Out-Null
         [IO.File]::WriteAllText((Join-Path $inst 'VERSION'),"1.0.0`r`n"); [IO.File]::WriteAllText((Join-Path $inst 'YUMRAM.exe'),'old exe'); [IO.File]::WriteAllText((Join-Path $inst 'App\YUMRAM.ps1'),'# old')
         [IO.File]::WriteAllText((Join-Path $inst 'Core\A.ps1'),'# old A'); [IO.File]::WriteAllText((Join-Path $inst 'Core\B.ps1'),'# old B'); [IO.File]::WriteAllText((Join-Path $inst 'config.json'),'{"mine":1}'); [IO.File]::WriteAllText((Join-Path $inst 'YUMRAM.log'),'my log') }
-    function Invoke-Setup { $p=Start-Process -FilePath $exe -ArgumentList @('/S','/NoLaunch','/NoRegister','/NoShortcuts',('"/D={0}"' -f $inst)) -Wait -PassThru -WindowStyle Hidden; return $p.ExitCode }
+    function Invoke-Setup { $p=Start-Process -FilePath $exe -ArgumentList @('/S','/NoLaunch','/Look=0','/NoRegister','/NoShortcuts',('"/D={0}"' -f $inst)) -Wait -PassThru -WindowStyle Hidden; return $p.ExitCode }
     Install-Old
     $code=Invoke-Setup
     Assert-That ($code -eq 0 -and [IO.File]::ReadAllText((Join-Path $inst 'Core\B.ps1')) -eq '# new B' -and [IO.File]::ReadAllText((Join-Path $inst 'config.json')) -eq '{"mine":1}' -and [IO.File]::ReadAllText((Join-Path $inst 'YUMRAM.log')) -eq 'my log') 'An upgrade installs the new files and keeps the user''s settings and log exactly.'

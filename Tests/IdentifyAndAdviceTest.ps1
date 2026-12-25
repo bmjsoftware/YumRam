@@ -34,13 +34,13 @@ Assert-That ($row.Risk -eq 'Protected') 'Active-game / foreground protection is 
 # 3. One advice vocabulary everywhere.
 Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Unknown';Category='Unknown';Name='x'})).Label -eq 'Careful') 'Unknown -> Careful.'
 Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Protected';Category='Windows System';Name='dwm'})).Label -eq 'Keep') 'Protected -> Keep.'
-Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Candidate';Category='Apps';Name='foo'})).Label -eq 'Turn off is fine') 'Candidate -> Turn off is fine.'
+Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Candidate';Category='Apps';Name='foo'})).Label -eq 'Your call') 'Candidate -> Your call (D-047: "Turn off is fine" never by itself).'
 Assert-That ((Get-YumRecordAdvice -Record ([pscustomobject]@{Risk='Review';Category='Apps';Name='AsusSwitch';Publisher='ASUSTeK'})).Label -eq 'Your call') 'Optional ASUS helper -> Your call.'
 Assert-That ((Get-YumKindAdvice -Kind 'Hardware' -Name 'voicemeeter8x64').Label -eq 'Keep') "What's running: VoiceMeeter -> Keep."
 Assert-That ((Get-YumKindAdvice -Kind 'Background' -Name 'AsusSoftwareManager').Label -eq 'Your call') "What's running: ASUS updater -> Your call."
 Assert-That ((Get-YumKindAdvice -Kind 'Unknown' -Name 'zzz').Label -eq 'Careful') "What's running: unknown -> Careful."
-Assert-That ((Get-YumStartupSuggestion -Name 'MyASUS Switch' -ExePath 'C:\x\AsusSwitch.exe' -Publisher 'ASUSTeK' -Kind 'App').Level -eq 'Your call') 'Startup: optional ASUS helper -> Your call.'
-Assert-That ((Get-YumStartupSuggestion -Name 'RtkAudUService' -ExePath 'C:\x\RtkAudUService64.exe' -Publisher 'Realtek' -Kind 'App').Level -eq 'Careful') 'Startup: hardware stays "Keep on (device)".'
+Assert-That ((Get-YumStartupSuggestion -Name 'MyASUS Switch' -ExePath 'C:\x\AsusSwitch.exe' -Publisher 'ASUSTeK' -Kind 'App' -FromStore).Level -eq 'Your call') 'Startup: optional ASUS helper -> Your call.'
+Assert-That ((Get-YumStartupSuggestion -Name 'RtkAudUService' -ExePath 'C:\x\RtkAudUService64.exe' -Publisher 'Realtek' -Kind 'App').Level -eq 'Careful') 'Startup: hardware is "Careful".'
 
 # 4. Classic installed programs + file location (read-only).
 $progs=@(Get-YumScannerProgramRows -MaxItems 500)
@@ -81,6 +81,44 @@ Assert-That ($script:YumResearchRegistryInventory.Count -ge [math]::Floor($progs
 Assert-That ((Get-YumResearchOverlapFast ([string[]]@(Convert-YumResearchText 'Google Chrome')) (Get-YumResearchTokenSet 'Chrome browser by Google')) -eq (Get-YumResearchTokenOverlap -Left 'Google Chrome' -Right 'Chrome browser by Google')) 'Fast overlap gives the same score.'
 $drv=Get-YumResearchPlacement -Name 'NVIDIA Graphics Driver 617.42' -Publisher 'NVIDIA Corporation' -Category 'Apps' -Risk 'Review' -RegistryEvidence @([pscustomobject]@{Score=70;Publisher='NVIDIA Corporation'})
 Assert-That ($drv.Placement -eq 'Drivers / Hardware') ('Driver package placed as {0}' -f $drv.Placement)
+
+# 7b. 5.29.3 (Q-137): WebView2 is known, also when Windows' list of programs names no maker (then the entry scores 50).
+$wv='Microsoft Edge WebView2 Runtime'; $noMaker=@([pscustomobject]@{Score=50;Publisher=''})
+$guide=Get-YumKnownApp -Name $wv -DisplayName $wv; Assert-That ($null -ne $guide -and $guide.Advice -eq 'Keep') 'WebView2 is in the program guide.'
+Assert-That ($null -eq (Get-YumKnownApp -Name 'msedgewebview2' -Path 'C:\x\msedgewebview2.exe' -DisplayName 'x')) 'Only that exact name is meant, not every file named like it.'
+$with=Get-YumResearchPlacement -Name $wv -Path '' -Publisher 'Unknown' -Category 'Apps' -Risk 'Review' -RegistryEvidence $noMaker -KnownLabel $guide.Label -KnownCategory $guide.Category
+$bare=Get-YumResearchPlacement -Name $wv -Path '' -Publisher 'Unknown' -Category 'Apps' -Risk 'Review' -RegistryEvidence $noMaker
+Assert-That ($with.Placement -eq 'Identified Applications') ('WebView2 without a maker is identified: {0}' -f $with.Placement)
+Assert-That ($bare.Placement -match '^Unknown') ('Control: without the guide it is not: {0}' -f $bare.Placement)
+#     What was found stays in a normal look-up; a look-up from scratch asks anew.
+$rec=[pscustomobject]@{Key=('prog:'+$wv);Source='Program';Name=$wv;DisplayName=$wv;Publisher='Unknown';Path='';Version='1.0';Category='Apps';Risk='Review';Confidence=55;Reason='Installed program';Live=$true}
+$look={ param($Record,[switch]$Again) @((Invoke-YumResearch -Records @($Record) -RunId ([guid]::NewGuid().ToString('N')) -ForceFreshResearch:$Again).Records)[0] }
+$first=& $look $rec; $how1=[string]$first.ResearchRunDisposition; $label1=(Get-YumRecordAdvice -Record $first).Label
+$first.Risk='Review'; $first.ActionLane='remembered'; $next=& $look $first; $how2=[string]$next.ResearchRunDisposition; $lane2=[string]$next.ActionLane
+$fresh=& $look $next -Again; $how3=[string]$fresh.ResearchRunDisposition
+Assert-That ($how1 -eq 'Researched' -and $label1 -eq 'Keep') ('WebView2 is looked up: {0}, {1}' -f $how1,$label1)
+Assert-That ($how2 -eq 'Unchanged' -and $lane2 -eq 'remembered') ('A normal look-up keeps the answer it has: {0}, {1}' -f $how2,$lane2)
+Assert-That ($how3 -eq 'Researched' -and [string]$fresh.ActionLane -ne 'remembered') ('A look-up from scratch does not keep it: {0}, {1}' -f $how3,$fresh.ActionLane)
+#     (Q-095, QA) The same name in an entry any program can write: "Your call" before and after the look-up. So does "Microsoft".
+foreach($c in @(@($wv,'Unknown','SaysSo'),@('Microsoft Windows Runtime X','Microsoft Corporation',''))){
+    $own=[pscustomobject]@{Key=('own:'+$c[0]);Source='Program';Name=$c[0];DisplayName=$c[0];Publisher=$c[1];Path='';Version='1.0';Category='Apps';Risk='Review';Confidence=60;Reason='It says so';Live=$true;KnownApp='';Advice=$c[2];ClaimUnproven=$true}
+    $before=(Get-YumRecordAdvice -Record $own).Label; $after=& $look $own; $says=(Get-YumRecordAdvice -Record $after).Label
+    Assert-That ($before -eq 'Your call' -and [string]$after.ResearchRunDisposition -eq 'Researched' -and $says -in 'Your call','Careful') ('{0}, only for this user: {1}, after the look-up {2}' -f $c[0],$before,$says)
+}
+#     (QA) The whole look-up from scratch, both ways: a part of Windows keeps "Keep"; a file that only calls itself one doesn't.
+$fake=Join-Path $env:TEMP 'SecurityHealthTool.txt'; [IO.File]::WriteAllText($fake,'no program, only a file')
+try{
+    foreach($c in @(@('Microsoft Visual Studio 2010 Tools for Office Runtime (x64)','','Program','Microsoft runtime or component other programs need',$true),@('Windows Defender Firewall',"$env:SystemRoot\System32\svchost.exe",'Service','Service reports it cannot be stopped',$true),@('SecurityHealth',$fake,'Process','Security software',$false))){
+        $part=[pscustomobject]@{Key=('part:'+$c[0]);Source=$c[2];Name=$c[0];DisplayName=$c[0];Publisher='Microsoft Corporation';Path=$c[1];Version='1.0';Category='Protected';Risk='Protected';ScanRisk='Protected';Confidence=98;Reason=$c[3];Live=$true}
+        $after=& $look $part -Again; $says=(Get-YumRecordAdvice -Record $after).Label
+        Assert-That ([string]$after.ResearchRunDisposition -eq 'Researched' -and ($says -eq 'Keep') -eq $c[4]) ('{0} at "{1}", looked up from scratch: {2} ({3})' -f $c[0],$c[1],$says,$after.Placement)
+    }
+}finally{ Remove-Item -LiteralPath $fake -Force -ErrorAction SilentlyContinue }
+
+# 7c. 5.29.3: every running service is on the list, also those Windows says nothing more about without administrator rights.
+$sink=New-Object System.Collections.Generic.List[string]; $listed=@(Get-YumScannerServiceRows -MaxItems 5000 -ErrorSink $sink | ForEach-Object { $_.ServiceName })
+$left=@(foreach($n in 'mpssvc','BFE','RpcSs','RpcEptMapper','DcomLaunch','WinDefend','EventLog','Dnscache'){ $s=Get-Service -Name $n -ErrorAction SilentlyContinue; if($null -ne $s -and [string]$s.Status -eq 'Running' -and $listed -notcontains $n){ $n } })
+Assert-That ($left.Count -eq 0) ('Running, but not on the list: {0} ({1})' -f ($left -join ', '),($sink -join ' / '))
 
 # 8. Signer / publisher check (5.15.2 fix: the old check compared the wrong way round and never matched).
 Assert-That (Test-YumSignerMatchesPublisher -Signer 'CN=Discord Inc., O=Discord Inc., L=San Francisco, S=California, C=US' -Publisher 'Discord Inc.') 'Discord signer matches Discord publisher.'

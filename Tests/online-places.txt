@@ -1,0 +1,92 @@
+# Every place in YUMRAM's code that goes online, or starts something that does, with its row on the privacy page
+# (https://bmjsoftware.github.io/privacy.html). Read by Tests\OnlinePlacesTest.ps1 on every build (D-041 addendum, 23 December 2026).
+# A new place: put it on the privacy page first, then here. .\Tests\OnlinePlacesTest.ps1 -Missing prints what has no line yet.
+# "row <name>: <how the row starts on the page>". Then: file > function > kind | row name(s) | remark (may be left out).
+# Instead of a row name: nothing = contacts nothing itself, settings = opens Windows' own settings, browser = opens your browser.
+# Compared with the live page (website 67b38c9) by Engineering on 23 December 2026.
+row update: Update check
+row updates: Updates for your programs, drivers and firmware
+row install: Installing those updates
+row bios: BIOS update check
+row dns-test: DNS speed test
+row virustotal: VirusTotal lookup with your own key
+row games-get: Community game results (receiving)
+row games-send: Community game results (sharing "Measure games" results); How your games run
+row threat-list: YUMRAM threat database
+row vpn-check: VPN check, steps 1 to 3
+row own-vpn: Your own VPN tunnel
+row vpn-driver: VPN driver download
+row free-vpn: Free VPN; Free VPN repair
+row speed-test: Internet speed test
+row ad-block: Ad and tracker blocking
+row identify: Identifying a program
+row look-it-up: Program lookup (Uninstall programs, "Look it up")
+row links: Links you click; "Report a problem"; "Check on VirusTotal"
+
+Core/Admin/SystemAdmin.ps1 > Get-SysWinget > winget | nothing | only finds the program
+Core/Admin/SystemAdmin.ps1 > Invoke-SysHosts > web request | ad-block
+Core/Admin/SystemAdmin.ps1 > Invoke-SysWindowsUpdate > Windows Update | install
+Core/Admin/SystemAdmin.ps1 > Invoke-SysWinget > winget | install
+Core/Admin/VpnAdmin.ps1 > Install-VpnDriver > web request | vpn-driver
+Core/Admin/VpnAdmin.ps1 > Wait-VpnRepairConnected > name look-up | free-vpn
+Core/ClamAv.ps1 > Update-YumBadExtensionList > web request | threat-list
+Core/ClamAv.ps1 > Update-YumExtensionReasons > web request | threat-list
+Core/ClamAv.ps1 > Update-YumThreatDb > web request | threat-list
+Core/Community.ps1 > Send-YumCommunityResults > web request | games-send
+Core/Community.ps1 > Update-YumCommunityKnowledge > web request | games-get
+Core/DeviceUpdates.ps1 > ConvertTo-YumDeviceUpdateRows > opens a page | settings
+Core/DeviceUpdates.ps1 > Export-YumWingetList > winget | updates | the button that saves your list of programs on the Updates page
+Core/DeviceUpdates.ps1 > Get-YumAsusBiosLatest > web request | bios
+Core/DeviceUpdates.ps1 > Get-YumDriverOffersNow > Windows Update | updates
+Core/DeviceUpdates.ps1 > Get-YumRuntimeArchUpdates > winget | updates
+Core/DeviceUpdates.ps1 > Get-YumWindowsUpdateOffersNow > Windows Update | updates
+Core/DeviceUpdates.ps1 > Get-YumWingetHomepage > winget | updates
+Core/DeviceUpdates.ps1 > Get-YumWingetInstalledIds > winget | updates
+Core/DeviceUpdates.ps1 > Get-YumWingetInstalledVersion > winget | updates, install
+Core/DeviceUpdates.ps1 > Get-YumWingetPackageInfo > winget | updates, install
+Core/DeviceUpdates.ps1 > Get-YumWingetResult > winget | nothing | only explains an answer
+Core/DeviceUpdates.ps1 > Get-YumWingetSources > winget | updates
+Core/DeviceUpdates.ps1 > Invoke-YumAutoAppUpdates > winget | install
+Core/DeviceUpdates.ps1 > Invoke-YumRuntimeArchInstall > winget | install
+Core/DeviceUpdates.ps1 > Invoke-YumWingetAsDesktopUser > winget | install
+Core/DeviceUpdates.ps1 > Invoke-YumWingetUpgrade > winget | install
+Core/DeviceUpdates.ps1 > Read-YumWingetImport > winget | nothing | reads a file on this PC
+Core/DeviceUpdates.ps1 > Test-YumAsusBiosPage > web request | bios
+Core/DeviceUpdates.ps1 > Test-YumWingetPreflight > winget | install
+Core/Dns.ps1 > Measure-YumDnsServer > name look-up | dns-test | asks Google's DNS service (8.8.8.8) and three others for ten names, google.com is one of them; the page names both
+Core/PartClaims.ps1 > - > web request | nothing | a list of program names, to see what a start-up entry or a service runs
+Core/Report.ps1 > Open-YumReportProblem > opens a page | links
+Core/Research.ps1 > Get-YumOnlineResearch > web request | identify
+Core/ScanEngine.cs > - > web request | nothing | words the virus scan looks for in files
+Core/Security.ps1 > Get-YumNetworkExposureRows > opens a page | settings
+Core/Security.ps1 > Get-YumOutdatedApps > winget | updates
+Core/Security.ps1 > Get-YumPrivacyRows > opens a page | settings
+Core/Security.ps1 > Get-YumSecurityChecks > opens a page | settings
+Core/Security.ps1 > Get-YumWingetPath > winget | nothing | only finds the program
+Core/Security.ps1 > Invoke-YumWingetRead > winget | updates, install, look-it-up
+Core/Uninstaller.ps1 > Get-YumProgramAiSummary > web request | look-it-up
+Core/Uninstaller.ps1 > Get-YumProgramCatalogInfo > winget | look-it-up
+Core/Uninstaller.ps1 > Get-YumProgramOnlineSummary > web request | look-it-up
+Core/Uninstaller.ps1 > Invoke-YumWingetReadTimed > winget | look-it-up
+Core/Updates.ps1 > Invoke-YumUpdateRequest > web request | update
+Core/VirusTotal.ps1 > Invoke-YumVirusTotalLookup > web request | virustotal
+Core/Vpn.ps1 > Get-YumDnsResolverIps > name look-up | vpn-check | asks for a name of Akamai's and one of Google's (o-o.myaddr.l.google.com); the page names both
+Core/Vpn.ps1 > Get-YumIpOwner > web request | vpn-check
+Core/Vpn.ps1 > Get-YumPublicConnection > web request | vpn-check
+Core/Vpn.ps1 > Measure-YumInternetSpeed > web request | speed-test
+Core/VpnTunnel.cs > - > connection | own-vpn, free-vpn
+Core/VpnTunnel.cs > - > name look-up | own-vpn, free-vpn
+Core/WindowsBloat.ps1 > Open-YumBloatStorePage > opens a page | links | opens the Microsoft Store
+Core/WireGuard.ps1 > Test-YumInternetReach > connection | own-vpn, free-vpn
+Core/YumVpn.ps1 > Invoke-YumWarpApi > web request | free-vpn
+UI/CommunityDialog.ps1 > Show-YumCommunityShareDialog > opens a page | links
+UI/Dialogs.ps1 > Initialize-YumSettingsShell > opens a page | links
+UI/Dialogs.ps1 > Show-YumAbout > opens a page | links
+UI/SecurityPage.ps1 > Invoke-YumSecurityAction > opens a page | links
+UI/UninstallerPage.ps1 > Show-YumProgramInfoWindow > opens a page | links
+UI/UpdatesPage.ps1 > Invoke-YumUpdatesBackground > winget | updates, install
+UI/UpdatesPage.ps1 > New-YumProgramRows > winget | nothing | text only
+UI/UpdatesPage.ps1 > Show-YumUpdates > winget | updates, install
+UI/UpdatesPage.ps1 > Start-YumProgramUpdates > winget | install
+UI/UpdatesPage.ps1 > Start-YumPublisherCheck > winget | updates
+UI/UpdatesPage.ps1 > Start-YumUpdatesLoad > winget | updates

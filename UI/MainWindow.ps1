@@ -34,6 +34,11 @@ function Read-YumXamlText {
 function Test-YumAdministrator {
     try{$id=[Security.Principal.WindowsIdentity]::GetCurrent();$p=New-Object Security.Principal.WindowsPrincipal($id);return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)}catch{return $false}
 }
+function Test-YumAskedForRights {
+    # 5.29.3 (line 255): this YUMRAM was started by a YUMRAM that asked Windows for administrator rights. The word is on this
+    # start's command line only (App\YUMRAM.ps1): no file and no setting, so nothing stays behind when a start breaks off.
+    try{ return [bool]$script:Yum['AskedForRights'] }catch{ return $false }
+}
 function Start-YumElevated {
     if(Test-YumAdministrator){
         # 5.28.4 (GitHub #16): the admin-only copy hands over to the user's YUMRAM when it no longer matches it; an
@@ -47,6 +52,16 @@ function Start-YumElevated {
     # in Settings). Never: keep running without administrator (admin-only reclaim steps are skipped).
     $mode='Ask';try{$mode=Get-YumElevationMode}catch{}
     if($mode -eq 'Never'){Write-YumLog 'Starting without administrator (Settings: never ask).';return $true}
+    # 5.29.3 (line 255): Windows was already asked for this start, or the YUMRAM task started this copy, and there are still no
+    # rights. Asking again went round without an end and no window ever opened. Now YUMRAM opens without them and says so.
+    $why=''
+    if(Test-YumAskedForRights){ $why='Windows was asked once and started YUMRAM without administrator rights' }
+    else{ $inCopy=$false; try{ $inCopy=[bool](Test-YumRunningProtected) }catch{}; if($inCopy){ $why='the YUMRAM task started YUMRAM without administrator rights' } }
+    if($why){
+        Write-YumLog ('Starting without administrator: {0}. YUMRAM does not ask again in this start.' -f $why)
+        $script:Yum['ElevationNotice']='Windows did not start YUMRAM as administrator, so it runs without it and a few deep-cleaning steps are skipped.'
+        return $true
+    }
     if($mode -eq 'NoPrompt' -or $null -ne (Get-YumElevatedTask)){
         if(Start-YumViaElevatedTask){Write-YumLog 'Started the administrator instance through the YUMRAM scheduled task (no prompt).';return $false}
         Write-YumLog 'No-prompt start not available right now; asking Windows once instead (that start repairs it).'
@@ -56,7 +71,7 @@ function Start-YumElevated {
         $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         if(-not (Test-Path -LiteralPath $scriptPath)){throw "YUMRAM startup script not found: $scriptPath"}
         $quotedScript='"{0}"' -f ($scriptPath -replace '"','\"')
-        $arguments='-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File {0}' -f $quotedScript
+        $arguments='-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File {0} -AskedForRights' -f $quotedScript   # 5.29.3 (line 255)
         Write-YumLog ('Requesting elevation for: {0}' -f $scriptPath)
         $proc=Start-Process -FilePath $powershell -Verb RunAs -WindowStyle Hidden -ArgumentList $arguments -WorkingDirectory $script:Yum.Root -PassThru -ErrorAction Stop
         if($null -eq $proc){throw 'Windows did not return an elevated process handle.'}
@@ -68,7 +83,7 @@ function Start-YumElevated {
         Write-YumLogException -Context 'Elevation launch failed; continuing without administrator' -Exception $_.Exception
         $declined=$false; try{ $declined=([int]$_.Exception.NativeErrorCode -eq 1223) }catch{}
         if(-not $declined){ try{ $declined=($_.Exception.InnerException -and [int]$_.Exception.InnerException.NativeErrorCode -eq 1223) }catch{} }
-        $script:Yum['ElevationNotice']=$(if($declined){'YUMRAM is running without administrator rights, so a few deep-cleaning steps are skipped. Settings > General can stop Windows asking.'}else{'Windows did not start YUMRAM as administrator, so it runs without it and a few deep-cleaning steps are skipped.'})
+        $script:Yum['ElevationNotice']=$(if($declined){'YUMRAM is running without administrator rights, so a few deep-cleaning steps are skipped.'}else{'Windows did not start YUMRAM as administrator, so it runs without it and a few deep-cleaning steps are skipped.'})
         return $true
     }
 }
@@ -431,7 +446,7 @@ function Update-YumUiFromSnapshot {
             $script:Yum.Ui.CPU.Text='{0:N1}%' -f $cpuNow
             $script:Yum.Ui.GPU.Text='{0:N0}%' -f $gpuNow
             Update-YumGpuRing -Percent $gpuNow
-            $script:Yum.Ui.Game.Text=if($s.Game.Detected){$s.Game.ProcessName}else{'None'}
+            $script:Yum.Ui.Game.Text=if($s.Game.Detected){$s.Game.ProcessName}elseif(-not (Test-YumGameDetectionOn)){'Detection is off'}else{'None'}
             try{ Update-YumGameCard -Snapshot $s }catch{}
             $availablePct=if([double]$m.TotalGB -gt 0){([double]$m.AvailableGB/[double]$m.TotalGB)*100}else{0}
             $script:Yum.Ui.Usage.Text='{0:N2} / {1:N2} GB  •  Available {2:N2} GB ({3:N1}%)' -f $m.UsedGB,$m.TotalGB,$m.AvailableGB,$availablePct
@@ -472,7 +487,7 @@ function Update-YumUiFromSnapshot {
         # 5.8: just started (or resumed) and no new sample yet - say so instead of 'Paused' / 'delayed'.
         $startedAt=[datetime]::MinValue;try{$startedAt=[datetime]$script:Yum['MonitoringStartedAt']}catch{}
         if($script:Yum.LastCoreTelemetryUpdate -lt $startedAt -and ((Get-Date)-$startedAt).TotalSeconds -lt 5){$script:Yum.Ui.Status.Text='● Starting…';$script:Yum.Ui.Status.Foreground=Get-YumBrush '#FDE68A';return}
-        if($age -gt 3){$script:Yum.Ui.Status.Text=' Readings late';$script:Yum.Ui.Status.Foreground=Get-YumBrush '#FDE68A';Set-YumFooter -Routine (' Readings are late (last one {0:N1} s ago) - the PC is very busy.' -f $age)}elseif($null -ne $script:Yum.TelemetryTimer -and $script:Yum.LastCoreTelemetryUpdate -ne [datetime]::MinValue){$script:Yum.Ui.Status.Text='● Monitoring';$script:Yum.Ui.Status.Foreground=Get-YumBrush $script:Yum.Config.GPUColor;$pressure=Get-YumPressureDecision -Memory $m -Mode $script:Yum.Config.Mode;if($pressure.Emergency){$rb=$false;try{$rb=[bool](Test-YumReclaimBusy)}catch{};Set-YumFooter -Routine $(if($rb){' RAM is almost full - Free RAM is working on it now.'}else{' RAM is almost full - programs may slow down. Press Free RAM now.'})}elseif($null -ne $script:Yum.GameSession -and [bool]$script:Yum.GameSession['GoalMeasured'] -and $target -lt [double]$script:Yum.Config.MinimumAvailableGB){Set-YumFooter -Routine (' Game running - keeping {0:N1} GB free while you play (normally {1:N1} GB); now {2:N1} GB.' -f $target,[double]$script:Yum.Config.MinimumAvailableGB,$m.AvailableGB)}elseif($m.AvailableGB -lt $target){Set-YumFooter -Routine (' Less free RAM than your goal ({0:N1} GB) - YUMRAM is freeing some from idle programs.' -f $target)}elseif($pressure.ShouldClean){Set-YumFooter -Routine ' RAM is getting full - YUMRAM is keeping an eye on it.'}else{Set-YumFooter -Routine ('Everything looks comfy   •  {0:N1} GB free for programs  •  your goal {1:N1} GB' -f $m.AvailableGB,$target)}}else{$script:Yum.Ui.Status.Text='● Paused';$script:Yum.Ui.Status.Foreground=Get-YumBrush '#FDE68A'}
+        if($age -gt 3){$script:Yum.Ui.Status.Text=' Readings late';$script:Yum.Ui.Status.Foreground=Get-YumBrush '#FDE68A';Set-YumFooter -Routine (' Readings are late (last one {0:N1} s ago) - the PC is very busy.' -f $age)}elseif($null -ne $script:Yum.TelemetryTimer -and $script:Yum.LastCoreTelemetryUpdate -ne [datetime]::MinValue){$script:Yum.Ui.Status.Text='● Monitoring';$script:Yum.Ui.Status.Foreground=Get-YumBrush $script:Yum.Config.GPUColor;$pressure=Get-YumPressureDecision -Memory $m -Mode $script:Yum.Config.Mode;if($pressure.Emergency){$rb=$false;try{$rb=[bool](Test-YumReclaimBusy)}catch{};Set-YumFooter -Routine $(if($rb){' RAM is almost full - Free RAM is working on it now.'}else{' RAM is almost full - programs may slow down. Press Free RAM now.'})}elseif($null -ne $script:Yum.GameSession -and [bool]$script:Yum.GameSession['GoalMeasured'] -and $target -lt [double]$script:Yum.Config.MinimumAvailableGB){Set-YumFooter -Routine (' Game running - keeping {0:N1} GB free while you play (normally {1:N1} GB); now {2:N1} GB.' -f $target,[double]$script:Yum.Config.MinimumAvailableGB,$m.AvailableGB)}elseif($m.AvailableGB -lt $target){Set-YumFooter -Routine (' Less free RAM than your goal ({0:N1} GB) - YUMRAM is freeing some.' -f $target)}elseif($pressure.ShouldClean){Set-YumFooter -Routine ' RAM is getting full - YUMRAM is keeping an eye on it.'}else{Set-YumFooter -Routine ('Everything looks comfy   •  {0:N1} GB free for programs  •  your goal {1:N1} GB' -f $m.AvailableGB,$target)}}else{$script:Yum.Ui.Status.Text='● Paused';$script:Yum.Ui.Status.Foreground=Get-YumBrush '#FDE68A'}
     }catch{Write-YumLogException -Context 'UI refresh failed' -Exception $_.Exception}
 }
 function Update-YumGameCard {
@@ -483,9 +498,11 @@ function Update-YumGameCard {
     $live=$script:Yum.GameSession
     $info=''; $advice=@(); $gpuPath=''; $gpuName=''; $gpuLine=''
     if($null -ne $live -and $null -ne $Snapshot -and [bool]$Snapshot.Game.Detected){
-        $user=[double]$script:Yum.Config.MinimumAvailableGB
-        if($null -ne $live['GoalGB'] -and [double]$live['GoalGB'] -lt $user){ $info=('Game goal {0:N1} GB free while you play (normally {1:N1} GB) - what this PC reaches with the game running. YUMRAM tops up at most every few minutes and leaves the game alone.' -f [double]$live['GoalGB'],$user) }
-        elseif($null -ne $live['GoalGB']){ $info=('Your goal ({0:N1} GB) still fits with the game running. The game is never touched.' -f $user) }
+        $user=[double]$script:Yum.Config.MinimumAvailableGB; $openNote=Get-YumGameOpenNote -Session $live
+        if($openNote){ $info=$openNote }
+        elseif($null -ne $live['GoalGB'] -and [double]$live['GoalGB'] -lt $user){ $info=('Game goal {0:N1} GB free while you play (normally {1:N1} GB) - what this PC reaches with the game running. YUMRAM tops up at most every few minutes and leaves the game alone.' -f [double]$live['GoalGB'],$user) }
+        elseif($null -ne $live['GoalGB']){ $info=('Your goal ({0:N1} GB) still fits with the game running. Memory care leaves the game alone.' -f $user) }
+        elseif($null -eq $script:Yum.TelemetryTimer){ $info='YUMRAM noticed your game. Automatic care is off, so it frees no memory by itself.' }   # Q-019
         else { $info='Game just started - measuring what free RAM this PC reaches with it running…' }
         $advice=@(Get-YumGameSessionAdvice -Session $live)
         try{ $g=$live['Gpu']; if($null -ne $g -and [string]$g.State -in 'Bad','Auto' -and [string]$g.Path){ $gpuPath=[string]$g.Path; $gpuName=[string]$g.Gpu; $gpuLine=[string]$g.Text } }catch{}
@@ -498,11 +515,11 @@ function Update-YumGameCard {
             # 5.28.6 (GitHub #40): graphics only when it was measured during the game.
             $gm=$null; try{ if($null -ne $last.PSObject.Properties['GpuMax']){ $gm=$last.GpuMax } }catch{}
             if($null -ne $last.CpuAvg){ $tip+=('Processor {0}% on average, {1}% at most{2}.' -f $last.CpuAvg,$last.CpuMax,$(if($null -ne $gm){'; graphics up to {0}%' -f $gm}else{''})) }
-            $tip+=('Device: {0}. Stored on this PC only (game-sessions.json).' -f $(if($last.Device){$last.Device}else{'unknown'}))
+            $tip+=('Device: {0}. Stored on this PC only (game-sessions.json). To delete it: Settings > CPU and gaming.' -f $(if($last.Device){$last.Device}else{'unknown'}))
             $ui.GameInfo.ToolTip=($tip -join [Environment]::NewLine)
             $advice=@(Get-YumGameSessionAdvice -Session $last)
             if([string]$last.GpuState -in 'Bad','Auto' -and [string]$last.GpuPath){ $gpuPath=[string]$last.GpuPath; $gpuLine=[string]$last.GpuText; $gpuName=([string]$last.GpuText -replace '^.*?(NVIDIA[^.]*?|AMD[^.]*?|Radeon[^.]*?|Intel Arc[^.]*?)( \(| makes|\.).*$','$1') }
-        }
+        }else{ $ui.GameInfo.ToolTip=$null }   # Q-019: deleted - its details go too
     }
     # 5.28.4 (GitHub #27): Gaming power mode - what plan is in use for the game, a button to put the user's plan back,
     # and a short note (in the window) each time it switches or restores.
@@ -516,6 +533,12 @@ function Update-YumGameCard {
         }
     }catch{}
     if($gpuPath -and [string]$script:Yum['GameGpuFixed'] -eq $gpuPath){ $gpuPath='' }
+    # 5.29.3: a program taken for a game by mistake, or a companion that shouldn't count.
+    if($null -ne $ui['GameNotOne']){
+        $k=''; try{ if($null -ne $Snapshot -and [bool]$Snapshot.Game.Detected -and $null -ne $Snapshot.Game.PSObject.Properties['Key']){ $k=[string]$Snapshot.Game.Key } }catch{}
+        $can=($k -and $null -ne $live -and -not (Test-YumNotGame -Key $k) -and [int]$live.ProcessId -eq [int]$Snapshot.Game.ProcessId)
+        $ui.GameNotOne.Tag=$(if($can){ @{Name=[string]$live.Name;Key=$k} }else{ $null }); $ui.GameNotOne.Visibility=$(if($can){'Visible'}else{'Collapsed'})
+    }
     $ui.GameInfo.Text=$info; $ui.GameInfo.Visibility=$(if($info){'Visible'}else{'Collapsed'})
     # 5.28.8 (group 7, 1b): the graphics-chip advice moves out of the advice lines into its warning bar, with its fix button.
     if($gpuPath -and $gpuLine){ $advice=@($advice | Where-Object { [string]$_ -ne $gpuLine }) }
@@ -554,7 +577,7 @@ function Update-YumUpdateUi {
         if([string]$r.Status -eq 'Available'){
             $ui.UpdateTitle.Text=('YUMRAM {0} is available' -f $r.Latest)
             $ui.UpdateText.Text=('You have {0}. The download is checked against its published SHA-256 before anything is installed; your settings and statistics are kept, and the current version is kept so you can go back.' -f $r.Current)
-            if(Test-YumAutoUpdateEnabled){ $ui.UpdateText.Text=('You have {0}. YUMRAM downloads it in the background, checks its SHA-256 and installs it right away - it only waits while you play. Your settings are kept. Or press Install and restart now.' -f $r.Current) }
+            if(Test-YumAutoUpdateEnabled){ $ui.UpdateText.Text=('You have {0}. YUMRAM downloads it in the background, checks its SHA-256 and installs it right away - it waits while you play and while YUMRAM is busy, for example with a virus scan or an update. Your settings are kept. Or press Install and restart now.' -f $r.Current) }
             $ui.UpdateBanner.Visibility='Visible'
             if(-not $script:Yum.Window.IsVisible -and -not (Test-YumAutoUpdateEnabled)){Show-YumTrayNotice -Title ('YUMRAM {0} is available' -f $r.Latest) -Text 'Open YUMRAM to install it.'}
         } else { $ui.UpdateBanner.Visibility='Collapsed' }
@@ -562,14 +585,41 @@ function Update-YumUpdateUi {
         try{ $a=$script:Yum.Pages['About']; if($null -ne $a){ $a.Window.FindName('UpdateStatus').Text=[string]$r.Message } }catch{}
     }catch{ Write-YumLogException -Context 'Update UI failed' -Exception $_.Exception }
 }
+function Get-YumWorkInProgress {
+    # 5.29.3 (Q-086): what YUMRAM is doing that a restart would cut off, in plain words, or ''. -Hard: only work that changes the
+    # PC (installing, uninstalling, cleaning, shredding, wiping): that also makes "Install and restart" wait.
+    # Every page says itself when it works (Busy, Jobs). A page that says so for a whole day is stuck and doesn't count.
+    param([switch]$Hard,[datetime]$Now=(Get-Date))
+    if($script:Yum['WipeJob']){ return 'YUMRAM is wiping free space' }
+    if([bool]$script:Yum['ShredBusy']){ return 'YUMRAM is shredding files' }
+    if([bool]$script:Yum['DiskAutoRunning']){ return 'a disk clean is running' }
+    $names=@{Updates='the Updates page is working';Uninstaller='the Uninstall page is working';WindowsBloat='the Windows bloat page is working';DiskCleanup='Disk cleanup is working';Security='a virus scan or security check is running';Vpn='the VPN page is working';Health='a health check is running'}
+    $since=$script:Yum['WorkSince']; if($null -eq $since){ $since=@{}; $script:Yum['WorkSince']=$since }
+    $why=''
+    foreach($k in @($script:Yum.Pages.Keys)){
+        $on=$false; try{ $t=$script:Yum.Pages[$k].Window.Tag; if($t -is [hashtable]){ $on=([bool]$t['Busy'] -or [int]$t['Jobs'] -gt 0 -or [bool]$t['SpeedBusy'] -or [bool]$t['FileBusy'] -or $null -ne $t['DupPs'] -or $null -ne $t['TidyPs'] -or ($null -ne $t['UpdateProc'] -and -not $t['UpdateProc'].Proc.HasExited)) } }catch{}
+        if(-not $on){ $since.Remove($k); continue }
+        if(-not $since.ContainsKey($k)){ $since[$k]=$Now }
+        if(($Now-[datetime]$since[$k]).TotalHours -ge 24){ continue }
+        if($Hard -and $k -notin 'Updates','Uninstaller','WindowsBloat','DiskCleanup'){ continue }
+        if(-not $why){ $why=$(if($names.ContainsKey([string]$k)){$names[[string]$k]}else{'an open page is working'}) }
+    }
+    if($why -or $Hard){ return $why }
+    try{ $bg=$script:Yum['ClamBg']; if($null -ne $bg -and $null -ne $bg.Ps -and -not $bg.Handle.IsCompleted){ return $(if([string]$bg.Op -eq 'update'){'the threat database is being updated'}else{'a virus scan is running'}) } }catch{}
+    return ''
+}
+
 function Get-YumUpdateBlocker {
     # 5.15.3: an automatic update only restarts YUMRAM when nothing important is going on. Returns why not, or ''.
-    try{ $s=$script:Yum.Snapshot; if($null -ne $s -and $null -ne $s.Game -and [bool]$s.Game.Detected){ return ('a game is running ({0})' -f [string]$s.Game.ProcessName) } }catch{}
+    # -Pressed: the user pressed Install and restart; then only work that changes the PC is waited for.
+    param([switch]$Pressed)
+    $work=''; try{ $work=Get-YumWorkInProgress -Hard:$Pressed }catch{ try{ Write-YumLogException -Context 'Update wait check' -Exception $_.Exception }catch{} }
+    if($Pressed){ return $work }
+    try{ $s=$script:Yum.Snapshot; if([bool]$script:Yum['GameIdle']){ $s=$null }; if($null -ne $s -and $null -ne $s.Game -and [bool]$s.Game.Detected){ return ('a game is running ({0})' -f [string]$s.Game.ProcessName) }; if((Get-YumGamePidToProtect -Snapshot $s) -gt 0){ return 'a game is running' } }catch{}
     try{ if(Test-YumReclaimBusy){ return 'Free RAM is working' } }catch{}
     try{ $iw=$script:Yum.IntelligenceWindow; if((Test-YumPageAlive -Window $iw) -and $null -ne $iw.Tag -and ([bool]$iw.Tag.Busy -or [bool]$iw.Tag.ResearchBusy)){ return 'YUMRAM is identifying your programs' } }catch{}
-    try{ if([bool]$script:Yum['DiskAutoRunning']){ return 'a disk clean is running' }; $dp=$script:Yum.Pages['DiskCleanup']; if($null -ne $dp -and $null -ne $dp.Window.Tag -and [bool]$dp.Window.Tag.Busy){ return 'Disk cleanup is working' } }catch{}
     try{ $b=[int]$script:Yum['CpuBenchPid']; if($b -gt 0 -and (Get-Process -Id $b -ErrorAction SilentlyContinue)){ return 'Measure games is running' } }catch{}
-    return ''
+    return $work
 }
 
 function Update-YumAutoUpdate {
@@ -610,8 +660,9 @@ function Update-YumAutoUpdate {
             if($null -eq $script:Yum['UpdateDownloadPs'] -and [int]$script:Yum['UpdateFailures'] -lt 3){ Start-YumUpdateDownload -Info $info }
             return
         }
-        $why=Get-YumUpdateBlocker
-        if($why -and -not $manual){ $script:Yum['UpdateHeadsUpAt']=[datetime]::MinValue; try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is downloaded and checked. It installs automatically as soon as {1} has finished - or press Install and restart.' -f $info.Latest,$why) }catch{}; return }
+        $why=Get-YumUpdateBlocker -Pressed:$manual
+        if($why -and $manual){ try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is downloaded and checked. It waits because {1}, and installs right after that.' -f $info.Latest,$why) }catch{}; return }   # 5.29.3 (Q-086)
+        if($why){ $script:Yum['UpdateHeadsUpAt']=[datetime]::MinValue; try{ $script:Yum.Ui.UpdateText.Text=('YUMRAM {0} is downloaded and checked. It waits because {1}, and installs by itself after that. Or press Install and restart.' -f $info.Latest,$why) }catch{}; return }
         # 5.15.6: no waiting for "a quiet moment" any more - only gaming (and YUMRAM's own work) delays it. If the window
         # is open, a 10-second heads-up first so nobody is surprised mid-click.
         if($script:Yum.Window.IsVisible -and -not $manual){
@@ -649,6 +700,8 @@ function Update-YumNoticesUi {
     # 5.12: leak alerts (queued by the CPU care worker) and a low-RAM warning, shown as tray notices.
     # 5.15: after "Measure games" finishes, share (opted in) or ask once.
     try{ if([bool]$script:Yum['CommunityPromptPending']){ $script:Yum['CommunityPromptPending']=$false; Invoke-YumCommunityAfterBenchmark } }catch{}
+    # 5.29.3 (Q-038): the one-time question about online lookups, before anything else is asked.
+    try{ if(Request-YumOnlineLookupsAnswer){ return } }catch{}
     # 5.29.0 (CEO, friends' sharing): once per start, a waiting "Keep sharing?" question is queued for the open window.
     try{ [void](Request-YumShareReAskAtStart) }catch{}
     # 5.28.7: after a game session was saved - share it (opted in) or ask once; a hidden window tries again in a minute.
@@ -667,12 +720,22 @@ function Update-YumNoticesUi {
         $goal=[double]$script:Yum.Config.MinimumAvailableGB
         $low=([double]$s.Memory.AvailableGB -lt ($goal-1.0))
         $alertOn=$true;try{if($script:Yum.Config.Contains('LowRamAlertEnabled')){$alertOn=[bool]$script:Yum.Config['LowRamAlertEnabled']}}catch{}
-        if(-not $low -or -not $alertOn){$script:Yum['LowRamSince']=$null;return}
+        # Q-019 (CEO): with Automatic care off, at most once per start of YUMRAM, not during a game, and only from a fresh
+        # reading. The game watch reads memory; when it doesn't run (it stopped, or was not started yet) there is no fresh
+        # reading, so no notice. Before, the reading from YUMRAM's start was judged for hours.
+        $careOff=($null -eq $script:Yum.TelemetryTimer)
+        $quiet=$false
+        if($careOff){
+            $limit=15.0; try{ $limit=[math]::Max(15.0,3*[double]$script:Yum.Config.GameDetectionIntervalSeconds) }catch{}
+            $fresh=($null -ne $script:Yum['GameWatchPowerShell'] -and ((Get-Date)-[datetime]$s.Timestamp).TotalSeconds -le $limit)
+            $quiet=([bool]$script:Yum['LowRamCareOffShown'] -or -not $fresh -or (Get-YumGamePidToProtect -Snapshot $s) -gt 0)
+        }
+        if(-not $low -or -not $alertOn -or $quiet){$script:Yum['LowRamSince']=$null;return}
         if($null -eq $script:Yum['LowRamSince']){$script:Yum['LowRamSince']=Get-Date;return}
         $helpless=($null -eq $script:Yum.TelemetryTimer) -or ([double]$script:Yum.ControllerBackoffSeconds -gt 0)
         $last=[datetime]::MinValue;try{if($script:Yum['LowRamNoticeAt']){$last=[datetime]$script:Yum['LowRamNoticeAt']}}catch{}
         if($helpless -and ((Get-Date)-[datetime]$script:Yum['LowRamSince']).TotalMinutes -ge 2 -and ((Get-Date)-$last).TotalMinutes -ge 60){
-            $script:Yum['LowRamNoticeAt']=Get-Date
+            $script:Yum['LowRamNoticeAt']=Get-Date; if($careOff){ $script:Yum['LowRamCareOffShown']=$true }
             $why=if($null -eq $script:Yum.TelemetryTimer){'Automatic care is off.'}else{'Nothing more can be trimmed right now.'}
             Show-YumTrayNotice -Title ('RAM is low: {0:N1} GB available' -f [double]$s.Memory.AvailableGB) -Text ('Your goal is {0:N1} GB. {1} Open "What''s running" to see what is using it.' -f $goal,$why)
         }
@@ -802,7 +865,7 @@ function Start-YumMonitoring {
 }
 function Stop-YumMonitoring {
     $script:Yum.MonitoringActive=$false
-    Stop-YumTelemetry;$script:Yum.Ui.Monitor.Content=' Turn on';$script:Yum.Ui.Status.Text='● Paused';if($null -ne $script:Yum.Ui.QuickMonitorStatus){$script:Yum.Ui.QuickMonitorStatus.Text='Off: nothing happens automatically';$script:Yum.Ui.QuickMonitorStatus.Foreground=Get-YumBrush '#FDE68A'};$script:Yum.Ui.Status.Foreground=Get-YumBrush '#FDE68A';Write-YumLog 'Monitoring stopped.'
+    Stop-YumTelemetry;$script:Yum.Ui.Monitor.Content=' Turn on';$script:Yum.Ui.Status.Text='● Paused';if($null -ne $script:Yum.Ui.QuickMonitorStatus){$script:Yum.Ui.QuickMonitorStatus.Text='Off: YUMRAM frees no memory by itself';$script:Yum.Ui.QuickMonitorStatus.Foreground=Get-YumBrush '#FDE68A'};$script:Yum.Ui.Status.Foreground=Get-YumBrush '#FDE68A';Write-YumLog 'Monitoring stopped.'
 }
 # 5.28.6 (GitHub #40): the Overview box refused a memory goal above the installed RAM but Settings took up to 1000 GB.
 # One check for both (UI\Dialogs.ps1 Settings > Apply uses it too).
@@ -861,8 +924,94 @@ function Send-YumShowToRunning {
 
 function Test-YumSingleInstance {try{$mutex=New-Object System.Threading.Mutex($false,'Local\YUMRAM-V5-SingleInstance');$owned=$false;try{$owned=$mutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$owned=$true};if(-not $owned){$mutex.Dispose();$shown=$false;try{$ev=[System.Threading.EventWaitHandle]::OpenExisting('Local\YUMRAM-V5-ShowWindow');[void]$ev.Set();$ev.Dispose();$shown=$true}catch{};if(-not $shown){[System.Windows.MessageBox]::Show('YUMRAM is already running. Look for its icon near the clock.','YUMRAM','OK','Information')|Out-Null};return $false};try{$script:Yum['ShowSignal']=New-YumShowSignal}catch{};$script:Yum.SingleInstanceMutex=$mutex;$script:Yum.SingleInstanceOwned=$true;return $true}catch{Write-YumLogException -Context 'Single instance check failed' -Exception $_.Exception;return $true}}
 function Stop-YumSingleInstance {try{if($script:Yum.SingleInstanceOwned -and $script:Yum.SingleInstanceMutex){try{$script:Yum.SingleInstanceMutex.ReleaseMutex()}catch{};$script:Yum.SingleInstanceMutex.Dispose()}}catch{}finally{$script:Yum.SingleInstanceMutex=$null;$script:Yum.SingleInstanceOwned=$false}}
+function Resume-YumSingleInstance {
+    # 5.29.3: a restart let go of the "already running" lock, but the new copy did not start: this one takes it back.
+    param([string]$Name='Local\YUMRAM-V5-SingleInstance')
+    $m=New-Object System.Threading.Mutex($false,$Name)
+    if($m.WaitOne(0)){ $script:Yum.SingleInstanceMutex=$m; $script:Yum.SingleInstanceOwned=$true }else{ $m.Dispose() }
+}
+function Write-YumWindowStepError {
+    # 5.29.3 (Q-021): a step of the window's timer that failed goes to the log, the same error once an hour at most.
+    param($ErrorRecord)
+    try{
+        $line=''; try{ $line=[string]$ErrorRecord.InvocationInfo.ScriptLineNumber }catch{}
+        $key=('{0}|{1}' -f $line,[string]$ErrorRecord.Exception.Message)
+        if($null -eq $script:Yum['WindowStepErrors']){ $script:Yum['WindowStepErrors']=@{} }
+        $seen=$script:Yum['WindowStepErrors']
+        if($seen.ContainsKey($key) -and ((Get-Date)-[datetime]$seen[$key]).TotalMinutes -lt 60){ return }
+        if($seen.Count -ge 50){ $seen.Clear() }
+        $seen[$key]=Get-Date
+        Write-YumLogException -Context 'Window timer: a step failed, the others go on' -Exception $ErrorRecord.Exception
+    }catch{}
+}
+function Invoke-YumWindowTick {
+    # One turn of the window's regular timer: everything the window does by itself. 5.29.3 (Q-021): Windows starts the
+    # timer again only after this returned normally - one error that got out stopped it for good, without a word. So no
+    # error leaves this function: each step has its own catch, and what failed is logged.
+    # WindowTickUtc / WindowTickBusy tell the rest of YUMRAM that the timer is alive (Test-YumWindowTimerStopped).
+    param($Timer)
+    $script:Yum['WindowTickUtc']=[datetime]::UtcNow; $script:Yum['WindowTickBusy']=$true; $script:Yum['WindowTicks']=[long]$script:Yum['WindowTicks']+1
+    $y=$script:Yum; $y['WindowStep']='start'   # for the log, when the window stands still (Write-YumWindowStandstill)
+    try{
+        try{$want=if($script:Yum.Window.IsVisible){[TimeSpan]::FromSeconds([double]$script:Yum.Config.UIRefreshIntervalSeconds)}else{[TimeSpan]::FromSeconds(1)};if($Timer.Interval -ne $want){$Timer.Interval=$want}}catch{ Write-YumWindowStepError $_ }
+        try{ $sig=$script:Yum['ShowSignal']; if($null -ne $sig -and $sig.WaitOne(0)){ Show-YumMainWindow } }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumUiFromSnapshot'; try{ Update-YumUiFromSnapshot }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumCpuBalanceUi'; try{ Update-YumCpuBalanceUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumUpdateUi'; try{ Update-YumUpdateUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumNoticesUi'; try{ Update-YumNoticesUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumSideScanUi'; try{ Update-YumSideScanUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumDiskAutoCleanIfDue'; try{ Invoke-YumDiskAutoCleanIfDue }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumOpenWifiWatch'; try{ Invoke-YumOpenWifiWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumVpnConfigWatch'; try{ Invoke-YumVpnConfigWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumGuardNotify'; try{ Invoke-YumGuardNotify }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumHealthLink'; try{ Update-YumHealthLink }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumHealthReminder'; try{ Invoke-YumHealthReminder }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumUpdatesBackground'; try{ Invoke-YumUpdatesBackground }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumStartupWatch'; try{ Invoke-YumStartupWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumScanRequests'; try{ Invoke-YumScanRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumCliRequests'; try{ Invoke-YumCliRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumShredRequests'; try{ Invoke-YumShredRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumPlayRequests'; try{ Invoke-YumPlayRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumPendingPlay'; try{ Update-YumPendingPlay }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumDiagBanner'; try{ Update-YumDiagBanner }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumWarpHealthWatch'; try{ Invoke-YumWarpHealthWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumVpnLivenessWatch'; try{ Invoke-YumVpnLivenessWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumOldClamAvCleanup'; try{ Invoke-YumOldClamAvCleanup }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumRansomGuardWatch'; try{ Invoke-YumRansomGuardWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumSecurityLiveTick'; try{ Invoke-YumSecurityLiveTick }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumClamBackground'; try{ Invoke-YumClamBackground }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumGameWatch'; try{ Update-YumGameWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumVramWatch'; try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumVramWatch } }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumAutoUpdate'; try{ Update-YumAutoUpdate }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumOwnExeWatch'; try{ Invoke-YumOwnExeWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumUnfinishedUpdateWatch'; try{ Invoke-YumUnfinishedUpdateWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumIntelligenceDbPreload'; try{ Start-YumIntelligenceDbPreload }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumGameStandbyGuard'; try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumGameStandbyGuard } }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumProcessMetaWarmup'; try{ Start-YumProcessMetaWarmup }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumCleanupResultUI'; try{ Update-YumCleanupResultUI }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumReclaimVerification'; try{ [void](Update-YumReclaimVerification) }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumReclaimResultUI'; try{ Update-YumReclaimResultUI }catch{ Write-YumWindowStepError $_ }
+    }finally{ $script:Yum['WindowTickUtc']=[datetime]::UtcNow; $script:Yum['WindowTickBusy']=$false }
+}
+function Set-YumToolTipLimit {
+    # 5.29.3 (Q-021): why the window's timers could stand still. Current .NET versions show a tooltip for up to
+    # 2,147,483,647 ms (24.8 days) and run a timer that long in the window while it is open. WPF adds that to the
+    # computer's clock, the number overflows, and when any other timer is already due at that moment WPF takes the
+    # 24.8 days for the next one: then no timer in the window runs until the tooltip closes - no notices, and no
+    # ransomware guard when it happens in the first 20 seconds. One hour is far from the overflow, and nobody sees the
+    # difference. For every window of YUMRAM, so it runs before the first one is made. Returns $true when it is set.
+    param([int]$Milliseconds=3600000)
+    $p=[System.Windows.Controls.ToolTipService]::ShowDurationProperty
+    foreach($t in [System.Windows.FrameworkElement],[System.Windows.FrameworkContentElement]){
+        if([int]$p.GetMetadata($t).DefaultValue -le $Milliseconds){ continue }   # older .NET (5 s), or set already
+        $p.OverrideMetadata($t,(New-Object System.Windows.FrameworkPropertyMetadata($Milliseconds)))
+    }
+    return ([int]$p.GetMetadata([System.Windows.Controls.Button]).DefaultValue -le $Milliseconds)
+}
 function Start-YumApplicationUi {
-    $path=Join-Path $script:Yum.Root 'UI\Xaml\MainWindow.xaml';if(-not(Test-Path -LiteralPath $path)){throw "Missing main window XAML: $path"};[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$script:Yum.Window=[Windows.Markup.XamlReader]::Load($reader);$script:Yum.Ui=[ordered]@{};foreach($n in @('Intelligence','Diagnostics','GameInfo','GameAdvice','GameGpuFix','GameGpuBar','GameGpuText','GamePowerRestore','GamePowerBar','GamePowerText','ReclaimAdminBar','ReclaimAdminText','ReclaimAdminRestart','GamePlayOpen','TelemetryStatus','QuickMonitorStatus','QuickMonitorTelemetry','ModeHelp','Mode','Status','Available','Memory','CPU','GPU','GpuVram','MiniBarButton','GpuName','CpuTemp','GpuTemp','DiskTemp','GpuRing','GpuRingTrack','GpuRingState','DiskCard','DiskRing','DiskRingTrack','DiskRingState','DiskFree','DiskBusy','DiskSpeed','DiskDetail','DiskSpaceBar','DiskSpaceText','SideScanPanel','SideScanText','SideScanBar','Game','Usage','MemoryBar','Target','TargetStatus','TargetBar','Graph','FreeRam','DeepReclaim','ReclaimCenter','ReclaimStatus','Monitor','ModeBox','TargetBox','TargetGoalHint','Apply','AutoGame','ProtectGame','AutoClean','PriorityBox','Processes','Settings','About','Footer','VersionStatus','MemoryRing','MemoryRingText','MemoryRingTrack','MemoryRingState','CpuRing','CpuRingText','CpuRingTrack','CpuRingState','CpuSpeed','CpuDetails','CpuBusiest','CpuCareStatus','Range30s','Range5m','Range1h','Range12h','GraphCaption','NavOverview','Health','HealthLink','NavHeadHome','NavHeadPerf','NavHeadStorage','NavHeadProtect','NavHeadKnow','BadgeHealth','BadgeHealthText','BadgeSecurity','BadgeSecurityText','BadgeUpdates','BadgeUpdatesText','Startup','WindowsBloat','DiskCleanup','Uninstaller','Security','Vpn','Updates','PageHost','OverviewPage','Sidebar','SidebarToggle','SideBrand','SideVersion','SideStatusPanel','SideRamText','SideRamBar','SideRamCompact','HotkeyHint','FreedToday','FreedTodayRuns','FreedTotal','FreedTotalRuns','CpuBalanceToggle','CpuBalanceText','CpuBalanceCount','CpuBalancePill','CpuCareTitle','UpdateBanner','UpdateNotes','UpdateInstall','UpdateTitle','UpdateText','IntelBanner','IntelRun','IntelLater','DiagBanner','DiagAnswer','DiagLater')){$script:Yum.Ui[$n]=$script:Yum.Window.FindName($n)};Apply-YumUiConfig;if($null -ne $script:Yum.Ui.VersionStatus){$script:Yum.Ui.VersionStatus.Text=('YUMRAM V{0}' -f [string]$script:Yum.Config.Version)};if($null -ne $script:Yum.Ui.SideVersion){$script:Yum.Ui.SideVersion.Text=('version {0} beta' -f [string]$script:Yum.Config.Version)}
+    # 5.29.3 (Q-021): before the first window - see Set-YumToolTipLimit.
+    try{ if(-not (Set-YumToolTipLimit)){ Write-YumLog 'Tooltip limit was not set.' } }catch{ Write-YumLogException -Context 'Tooltip limit was not set' -Exception $_.Exception }
+    $path=Join-Path $script:Yum.Root 'UI\Xaml\MainWindow.xaml';if(-not(Test-Path -LiteralPath $path)){throw "Missing main window XAML: $path"};[xml]$xaml=Read-YumXamlText -Path $path;$reader=New-Object System.Xml.XmlNodeReader $xaml;$script:Yum.Window=[Windows.Markup.XamlReader]::Load($reader);$script:Yum.Ui=[ordered]@{};foreach($n in @('Intelligence','Diagnostics','GameInfo','GameAdvice','GameGpuFix','GameGpuBar','GameGpuText','GamePowerRestore','GamePowerBar','GamePowerText','ReclaimAdminBar','ReclaimAdminText','ReclaimAdminRestart','GamePlayOpen','GameNotOne','TelemetryStatus','QuickMonitorStatus','QuickMonitorTelemetry','ModeHelp','Mode','Status','Available','Memory','CPU','GPU','GpuVram','MiniBarButton','GpuName','CpuTemp','GpuTemp','DiskTemp','GpuRing','GpuRingTrack','GpuRingState','DiskCard','DiskRing','DiskRingTrack','DiskRingState','DiskFree','DiskBusy','DiskSpeed','DiskDetail','DiskSpaceBar','DiskSpaceText','SideScanPanel','SideScanText','SideScanBar','Game','Usage','MemoryBar','Target','TargetStatus','TargetBar','Graph','FreeRam','DeepReclaim','ReclaimCenter','ReclaimStatus','Monitor','ModeBox','TargetBox','TargetGoalHint','Apply','AutoGame','ProtectGame','AutoClean','PriorityBox','Processes','Settings','About','Footer','VersionStatus','MemoryRing','MemoryRingText','MemoryRingTrack','MemoryRingState','CpuRing','CpuRingText','CpuRingTrack','CpuRingState','CpuSpeed','CpuDetails','CpuBusiest','CpuCareStatus','Range30s','Range5m','Range1h','Range12h','GraphCaption','NavOverview','Health','HealthLink','NavHeadHome','NavHeadPerf','NavHeadStorage','NavHeadProtect','NavHeadKnow','BadgeHealth','BadgeHealthText','BadgeSecurity','BadgeSecurityText','BadgeUpdates','BadgeUpdatesText','Startup','WindowsBloat','DiskCleanup','Uninstaller','Security','Vpn','Updates','PageHost','OverviewPage','Sidebar','SidebarToggle','SideBrand','SideVersion','SideStatusPanel','SideRamText','SideRamBar','SideRamCompact','HotkeyHint','FreedToday','FreedTodayRuns','FreedTotal','FreedTotalRuns','CpuBalanceToggle','CpuBalanceText','CpuBalanceCount','CpuBalancePill','CpuCareTitle','UpdateBanner','UpdateNotes','UpdateInstall','UpdateTitle','UpdateText','IntelBanner','IntelRun','IntelLater','DiagBanner','DiagAnswer','DiagLater','ExeBanner','UnfinishedBanner','UnfinishedTitle','UnfinishedText','UnfinishedOk')){$script:Yum.Ui[$n]=$script:Yum.Window.FindName($n)};Apply-YumUiConfig;if($null -ne $script:Yum.Ui.VersionStatus){$script:Yum.Ui.VersionStatus.Text=('YUMRAM V{0}' -f [string]$script:Yum.Config.Version)};if($null -ne $script:Yum.Ui.SideVersion){$script:Yum.Ui.SideVersion.Text=('version {0} beta' -f [string]$script:Yum.Config.Version)}
     # 5.16.2: YUMRAM's own taskbar identity and window look (not PowerShell's).
     try{ Set-YumProcessIdentity; Register-YumWindowLook }catch{}
     # 5.15.9: start the background live readings now so the Overview has numbers when it first draws.
@@ -878,6 +1027,7 @@ function Start-YumApplicationUi {
     # 5.3.1: reclaim runs on the controller worker; the UI timer shows the result (Update-YumReclaimResultUI).
     # 5.27.5: one click - the game uses the fast graphics chip from its next start.
     $script:Yum.Ui.GameGpuFix.Add_Click({param($sender,$e) try{ $path=[string]$sender.Tag; if($path -and (Set-YumGameGpuPreference -ExePath $path)){ $script:Yum['GameGpuFixed']=$path; Hide-YumInfoBar -Bar $script:Yum.Ui.GameGpuBar; Show-YumToast -Text 'Done - the game uses the fast graphics chip from its next start.' } else { Show-YumToast -Text 'Could not change the graphics setting - use Settings › Display › Graphics.' -Kind Warn } }catch{ Write-YumLogException -Context 'Graphics preference click failed' -Exception $_.Exception } })
+    $script:Yum.Ui.GameNotOne.Add_Click({param($sender,$e) try{ $t=$sender.Tag; if($null -ne $t -and (Add-YumNotGame -Name $t.Name -Key $t.Key)){ $sender.Visibility='Collapsed'; Show-YumToast -Text ('{0} no longer counts as a game. To bring it back: Settings > CPU and gaming.' -f $t.Name) } }catch{ Write-YumLogException -Context 'This is not a game failed' -Exception $_.Exception } })
     $script:Yum.Ui.GamePlayOpen.Add_Click({ try{ Show-YumGameLaunches }catch{ Write-YumLogException -Context 'Play with YUMRAM failed' -Exception $_.Exception } })
     $script:Yum.Ui.ReclaimAdminRestart.Add_Click({ try{ [void](Restart-YumAsAdministrator) }catch{ Write-YumLogException -Context 'Restart as administrator (Free RAM) failed' -Exception $_.Exception } })
     $script:Yum.Ui.GamePowerRestore.Add_Click({param($sender,$e) try{ $t=Restore-YumGamePower -Reason 'You asked' -ForSession; Hide-YumInfoBar -Bar $script:Yum.Ui.GamePowerBar; Show-YumToast -Text $t }catch{ Write-YumLogException -Context 'Power plan restore failed' -Exception $_.Exception } })
@@ -918,6 +1068,7 @@ function Start-YumApplicationUi {
         $script:Yum.Ui.DiagAnswer.Add_Click({ try{ $script:Yum['DiagOpenIncident']=[string]$script:Yum['DiagAsk']; $script:Yum['DiagAsk']=''; $script:Yum.Ui.DiagBanner.Visibility='Collapsed'; Open-YumPage -Key 'Diagnostics' }catch{ Write-YumLogException -Context 'Diagnostics banner' -Exception $_.Exception } })
         $script:Yum.Ui.DiagLater.Add_Click({ $script:Yum['DiagAsk']=''; $script:Yum.Ui.DiagBanner.Visibility='Collapsed' })
     }catch{ Write-YumLogException -Context 'Diagnostics banner failed' -Exception $_.Exception }
+    try{ $script:Yum.Ui.UnfinishedOk.Add_Click({ Show-YumOverviewBox -Name 'UnfinishedBanner' -On $false }) }catch{ Write-YumLogException -Context 'Unfinished update box failed' -Exception $_.Exception }   # 5.29.3 (D-065)
     # 5.28.5: a damaged config.json is kept aside and the user is told once (Initialize-YumConfig).
     if([string]$script:Yum['ConfigResetNotice']){ $script:Yum.Window.Add_ContentRendered({ try{ if([string]$script:Yum['ConfigResetNotice']){ Show-YumToast -Kind Warn -Seconds 12 -Text ([string]$script:Yum['ConfigResetNotice']); $script:Yum['ConfigResetNotice']='' } }catch{} }) }
     # 5.28.5: started without administrator because Windows' question was declined (Start-YumElevated).
@@ -932,10 +1083,10 @@ function Start-YumApplicationUi {
     # 5.4: the main window runs with Show() + a DispatcherFrame instead of ShowDialog(), because hiding a
     # ShowDialog window (minimize to tray) ends the dialog and would quit YUMRAM.
     $script:Yum.MainFrame=New-Object System.Windows.Threading.DispatcherFrame
-    $script:Yum.Window.Add_Closed({try{Save-YumHistory}catch{};try{if($null -ne $script:Yum.PageFrame){$script:Yum.PageFrame.Continue=$false}}catch{};try{if($null -ne $script:Yum.Hotkey){$script:Yum.Hotkey.Dispose();$script:Yum.Hotkey=$null}}catch{};try{Remove-YumTray}catch{};try{Close-YumMiniBar}catch{};try{Stop-YumVramSampler}catch{};try{Stop-YumLiveSampler}catch{};try{Stop-YumDiagRecorder -Reason 'exit'}catch{};$script:Yum.StopRequested=$true;Stop-YumMonitoring;try{Stop-YumRansomGuard}catch{};try{Stop-YumControllerWorker}catch{};try{[void](Restore-YumGamePower -Reason 'YUMRAM closed')}catch{};try{[void](Restore-YumGameCpuProfiles -Reason 'YUMRAM closed')}catch{};try{[YumForegroundHook]::Stop()}catch{};try{Stop-YumCpuBalanceWorker}catch{};try{if($null -ne $script:Yum.UiTimer){$script:Yum.UiTimer.Stop()}}catch{};Restart-YumOptionalServices;Write-YumLog 'YUMRAM closed.';Stop-YumSingleInstance;try{$script:Yum.MainFrame.Continue=$false}catch{}})
+    $script:Yum.Window.Add_Closed({try{Save-YumHistory}catch{};try{Stop-YumFreeSpaceWipeOnExit}catch{};try{if($null -ne $script:Yum.PageFrame){$script:Yum.PageFrame.Continue=$false}}catch{};try{if($null -ne $script:Yum.Hotkey){$script:Yum.Hotkey.Dispose();$script:Yum.Hotkey=$null}}catch{};try{Remove-YumTray}catch{};try{Close-YumMiniBar}catch{};try{Stop-YumVramSampler}catch{};try{Stop-YumLiveSampler}catch{};try{Stop-YumDiagRecorder -Reason 'exit'}catch{};$script:Yum.StopRequested=$true;try{Stop-YumGameWatch -ForGood}catch{};Stop-YumMonitoring;try{Stop-YumRansomGuard}catch{};try{Stop-YumControllerWorker}catch{};try{[void](Restore-YumGamePower -Reason 'YUMRAM closed')}catch{};try{[void](Restore-YumGameCpuProfiles -Reason 'YUMRAM closed')}catch{};try{Close-YumGameSessionState}catch{};try{[YumForegroundHook]::Stop()}catch{};try{Stop-YumCpuBalanceWorker}catch{};try{if($null -ne $script:Yum.UiTimer){$script:Yum.UiTimer.Stop()}}catch{};Restart-YumOptionalServices;Write-YumLog 'YUMRAM closed.';Stop-YumSingleInstance;try{$script:Yum.MainFrame.Continue=$false}catch{}})
     # 5.15.2: X keeps YUMRAM running in the background; Windows signing out / shutting down still quits cleanly.
     # 5.28.8: a real close (close-to-background off) asks first while a program is still paused; the tray's Exit asked already.
-    $script:Yum.Window.Add_Closing({ param($s,$e) try{ if(Test-YumCloseToBackground){ $e.Cancel=$true; Invoke-YumCloseToBackground } elseif(-not [bool]$script:Yum['ExitRequested'] -and -not (Confirm-YumExitWithPausedPrograms)){ $e.Cancel=$true } }catch{} })
+    $script:Yum.Window.Add_Closing({ param($s,$e) try{ if(Test-YumCloseToBackground){ $e.Cancel=$true; Invoke-YumCloseToBackground } elseif(-not [bool]$script:Yum['ExitRequested'] -and -not ((Confirm-YumExitWithPausedPrograms) -and (Confirm-YumExitWhileWiping) -and (Confirm-YumExitWithoutExe))){ $e.Cancel=$true } }catch{} })
     try{
         $script:Yum.Window.Add_SourceInitialized({
             try{ Set-YumWindowLook -Window $script:Yum.Window -Main }catch{}   # 5.16.2: icon, taskbar identity, dark title bar
@@ -952,7 +1103,7 @@ function Start-YumApplicationUi {
         }catch{}
     })
     if([bool]$script:Yum.Config['ShowTrayIcon']){ try{ Initialize-YumTray }catch{ Write-YumLogException -Context 'Tray icon failed; continuing without it' -Exception $_.Exception } }
-    $timer=New-Object System.Windows.Threading.DispatcherTimer;$timer.Interval=[TimeSpan]::FromSeconds([double]$script:Yum.Config.UIRefreshIntervalSeconds);$timer.Add_Tick({param($tm,$te)try{$want=if($script:Yum.Window.IsVisible){[TimeSpan]::FromSeconds([double]$script:Yum.Config.UIRefreshIntervalSeconds)}else{[TimeSpan]::FromSeconds(1)};if($tm.Interval -ne $want){$tm.Interval=$want}}catch{};try{ $sig=$script:Yum['ShowSignal']; if($null -ne $sig -and $sig.WaitOne(0)){ Show-YumMainWindow } }catch{};Update-YumUiFromSnapshot;Update-YumCpuBalanceUi;Update-YumUpdateUi;Update-YumNoticesUi;Update-YumSideScanUi;Invoke-YumDiskAutoCleanIfDue;try{ Invoke-YumOpenWifiWatch }catch{};try{ Invoke-YumVpnConfigWatch }catch{};try{ Invoke-YumGuardNotify }catch{};try{ Update-YumHealthLink }catch{};try{ Invoke-YumHealthReminder }catch{}; try{ Invoke-YumUpdatesBackground }catch{}; try{ Invoke-YumStartupWatch }catch{}; try{ Invoke-YumScanRequests }catch{};try{ Invoke-YumCliRequests }catch{};try{ Invoke-YumShredRequests }catch{};try{ Invoke-YumPlayRequests }catch{};try{ Update-YumPendingPlay }catch{};try{ Update-YumDiagBanner }catch{};try{ Invoke-YumWarpHealthWatch }catch{};try{ Invoke-YumVpnLivenessWatch }catch{};try{ Invoke-YumOldClamAvCleanup }catch{};try{ Invoke-YumRansomGuardWatch }catch{};try{ Invoke-YumClamBackground }catch{};Invoke-YumVramWatch;Update-YumAutoUpdate;try{Start-YumIntelligenceDbPreload}catch{};try{Invoke-YumGameStandbyGuard}catch{};try{Start-YumProcessMetaWarmup}catch{};Update-YumCleanupResultUI;try{[void](Update-YumReclaimVerification)}catch{};Update-YumReclaimResultUI});$script:Yum.UiTimer=$timer;$timer.Start()
+    $timer=New-Object System.Windows.Threading.DispatcherTimer;$timer.Interval=[TimeSpan]::FromSeconds([double]$script:Yum.Config.UIRefreshIntervalSeconds);$timer.Add_Tick({param($tm,$te) try{ Invoke-YumWindowTick -Timer $tm }catch{ Write-YumWindowStepError $_ } });$script:Yum['WindowTickUtc']=[datetime]::UtcNow;$script:Yum.UiTimer=$timer;$timer.Start()
     try{$initialMemory=Get-YumMemoryTelemetry;if($null -ne $initialMemory){Update-YumSnapshot -Changes @{Memory=$initialMemory;CPU=0.0;GPU3D=0.0;ForegroundProcessId=0;Game=[pscustomobject]@{ProcessId=0;ProcessName=$null;Detected=$false}} -CoreTelemetry}}catch{Write-YumLogException -Context 'Initial memory telemetry failed' -Exception $_.Exception}
     # 5.10: the first snapshot does not bump the version counter; ask for one full draw (paused start showed '--').
     $script:Yum.UiNeedsFullRefresh=$true
@@ -961,6 +1112,7 @@ function Start-YumApplicationUi {
     # auto-clean on game start) are processed; automatic maintenance still waits for monitoring.
     # 5.28.8: how responsive the window is, logged every 5 minutes when it lagged (Core\Diagnostics.ps1).
     try{ $script:Yum['UiLagTimer']=Start-YumUiLagProbe }catch{}
+    try{[void](Restore-YumRunningGame)}catch{}; try{[void](Request-YumWaitingGamesAtStart)}catch{}   # 5.29.3 (Q-014): a game that was running when YUMRAM or the PC closed
     try{Start-YumControllerWorker}catch{Write-YumLogException -Context 'Controller worker start failed' -Exception $_.Exception}
     # 5.8: CPU balance runs on its own worker (independent of memory monitoring, like ProBalance).
     try{Start-YumCpuBalanceWorker}catch{Write-YumLogException -Context 'CPU balance worker start failed' -Exception $_.Exception}
@@ -976,6 +1128,7 @@ function Start-YumApplicationUi {
     try{ Update-YumFreedStatsUi }catch{}
     # 5.10: once-a-day GitHub release check in the background (Settings > General to turn off).
     try{ Start-YumUpdateCheck }catch{ Write-YumLogException -Context 'Update check start failed' -Exception $_.Exception }
+    try{ $wl=Clear-YumFreeSpaceWipeAtStart; if($wl){ $wt=('A free-space wipe on {0}: was cut off. YUMRAM freed the space it had filled; run it again if you still want it.' -f $wl); Write-YumLog $wt; Show-YumToast -Text $wt -Kind 'Warn' -Seconds 8 } }catch{ Write-YumLogException -Context 'Wipe leftover' -Exception $_.Exception }   # 5.29.3 (Q-080)
     try{ Start-YumCommunityFetch }catch{}   # 5.15: shared game results (weekly, public file, sends nothing about you)
     [System.Windows.Threading.Dispatcher]::PushFrame($script:Yum.MainFrame)   # returns when the window closes
 }
@@ -1054,9 +1207,9 @@ function Get-YumModeHelpText {
     # 5.28.8 (group 7, part 4): what each Free RAM mode does, in plain words (was "candidates" and "passes").
     param([string]$Mode)
     switch($Mode){
-        'Safe'       { 'Safe: only programs that are clearly idle, a few at a time. Optional apps and services are never closed.' }
-        'Aggressive' { 'Aggressive: more programs at once, and approved optional apps may be closed, until your goal is reached.' }
-        default      { 'Balanced (recommended): idle programs in small steps until your goal is reached. Protected and unknown programs are left alone.' }
+        'Safe'       { 'Safe: only programs rated low-risk, a few at a time. No program is asked to close.' }
+        'Aggressive' { 'Aggressive: more programs at once, until your goal is reached.' }
+        default      { 'Balanced (recommended): programs in small steps until your goal is reached.' }
     }
 }
 function Update-YumCleanupResultUI {

@@ -6,7 +6,7 @@
 
 **Free PC care for Windows.**
 
-[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE) [![Version](https://img.shields.io/badge/version-5.29.2-a855f7)](CHANGELOG.md)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE) [![Version](https://img.shields.io/badge/version-5.29.3-a855f7)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)](#requirements)
 [![Stage](https://img.shields.io/badge/stage-beta-22c55e)](#status)
 
@@ -90,7 +90,7 @@ YUMRAM is free, with no ads, no account and no tracking. If it helps you, a tip 
 
 **Administrator rights** make the strongest reclaim possible (file cache, memory lists, memory
 combining). In **Settings › General › Administrator rights** choose *Ask each time*, *Start without
-asking* (set up once; no prompt after that) or *Never*.
+asking* (set up once; Windows asks again only if YUMRAM has to repair it) or *Never*.
 
 **Portable:** prefer no installer? Download the `.zip`, extract it into a new, empty folder and run `YUMRAM.exe` there. Please keep other files out of that folder: uninstalling YUMRAM can delete them.
 
@@ -144,8 +144,8 @@ Measured on a Ryzen 7 4800H laptop: a simulated 8-thread game next to a 32-threa
 - **Online research** (off unless you turn it on, Settings › Privacy and data): only the name, publisher and product of a
   program YUMRAM cannot identify locally is sent to Bing search; up to 4 trustworthy result pages (e.g. the publisher's site) are then opened to check the answer.
 - **Update check** (every 15 minutes, can be turned off): one request to GitHub's public releases API; an update is downloaded from GitHub only when there is one.
-- **Checks for program and driver updates** (when you open the Updates or the Health check page, and by itself about every 4 hours): YUMRAM asks Windows Package Manager (winget) and Windows Update. YUMRAM 5.29.0 has no switch for this; the next version will bring one. More on our [privacy page](https://bmjsoftware.github.io/privacy.html).
-- **Community game results** ([details](Docs/COMMUNITY.md)): one switch, **Share my game results** (Settings › Privacy and data), covers how your games run and your "Measure games" results. It is **off unless you turn it on**, and you see the exact text first. After your one yes it is automatic: sent after each game YUMRAM noticed (it notices games while Automatic care is on) and each "Measure games" (at most 5 times a day; from version 5.29.1 at least 10 minutes apart and at most 20 times a day), nothing to send by hand; turning it off stops at once and drops what was not sent yet. [Every field the server keeps, in plain words](Docs/SHARED-DATA.md): your PC's model parts (CPU, graphics card, RAM size, laptop/desktop, Windows build), each game's name and how it ran - never your IP address, time of day, user name, file paths or program list. Using other people's results for your CPU needs no switch: with the update check, YUMRAM downloads a public file of game tips once a week. It sends nothing about you and does not depend on sharing.
+- **Checks for program and driver updates** (when you open the Updates or the Health check page, and by itself about every 4 hours): YUMRAM asks Windows Package Manager (winget) and Windows Update. From version 5.29.3, a switch in Settings › Privacy and data turns off the checks YUMRAM makes by itself; YUMRAM 5.29.0 has no switch for this. More on our [privacy page](https://bmjsoftware.github.io/privacy.html).
+- **Community game results** ([details](Docs/COMMUNITY.md)): one switch, **Share my game results** (Settings › Privacy and data), covers how your games run and your "Measure games" results. It is **off unless you turn it on**, and you see the exact text first. After your one yes it is automatic: sent after each game YUMRAM noticed (from version 5.29.3 it also notices games while Automatic care is off; before, only while it was on) and each "Measure games" (at most 5 times a day; from version 5.29.1 at least 10 minutes apart and at most 20 times a day), nothing to send by hand; turning it off stops at once and drops what was not sent yet. [Every field the server keeps, in plain words](Docs/SHARED-DATA.md): your PC's model parts (CPU, graphics card, RAM size, laptop/desktop, Windows build), each game's name and how it ran - never your IP address, time of day, user name, file paths or program list. Using other people's results for your CPU needs no switch: with the update check, YUMRAM downloads a public file of game tips once a week. It sends nothing about you and does not depend on sharing.
 
 ## Requirements
 

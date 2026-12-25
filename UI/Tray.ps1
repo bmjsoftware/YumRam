@@ -81,7 +81,7 @@ function Initialize-YumTray {
     $vpnOff.Add_Click({ try{ Invoke-YumVpnReconnectFromTray -Action wgdisconnect }catch{ Write-YumLogException -Context 'Tray VPN off failed' -Exception $_.Exception } })
     $script:Yum['TrayMenuVpnOff']=$vpnOff
     [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
-    $report=$menu.Items.Add('Report a problem…');$report.ToolTipText='Opens the GitHub bug form in your browser, filled in (no user or PC names). Nothing is posted until you press Create.'
+    $report=$menu.Items.Add('Report a problem…');$report.ToolTipText='Shows you the report first (no user or PC names in it), then opens GitHub''s form in your browser, filled in. It is public only after you press Create there.'
     $report.Add_Click({ [void](Open-YumReportProblem) })
     $mail=$menu.Items.Add('E-mail a problem…');$mail.ToolTipText='Opens your mail program addressed to bmjsoftware@gmail.com, with the report copied to paste in. No account needed; nothing is sent until you press Send.'
     $mail.Add_Click({ [void](Open-YumReportEmail) })
@@ -89,7 +89,7 @@ function Initialize-YumTray {
     $open.Add_Click({ Show-YumMainWindow })
     $free.Add_Click({ try{ if(Request-YumMemoryReclaim -Mode Quick){ $script:Yum.TrayReclaimPending=$true; Set-YumFooter 'Freeing RAM from the tray…' } }catch{ Write-YumLogException -Context 'Tray Free RAM failed' -Exception $_.Exception } })
     $mon.Add_Click({ try{ if($null -eq $script:Yum.TelemetryTimer){Start-YumMonitoring}else{Stop-YumMonitoring} }catch{ Write-YumLogException -Context 'Tray monitoring toggle failed' -Exception $_.Exception } })
-    $exit.Add_Click({ $go=$true; try{ $go=Confirm-YumExitWithPausedPrograms }catch{}; if($go){ Exit-YumApp -Reason 'tray menu' } })   # 5.28.8: asks first while a program is still paused
+    $exit.Add_Click({ $go=$true; try{ $go=((Confirm-YumExitWithPausedPrograms) -and (Confirm-YumExitWhileWiping) -and (Confirm-YumExitWithoutExe)) }catch{}; if($go){ Exit-YumApp -Reason 'tray menu' } })   # 5.28.8: asks first while a program is still paused
     $menu.Add_Opening({
         try{
             $script:Yum.TrayMenuMonitor.Text=if($null -eq $script:Yum.TelemetryTimer){'Start monitoring'}else{'Stop monitoring'}
@@ -101,7 +101,7 @@ function Initialize-YumTray {
     $icon.ContextMenuStrip=$menu
     $icon.Add_MouseClick({ param($s,$e) if($e.Button -eq [System.Windows.Forms.MouseButtons]::Left){ Show-YumMainWindow } })
     # 5.28.9 (GitHub #60): a message can say what clicking it opens (Show-YumTrayNotice -OnClick).
-    $icon.Add_BalloonTipClicked({ try{ $what=[string]$script:Yum['TrayNoticeClick']; $script:Yum['TrayNoticeClick']=''; Show-YumMainWindow; if($what -eq 'vpn'){ Show-YumVpn } }catch{} })
+    $icon.Add_BalloonTipClicked({ try{ $what=[string]$script:Yum['TrayNoticeClick']; $script:Yum['TrayNoticeClick']=''; Show-YumMainWindow; if($what -eq 'vpn'){ Show-YumVpn }elseif($what -eq 'overview'){ Open-YumPage -Key 'Overview' } }catch{} })
     $script:Yum.TrayIcon=$icon
     $script:Yum.TrayMenu=$menu
     $script:Yum.TrayMenuMonitor=$mon
@@ -130,6 +130,7 @@ function Update-YumTray {
         }
         $state=if($null -ne $script:Yum.TelemetryTimer){'monitoring'}else{'paused'}
         $text=('YUMRAM: {0}% used, {1:N1} GB free ({2})' -f $p,$AvailableGB,$state)
+        if([int]$script:Yum['OwnExeGone'] -ge 2){ $text=('YUMRAM.exe is missing - {0}% RAM used' -f $p) }   # 5.29.3 (Invoke-YumOwnExeWatch)
         if([string]$script:Yum['VpnNoAnswer']){ $text=('YUMRAM: VPN not answering - {0}% RAM used' -f $p) }   # 5.28.9 (GitHub #60)
         if($text.Length -gt 63){$text=$text.Substring(0,63)}   # NotifyIcon.Text limit on .NET Framework
         if($icon.Text -ne $text){$icon.Text=$text}
@@ -145,6 +146,7 @@ function Show-YumMainWindow {
         if($w.WindowState -eq [System.Windows.WindowState]::Minimized){$w.WindowState=[System.Windows.WindowState]::Normal}
         [void]$w.Activate()
     }catch{}
+    try{ if($null -ne $script:Yum['RansomWindow']){ Set-YumRansomFront } }catch{}   # 5.29.3: a question of the ransomware guard is waiting
 }
 
 function Invoke-YumSelfTrim {
@@ -192,6 +194,7 @@ function Restart-YumAsAdministrator {
     # 5.15.2: one click from a page that needs administrator (Disk cleanup's Windows files, hidden system programs).
     # Uses the no-prompt task when it is set up, otherwise one Windows prompt. If the prompt is declined, nothing changes.
     if(Test-YumIsElevated){return $true}
+    if(-not (Confirm-YumExitWhileWiping)){ return $false }
     try{
         if((Test-YumElevatedTaskCurrent)){
             Stop-YumSingleInstance
@@ -200,7 +203,7 @@ function Restart-YumAsAdministrator {
         $scriptPath=Join-Path $script:Yum.Root 'App\YUMRAM.ps1'
         $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         Stop-YumSingleInstance   # the new instance must not find this one still holding the "already running" lock
-        $p=Start-Process -FilePath $powershell -Verb RunAs -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $scriptPath) -WorkingDirectory $script:Yum.Root -PassThru -ErrorAction Stop
+        $p=Start-Process -FilePath $powershell -Verb RunAs -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -AskedForRights' -f $scriptPath) -WorkingDirectory $script:Yum.Root -PassThru -ErrorAction Stop   # 5.29.3 (line 255): the new one knows it was asked for
         if($null -ne $p){ Write-YumLog 'Restarting as administrator.'; Exit-YumApp; return $true }
     }catch{
         # Prompt declined or failed: take the single-instance lock back and keep running as before.
@@ -240,6 +243,10 @@ public static class YumFlashNative {
     [StructLayout(LayoutKind.Sequential)]
     struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; }
     [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FLASHWINFO info);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+    // Takes the X (and the system menu) off a window whose question has to be answered.
+    public static void HideClose(IntPtr hwnd) { if (hwnd != IntPtr.Zero) SetWindowLong(hwnd, -16, GetWindowLong(hwnd, -16) & ~0x80000); }
     // Flashes the taskbar button until the window is brought to the front (FLASHW_TRAY | FLASHW_TIMERNOFG). It never
     // takes the focus, so a game in front keeps it.
     public static bool FlashUntilFront(IntPtr hwnd) {
@@ -299,7 +306,7 @@ function Show-YumHeldNotices {
 }
 
 function Show-YumTrayNotice {
-    # -Warning: the warning icon. -OnClick (5.28.9): what clicking the message opens ('vpn' = the VPN page), else the window.
+    # -Warning: the warning icon. -OnClick (5.28.9): what clicking the message opens ('vpn' = the VPN page, 'overview' = the Overview), else the window.
     # 5.28.9 (TODO 185): without the tray icon the message is shown in YUMRAM or kept for the next time it is opened.
     param([string]$Title,[string]$Text,[switch]$Warning,[string]$OnClick='')
     if($null -eq $script:Yum.TrayIcon){ [void](Send-YumNoticeWithoutTray -Title $Title -Text $Text -Warning:$Warning); return }
@@ -307,6 +314,58 @@ function Show-YumTrayNotice {
     if($Title.Length -gt 63){$Title=$Title.Substring(0,60)+'...'}  # balloon title limit is 63
     $script:Yum['TrayNoticeClick']=$OnClick
     try{ $script:Yum.TrayIcon.ShowBalloonTip(5000,$Title,$Text,$(if($Warning){[System.Windows.Forms.ToolTipIcon]::Warning}else{[System.Windows.Forms.ToolTipIcon]::Info})) }catch{}
+}
+
+function Show-YumOverviewBox {
+    # A box at the top of the Overview: it stays, unlike the small message that goes away.
+    param([string]$Name,[bool]$On)
+    $b=$script:Yum.Ui[$Name]; if($null -ne $b){ $b.Visibility=$(if($On){'Visible'}else{'Collapsed'}) }
+}
+function Invoke-YumOwnExeWatch {
+    # 5.29.3 (D-048, D-065): the open YUMRAM looks whether its YUMRAM.exe is still there: 20 seconds after the start, then every
+    # 30 seconds. It is said after two looks in a row, so a file that is just being replaced is no message. Its only
+    # purpose is telling the person (D-025). Words: WORDS-UNTOLD-CASES-QA, part A; the box itself is in MainWindow.xaml.
+    param([datetime]$Now=(Get-Date))
+    $y=$script:Yum
+    if($null -eq $y['OwnExeNext']){ $y['OwnExeNext']=$Now.AddSeconds(20); return }
+    if($Now -lt [datetime]$y['OwnExeNext']){ return }
+    $y['OwnExeNext']=$Now.AddSeconds(30)
+    if(-not (Test-YumOwnExeMissing)){ if([int]$y['OwnExeGone'] -ge 2){ Show-YumOverviewBox -Name 'ExeBanner' -On $false; Write-YumLog 'YUMRAM.exe is back.' }; $y['OwnExeGone']=0; return }
+    $y['OwnExeGone']=[int]$y['OwnExeGone']+1
+    if([int]$y['OwnExeGone'] -ne 2){ return }
+    Write-YumLog 'YUMRAM.exe is missing from YUMRAM''s folder. YUMRAM goes on; the person was told.'
+    Show-YumOverviewBox -Name 'ExeBanner' -On $true
+    Show-YumTrayNotice -Title 'YUMRAM.exe is missing' -Text 'YUMRAM keeps running until you close it. After that, it can''t be opened from its icon. Click to see what to do.' -Warning -OnClick 'overview'
+}
+function Confirm-YumExitWithoutExe {
+    # Closing by hand while YUMRAM.exe is missing asks first; "Keep it open" is the default. An update, the setup, a restart and
+    # Windows shutting down don't ask.
+    param([scriptblock]$Ask={ param($Text) (Show-YumConfirmOption -Title 'YUMRAM' -Heading $Text -OkText 'Close anyway' -CancelText 'Keep it open' -Warning -DefaultCancel).Ok })
+    if(-not (Test-YumOwnExeMissing)){ return $true }
+    return [bool](& $Ask 'YUMRAM.exe is missing, so YUMRAM can''t be opened from its icon after you close it. Close it anyway?')
+}
+function Invoke-YumUnfinishedUpdateWatch {
+    # 5.29.3 (D-048, D-065): an update that never landed is said at YUMRAM's next start, after one try. Not when an update that
+    # broke off half-way was already put right at this start and said so (config-reset-notice.txt, Q-088).
+    # Words: WORDS-UNTOLD-CASES-QA, part B.
+    param([datetime]$Now=(Get-Date),[datetime]$Started=(Get-Process -Id $PID).StartTime)
+    $y=$script:Yum
+    if($null -ne $y['UnfinishedNext'] -and $Now -lt [datetime]$y['UnfinishedNext']){ return }
+    $y['UnfinishedNext']=$Now.AddSeconds(5)
+    if(($Now-$Started).TotalMinutes -gt 10){ $y['UnfinishedNext']=[datetime]::MaxValue; return }   # a try of an earlier YUMRAM is found by now
+    $v=Get-YumUnfinishedUpdate -Now $Now -Started $Started; if(-not $v){ return }
+    Set-YumUnfinishedUpdateTold; $y['UnfinishedNext']=[datetime]::MaxValue
+    $have=[string]$y.Config['Version']; Write-YumLog ('The update to {0} did not finish; this is still version {1}.' -f $v,$have)
+    if([string]$y['StartNote'] -match '^The last update was interrupted'){ return }
+    $head='The update to YUMRAM {0} didn''t finish.' -f $v; $first='You still have version {0}, and your settings are unchanged.' -f $have
+    if($null -ne $y.Ui['UnfinishedBanner']){
+        $y.Ui.UnfinishedTitle.Text=$head
+        $y.Ui.UnfinishedText.Text=$first+"`n`n"+'You can try the update again. If it breaks off again, look in Windows Security, under "Protection history". If an entry there names YUMRAM, leave Windows Security on, don''t press Allow, and tell us the name it shows.'
+        Show-YumOverviewBox -Name 'UnfinishedBanner' -On $true
+    }
+    # The message near the clock only when the window isn't on the screen: the box says it already.
+    $seen=$false; try{ $seen=([bool]$y.Window.IsVisible -and $y.Window.WindowState -ne [System.Windows.WindowState]::Minimized) }catch{}
+    if(-not $seen){ Show-YumTrayNotice -Title 'The last update didn''t finish' -Text ($head+' '+$first) -Warning -OnClick 'overview' }
 }
 
 function Remove-YumTray {

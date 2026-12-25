@@ -2,15 +2,41 @@
 # Copyright (C) 2026 BMJ Software
 # YUMRAM is free software under the GNU GPL v3 or later (SPDX: GPL-3.0-or-later). See LICENSE. No warranty.
 
+function Get-YumProcessImagePath {
+    # Where a running program's file is, '' = Windows doesn't say. Also works for programs with higher rights than YUMRAM.
+    param([System.Diagnostics.Process]$Process)
+    # Process.Path asks for the right to read the program's memory, so it is never a second try for an empty answer.
+    try{ return [string][YumRamProcActivity]::ImagePath($Process.Id) }catch{ return '' }
+}
+
+function Test-YumNotWindowsProcess {
+    # 5.29.3 (Q-113): does a program only have the name of a part of Windows or of security software? Known from What's running
+    # (Core\ProcessGuide.ps1); as long as nothing is known, the name counts.
+    param([System.Diagnostics.Process]$Process)
+    $files=$script:Yum['NotWindowsFiles']
+    if($null -eq $files -or $files.Count -eq 0){ return $false }
+    $path=Get-YumProcessImagePath -Process $Process
+    return ($path -and $files.ContainsKey($path.ToLowerInvariant()))
+}
+
+function Test-YumInUseNow {
+    # 5.29.3 (Q-178): is this program in front, or a running game, at this moment? Asked right before automatic care touches it:
+    # a round can take about 3 seconds, and somebody may have switched to the program since it was chosen.
+    param([int]$ProcessId)
+    if($ProcessId -le 0){ return $false }
+    $snapshot=Get-YumSnapshotCopy
+    return ($ProcessId -eq (Get-YumForegroundProcessId) -or $ProcessId -eq (Get-YumGamePidToProtect -Snapshot $snapshot) -or (Test-YumRunningGamePid -Id $ProcessId -Snapshot $snapshot))
+}
+
 function Test-YumProtectedProcess {
     param([System.Diagnostics.Process]$Process,[int]$ForegroundPid=0,[int]$GamePid=0)
     if($null -eq $Process){return $true}
     try {
         if($Process.Id -eq $PID){return $true}
-        if(Test-YumNameInList -Name $Process.ProcessName -List @($script:Yum.Config.ProtectedProcesses)){return $true}
+        if(Test-YumNameInList -Name $Process.ProcessName -List @($script:Yum.Config.ProtectedProcesses)){ if(-not (Test-YumNotWindowsProcess -Process $Process)){return $true} }
         try{ if(Test-YumTuningTool -Name $Process.ProcessName){return $true} }catch{}   # 5.16.1: overclock / undervolt tools
         if([bool]$script:Yum.Config.ProtectForegroundProcess -and $ForegroundPid -gt 0 -and $Process.Id -eq $ForegroundPid){return $true}
-        if([bool]$script:Yum.Config.ProtectGame -and $GamePid -gt 0 -and $Process.Id -eq $GamePid){return $true}
+        if([bool]$script:Yum.Config.ProtectGame -and (($GamePid -gt 0 -and $Process.Id -eq $GamePid) -or (Test-YumRunningGamePid -Id ([int]$Process.Id)))){return $true}
         if($Process.PriorityClass -eq [Diagnostics.ProcessPriorityClass]::RealTime){return $true}
     } catch {return $true}
     return $false
@@ -28,7 +54,8 @@ function Test-YumSameProcess {
 function Get-YumCandidateProcesses {
     param([int]$ForegroundPid=0,[int]$GamePid=0,[string]$Mode='Balanced')
     $rows=New-Object System.Collections.Generic.List[object]
-    $cacheKey=('fg={0}|game={1}|mode={2}|rev={3}' -f $ForegroundPid,$GamePid,$Mode,[int]$script:Yum.IntelligenceViewRevision)
+    $games=''; try{ $games=(@($script:Yum.Snapshot.Game.Pids | Sort-Object) -join ',') }catch{}
+    $cacheKey=('fg={0}|game={1}|mode={2}|rev={3}|games={4}' -f $ForegroundPid,$GamePid,$Mode,[int]$script:Yum.IntelligenceViewRevision,$games)
     try {
         $cacheAge=if($null -ne $script:Yum.CleanupCandidateSnapshotUtc){((Get-Date).ToUniversalTime()-[datetime]$script:Yum.CleanupCandidateSnapshotUtc).TotalSeconds}else{9999}
         if([bool]$script:Yum.CleanupRunning -and [string]$script:Yum.CleanupCandidateSnapshotKey -eq $cacheKey -and $cacheAge -le 1.5 -and @($script:Yum.CleanupCandidateSnapshot).Count -gt 0){
@@ -56,7 +83,7 @@ function Get-YumCandidateProcesses {
                 if(Test-YumProtectedProcess -Process $p -ForegroundPid $ForegroundPid -GamePid $GamePid){continue}
                 $ws=[int64]$p.WorkingSet64
                 if($ws -lt 100MB){continue}
-                $path='';try{$path=$p.MainModule.FileName}catch{}
+                $path='';try{$path=[string][YumRamProcActivity]::ImagePath($p.Id)}catch{}
                 if(Get-Command Get-YumCachedExecutableIdentity -ErrorAction SilentlyContinue){$identity=Get-YumCachedExecutableIdentity -Path $path -VerifySignature}else{$identity=Get-YumExecutableIdentity -Path $path -VerifySignature}
                 $memoryMB=[math]::Round($ws/1MB,0)
                 $cpu=0.0

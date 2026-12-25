@@ -71,6 +71,11 @@ try{
     }finally{$k.Close()}
     Assert-That (-not (Test-YumBloatTweakUndoable -Tweak $tw)) 'Undo record cleared after undo.'
     Assert-That (-not (Set-YumBloatTweak -Tweak $tw -Undo).Success) 'Undo with nothing saved is refused.'
+    # Q-152: the sentence for a service, WORDS-BLOAT-UNDO-LINE-QA-v1.md
+    $sv=$tw.Clone(); $sv.Name='Print Spooler'; $sv.When='Next restart (it keeps running until then)'
+    Assert-That ((Set-YumBloatTweak -Tweak $sv).Reason -ceq 'Done: Print Spooler. Takes effect: Next restart (it keeps running until then).') 'Turning it off: it does run until then.'
+    Assert-That ((Set-YumBloatTweak -Tweak $sv -Undo).Reason -ceq 'Undone: Print Spooler is back to how it was. Takes effect: Next restart.') 'After Undo nothing says that it is running.'
+    Assert-That (@(Get-YumIdleServiceTweaks | Where-Object { [string]$_.When -notin 'Next restart','Next restart (it keeps running until then)' }).Count -eq 0) 'The services on this PC use that sentence.'
 
     # 5. Whole-PC settings need administrator.
     if(-not (Test-YumIsElevated)){
@@ -94,6 +99,32 @@ try{
     Assert-That (Test-YumBloatTweakNeeded @{Id='x'}) 'A setting without Needs is always shown.'
     Assert-That (-not (Test-YumBloatTweakNeeded @{Id='x';Needs=@('SOFTWARE\YUMRAM-test-not-installed-'+[guid]::NewGuid().ToString('N'))})) 'A setting for a program that is not installed is hidden.'
     $ids=@($script:YumBloatTweaks | ForEach-Object { $_.Id }); Assert-That (@($ids | Sort-Object -Unique).Count -eq $ids.Count) 'Setting ids are unique.'
+
+    # 6b. 5.29.3 (Q-058): what an app keeps in its own folder goes with it - said, and never "safe to remove" once it is used.
+    $pk2=@('Clipchamp.Clipchamp','Microsoft.MicrosoftStickyNotes','Microsoft.BingNews' | ForEach-Object { [pscustomobject]@{Name=$_;PackageFullName=$_+'_1';PackageFamilyName=$_+'_x';Version='1';Publisher='CN=M';IsFramework=$false;NonRemovable=$false} })
+    $box=Join-Path $tmp 'Packages'; New-Item -ItemType Directory -Force -Path "$box\Clipchamp.Clipchamp_x\LocalState\p","$box\Clipchamp.Clipchamp_x\Settings" | Out-Null; [IO.File]::WriteAllText("$box\Clipchamp.Clipchamp_x\Settings\settings.dat",'x')
+    $read={ param($pfn) Get-YumBloatAppData -PackageFamilyName $pfn -Root $box }
+    $adv={ param($Rows,$N) ($Rows | Where-Object { $_.Name -eq $N }).Suggest }
+    $r0=@(ConvertTo-YumBloatAppRows -Packages $pk2 -DataReader $read); Assert-That ((& $adv $r0 'Clipchamp') -eq 'Remove') 'Never used: may go with the rest.'
+    [IO.File]::WriteAllText("$box\Clipchamp.Clipchamp_x\LocalState\p\film.json",'my film')
+    $r1=@(ConvertTo-YumBloatAppRows -Packages $pk2 -DataReader $read); $c=$r1 | Where-Object { $_.Name -eq 'Clipchamp' }
+    Assert-That ($c.Suggest -eq 'Your call' -and $c.DataFiles -eq 1 -and $c.Why -match 'look inside' -and (& $adv $r1 'Microsoft News') -eq 'Remove') 'Used: never in "Remove several at once".'
+    Assert-That ((& $adv @(ConvertTo-YumBloatAppRows -Packages $pk2 -DataReader { throw 'x' }) 'Clipchamp') -eq 'Your call') 'Could not be looked at: never called safe.'
+    # Every kind of app, not only those known to keep something; and the folder where Xbox-type games keep their progress
+    $every=@($script:YumBloatApps | Where-Object { $_.Suggest -eq 'Remove' }); Assert-That ($every.Count -ge 30) ('Apps on the list: {0}' -f $every.Count)
+    $pk3=@($every | ForEach-Object { $n=([string]$_.Id).Replace('*',''); [pscustomobject]@{Name=$n;PackageFullName=$n+'_1';PackageFamilyName=$n+'_y';Version='1';Publisher='CN=M';IsFramework=$false;NonRemovable=$false} })
+    foreach($case in @(@('files',{ param($pfn) [pscustomobject]@{Files=1;Bytes=[long]5;Unread=$false} }),@('unread',{ param($pfn) [pscustomobject]@{Files=0;Bytes=[long]0;Unread=$true} }))){
+        $rows=@(ConvertTo-YumBloatAppRows -Packages $pk3 -DataReader $case[1])
+        Assert-That ($rows.Count -eq $every.Count -and @($rows | Where-Object { $_.Suggest -ne 'Your call' -or $_.Why -notmatch 'look inside it before you remove it' }).Count -eq 0) ('Something saved, or not looked at ({0}): no app is removed together with others.' -f $case[0])
+    }
+    Assert-That (@(ConvertTo-YumBloatAppRows -Packages $pk3 -DataReader { param($pfn) [pscustomobject]@{Files=0;Bytes=[long]0;Unread=$false} } | Where-Object { $_.Suggest -ne 'Remove' }).Count -eq 0) 'Nothing saved: they can go together.'
+    foreach($sub in 'SystemAppData\wgs\1','LocalCache\xy','RoamingState'){ $d=Join-Path $box ('Game_'+$sub.Length+'\'+$sub); New-Item -ItemType Directory -Force -Path $d | Out-Null; [IO.File]::WriteAllText((Join-Path $d 'save'),'level 9'); Assert-That ((Get-YumBloatAppData -PackageFamilyName ('Game_'+$sub.Length) -Root $box).Files -eq 1) ('Saved under {0}: found.' -f $sub) }
+    Assert-That ((Get-YumBloatAppData -PackageFamilyName '..\..' -Root $box).Unread -and -not (Get-YumBloatAppData -PackageFamilyName 'None_x' -Root $box).Unread) 'Only a real name is looked up.'
+    $txt=Get-YumBloatOwnText -Apps $r1; Assert-That ($txt -match 'NOT coming back' -and $txt -match 'Clipchamp: video projects' -and $txt -match 'Sticky Notes: your notes' -and $txt -notmatch 'Microsoft News') ('The question names it: {0}' -f $txt)
+    Assert-That ((Get-YumBloatOwnText -Apps @($r1 | Where-Object { $_.Name -eq 'Microsoft News' })) -eq '') 'Nothing to say about an app that keeps nothing.'
+    foreach($id in 'Clipchamp.Clipchamp','Microsoft.MSPaint','Microsoft.Office.OneNote','microsoft.windowscommunicationsapps','Microsoft.MicrosoftStickyNotes'){ Assert-That ([bool][string](Find-YumBloatCatalogEntry -Name $id).Own) "What $id keeps is named." }
+    $bp=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\WindowsBloatPage.ps1'))+[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\WindowsBloat.xaml'))
+    Assert-That ($bp -notmatch 'files are not touched\.' -and $bp -notmatch '(?i)everything (here )?can be undone' -and $bp -match 'Get-YumBloatOwnText -Apps @\(\$it\)') 'The page no longer promises that nothing is lost.'
 
     # 7. Wiring.
     $boot=[IO.File]::ReadAllText((Join-Path $repoRoot 'App\Bootstrap.ps1'))

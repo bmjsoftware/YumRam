@@ -31,15 +31,90 @@ $script:YumSecurityVpnApps=@(
 # 5.28.7: YUMRAM's own protection and VPN are what the page offers - no other products or their websites.
 $script:YumSecurityAdvice=[ordered]@{
     Antivirus='YUMRAM''s own antivirus is built in and free, with no account: new files are checked as they arrive (Downloads, desktop, temporary and startup folders), programs are checked within a few seconds of starting (during a game, once it closes), the virus scanner uses a threat database updated every day, and the ransomware guard pauses a program that starts locking your files. Microsoft Defender, built into Windows, can keep running next to it.'
-    Vpn='A VPN hides your traffic on public Wi-Fi and from your internet provider. YUMRAM has its own free VPN - no account, no data cap - on the VPN page: one click connects.'
+    Vpn='A VPN encrypts the internet traffic that goes through it, so others on a public Wi-Fi and your internet provider can''t read it. YUMRAM has its own free VPN on the VPN page: one click connects, with no account.'
 }
 function New-YumSecurityRow {
-    param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Action='',[string]$ActionText='',$Data=$null,[string]$StateText='')
+    param([string]$Area,[string]$Name,[string]$State,[string]$Text,[string]$Advice='',[string]$Action='',[string]$ActionText='',$Data=$null,[string]$StateText='',[switch]$NotMade)
+    # NotMade (5.29.3, Q-064): the check gave no answer, so the simple view never counts it as fine.
     # State: Good / Warning / Bad / Info. Action: an id the page knows how to run (never runs by itself).
     if(-not $StateText){ $StateText=switch($State){'Good'{'Good'};'Warning'{'Worth a look'};'Bad'{'Fix this'};default{'Info'}} }
-    [pscustomobject]@{Area=$Area;Name=$Name;State=$State;Text=$Text;Advice=$Advice;Action=$Action;ActionText=$ActionText;Data=$Data;StateText=$StateText}
+    [pscustomobject]@{Area=$Area;Name=$Name;State=$State;Text=$Text;Advice=$Advice;Action=$Action;ActionText=$ActionText;Data=$Data;StateText=$StateText;NotMade=[bool]$NotMade}
 }
 
+
+# ------------------------------------------------------------------ 5.29.3 (Q-021): what is really running, not what is switched on
+# The Security page said "On" from the settings alone, also when the guard had never started. These read the real state.
+# YUMRAM's window leaves the time of its timer's last turn in $script:Yum['WindowTickUtc'] (UI\MainWindow.ps1); the
+# controller leaves LastGuardTick; the ransomware guard itself is in $script:Yum['RansomGuardObject'].
+function Test-YumWindowTimerStopped {
+    # $true: this is YUMRAM with its window, and the window's regular timer has not had a turn for over 90 seconds.
+    # A turn that is still going on (a question it opened waits for an answer) is not a stopped timer.
+    if($null -eq $script:Yum['UiTimer'] -or $null -eq $script:Yum['WindowTickUtc'] -or [bool]$script:Yum['WindowTickBusy']){ return $false }
+    return (([datetime]::UtcNow-[datetime]$script:Yum['WindowTickUtc']).TotalSeconds -gt 90)
+}
+function Get-YumAppAgeSeconds { try{ return ((Get-Date)-[Diagnostics.Process]::GetCurrentProcess().StartTime).TotalSeconds }catch{ return 9999.0 } }
+function Test-YumNamedLock {
+    # $true when another program (or this one) holds that named lock open now. No access to it also means it is there.
+    param([string]$Name,[switch]$Semaphore)
+    $h=$null
+    try{
+        $there=$(if($Semaphore){ [Threading.Semaphore]::TryOpenExisting($Name,[ref]$h) }else{ [Threading.Mutex]::TryOpenExisting($Name,[ref]$h) })
+        if($h){ $h.Dispose() }
+        return [bool]$there
+    }catch [UnauthorizedAccessException]{ return $true }catch{ return $false }
+}
+function Get-YumRealtimeState {
+    # YUMRAM's own real-time check: Off / On / ProgramsOnly (new-file check switched off) / Starting / FilesStopped /
+    # Stopped, and from the command line, where nothing runs in this process: AppClosed / AppOpen.
+    if($script:Yum.Config['GuardEnabled'] -eq $false){ return 'Off' }
+    $files=($script:Yum.Config['GuardFiles'] -ne $false)
+    $last=[datetime]::MinValue; try{ $last=[datetime]$script:Yum['LastGuardTick'] }catch{}
+    $idle=((Get-Date)-$last).TotalSeconds
+    $watching=$false; try{ $fg=$script:Yum['FileGuard']; $watching=($null -ne $fg -and $null -ne $fg.Watch -and @($fg.Watch.Folders).Count -gt 0) }catch{}
+    if($idle -le 180 -and ($watching -or -not $files)){ return $(if($files){'On'}else{'ProgramsOnly'}) }
+    if($null -eq $script:Yum['UiTimer']){ return $(if(Test-YumNamedLock -Name 'Local\YUMRAM-V5-SingleInstance'){'AppOpen'}else{'AppClosed'}) }
+    $new=((Get-YumAppAgeSeconds) -lt 60)
+    if(-not $new -and $null -ne $script:Yum['GuardOnAt']){ $new=(((Get-Date)-[datetime]$script:Yum['GuardOnAt']).TotalSeconds -lt 30) }   # switched on just now
+    if($new){ return 'Starting' }
+    return $(if($idle -le 180){'FilesStopped'}else{'Stopped'})
+}
+function Get-YumRealtimeStateText {
+    # The sentence for each state that is not Off / On / ProgramsOnly.
+    param([string]$State)
+    switch($State){
+        'Starting'     { 'Starting: YUMRAM''s own antivirus begins to check within a minute.' }
+        'FilesStopped' { 'Only partly running: programs are checked as they start, but YUMRAM''s own antivirus is not checking new files as they arrive. Press Restart YUMRAM.' }
+        'Stopped'      { 'Not running: YUMRAM''s own antivirus is switched on, but it has stopped checking. Press Restart YUMRAM.' }
+        'AppClosed'    { 'Not running: YUMRAM is closed, so YUMRAM''s own antivirus checks nothing. It runs while YUMRAM is open.' }
+        'AppOpen'      { 'Switched on: YUMRAM''s own antivirus checks new files and programs while YUMRAM is open. Its Security page shows whether it is running right now.' }
+        default        { '' }
+    }
+}
+function New-YumRansomGuardRow {
+    # The "Ransomware guard" line: "On" only when the guard is really running.
+    param($Status=(Get-YumRansomGuardStatus),[object]$Problem=$script:Yum['RansomGuardProblem'],[bool]$TimerStopped=(Test-YumWindowTimerStopped))
+    $advice='Ransomware usually locks every file it can reach, the decoys too. When a program locks a decoy file, YUMRAM pauses that program within moments and asks you what to do.'
+    $what='hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused within moments and you choose what happens.'
+    $restart='Press Restart YUMRAM.'
+    if(-not $Status.On){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Off: there are no decoy files in Documents, Desktop and Pictures, so a program that starts locking your files is not paused.' $advice 'ransomon' 'Turn on ransomware guard') }
+    if($Status.Running){
+        if($TimerStopped){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Running, but the part of YUMRAM that asks you what to do has stopped. '+$restart) $advice 'restartapp' 'Restart YUMRAM') }
+        $bad=@($Status.Folders | Where-Object { $_.State -in 'Degraded','Unavailable' })
+        if($bad.Count){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Running, but changes can be missed right now in {0} ({1}).' -f $bad[0].Folder,([string]$bad[0].Detail).TrimEnd('.')) $advice) }
+        return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Good' ('On: '+$what) $advice)
+    }
+    $elsewhere=Test-YumNamedLock -Name 'Local\YUMRAM-RansomGuard' -Semaphore
+    if($null -eq $script:Yum['UiTimer']){   # the command line: the guard runs in YUMRAM's window, not here
+        if($elsewhere){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Good' ('On: '+$what) $advice) }
+        return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Not running: it is switched on, but it runs only while YUMRAM is open.' $advice)
+    }
+    if($elsewhere -and [string]$Problem -eq 'another'){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Good' ('On, in your other YUMRAM window: '+$what) $advice) }
+    if($TimerStopped){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Not running: the part of YUMRAM that starts it has stopped. '+$restart) $advice 'restartapp' 'Restart YUMRAM') }
+    if([string]$Problem -eq 'another'){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Not running: another YUMRAM window ran it and has closed. This one takes over within 10 minutes, or right away with the button.' $advice 'ransomon' 'Start it now') }
+    if([string]$Problem){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' ('Not running: {0}. YUMRAM tries again every 10 minutes.' -f ([string]$Problem).TrimEnd('.')) $advice 'ransomon' 'Try again now') }
+    if(Test-YumRansomGuardLate){ return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Warning' 'Not running: it did not start. Press Start it now.' $advice 'ransomon' 'Start it now') }
+    return (New-YumSecurityRow 'Protection' 'Ransomware guard' 'Info' 'Starting: it comes on about 20 seconds after YUMRAM opens.' $advice -StateText 'Starting')
+}
 function ConvertFrom-YumProductState {
     # Windows Security Center productState: bits 12-15 scanner on (1 or 3), bits 4-7 definitions out of date.
     param([uint32]$State)
@@ -59,17 +134,14 @@ function Get-YumAntivirusProducts {
     return $out
 }
 
-function Get-YumSecurityChecks {
-    # The status rows. Read-only, ~1-3 s (runs in the background). Works without administrator; a few details need it.
-    $rows=New-Object System.Collections.Generic.List[object]
-    # 5.27.5: inline check - the Security page's background runspace does not load Core\Native.ps1, so
-    # Test-YumIsElevated was missing there and the exclusions line never showed, even as administrator.
-    $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
+function New-YumAntivirusRow {
+    # The "Antivirus" line. 5.29.3 (Q-021): its own function, so an open Security page can renew it without the slow checks.
+    param([object[]]$Products=@())
     # 5.28.8 (group 7, 1b): YUMRAM Guard counts as the antivirus - Bad (the red warning bar) only when it is off and no other
     # antivirus is on; the button says what it does: Turn on protection (turning on is safe, so no question first).
     # --- Antivirus: YUMRAM's own (5.28.7, user: "do it itself") - real-time file check + program check (YUMRAM Guard),
     # the scanner and the ransomware guard. Other antivirus programs registered with Windows are listed, never offered.
-    $av=@(Get-YumAntivirusProducts)
+    $av=@($Products | Where-Object { $null -ne $_ })
     $on=@($av | Where-Object On)
     $yOn=($script:Yum.Config['GuardEnabled'] -ne $false -and $script:Yum.Config['GuardFiles'] -ne $false)
     # 5.28.7 (QA #45): say which part is off. GuardEnabled is the master switch (off = nothing is checked, Guard.ps1);
@@ -80,59 +152,90 @@ function Get-YumSecurityChecks {
     $names=@($on | ForEach-Object { if($_.IsMicrosoft){'Microsoft Defender (built into Windows)'}else{$_.Name} })
     $also=$(if($names.Count){' Also on: {0}.{1}' -f ($names -join ', '),$(if($stale.Count){' Its virus list is out of date - open it and update.'}else{''})}else{''})
     $clash=$(if($third.Count -gt 1){' Two other real-time antivirus programs fight each other and slow the PC - keep one.'}else{''})
-    if($yOn){
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($clash -or $stale.Count){'Warning'}else{'Good'}) ('On: YUMRAM''s own antivirus checks new files as they arrive and programs as they start.'+$also+$clash) $script:YumSecurityAdvice.Antivirus))
+    # 5.29.3 (Q-021): switched on is not the same as running (Get-YumRealtimeState).
+    $rt=Get-YumRealtimeState
+    if($yOn -and $rt -eq 'On' -and (Test-YumWindowTimerStopped)){
+        return (New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ('YUMRAM''s own antivirus is checking, but the part of YUMRAM that shows its warnings has stopped. Press Restart YUMRAM.'+$also+$clash) $script:YumSecurityAdvice.Antivirus 'restartapp' 'Restart YUMRAM')
+    } elseif($yOn -and $rt -ne 'On'){
+        $st=switch($rt){ 'Starting'{'Info'} 'AppOpen'{$(if($clash -or $stale.Count){'Warning'}else{'Good'})} 'AppClosed'{'Warning'} default{$(if($on.Count){'Warning'}else{'Bad'})} }
+        return (New-YumSecurityRow 'Protection' 'Antivirus' $st ((Get-YumRealtimeStateText -State $rt)+$also+$clash) $script:YumSecurityAdvice.Antivirus $(if($rt -in 'Stopped','FilesStopped'){'restartapp'}else{''}) $(if($rt -in 'Stopped','FilesStopped'){'Restart YUMRAM'}else{''}) -StateText $(if($rt -eq 'Starting'){'Starting'}else{''}))
+    } elseif($yOn){
+        return (New-YumSecurityRow 'Protection' 'Antivirus' $(if($clash -or $stale.Count){'Warning'}else{'Good'}) ('On: YUMRAM''s own antivirus checks new files as they arrive and programs as they start.'+$also+$clash) $script:YumSecurityAdvice.Antivirus)
     } elseif($on.Count){
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
+        return (New-YumSecurityRow 'Protection' 'Antivirus' 'Warning' ($yOffPart+$also+$clash) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection')
     } else {
         # 5.28.9 (TODO 170): the red row counts YUMRAM's own protection and its one button turns it on (the 'guardon' action).
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'YUMRAM''s own real-time protection is off: new files are not checked as they arrive, and programs are not checked as they start.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection'))
+        return (New-YumSecurityRow 'Protection' 'Antivirus' $(if($yOffPart -like '*real-time protection is off.'){'Bad'}else{'Warning'}) $(if($yOffPart -like '*real-time protection is off.'){'YUMRAM''s own real-time protection is off: new files are not checked as they arrive, and programs are not checked as they start.'}else{$yOffPart}) $script:YumSecurityAdvice.Antivirus 'guardon' 'Turn on YUMRAM protection')
     }
+}
+
+function Get-YumSecurityChecks {
+    # The status rows. Read-only, ~1-3 s (runs in the background). Works without administrator; a few details need it.
+    $rows=New-Object System.Collections.Generic.List[object]
+    # 5.27.5: inline check - the Security page's background runspace does not load Core\Native.ps1, so
+    # Test-YumIsElevated was missing there and the exclusions line never showed, even as administrator.
+    $admin=$false; try{ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }catch{}
+    # Kept for New-YumAntivirusRow on an open Security page.
+    $script:Yum['AvProducts']=@(Get-YumAntivirusProducts)
+    [void]$rows.Add((New-YumAntivirusRow -Products @($script:Yum['AvProducts'])))
     # 5.28.8 (QA): no Microsoft Defender rows any more (real-time scanning, tamper protection, PUA, folder lock, boost,
     # exclusions) - YUMRAM is the antivirus (Defender and ClamAV retired 2026-12-06). Defender, when on, is named in the
     # Antivirus line above; a boost YUMRAM made earlier can still be undone (Get-YumDefenderUndoRow, UI\SecurityPage.ps1).
     # 5.27.9: YUMRAM's own ransomware guard (Core\RansomGuard.ps1).
     # 5.28.9 (TODO 170): off has its own Turn on button (the 'ransomon' action, Enable-YumRansomGuard).
-    try{ $rgOn=(Test-YumRansomGuardOn); [void]$rows.Add((New-YumSecurityRow 'Protection' 'Ransomware guard' $(if($rgOn){'Good'}else{'Warning'}) $(if($rgOn){'On: hidden decoy files in Documents, Desktop and Pictures. A program that locks them is paused within moments and you choose what happens.'}else{'Off: there are no decoy files in Documents, Desktop and Pictures, so a program that starts locking your files is not paused.'}) 'Ransomware usually locks every file it can reach, the decoys too. When a program locks a decoy file, YUMRAM pauses that program within moments and asks you what to do.' $(if($rgOn){''}else{'ransomon'}) $(if($rgOn){''}else{'Turn on ransomware guard'}))) }catch{}
+    # 5.29.3 (Q-021): "On" only when the guard is really running (New-YumRansomGuardRow).
+    try{ [void]$rows.Add((New-YumRansomGuardRow)) }catch{}
+    # 5.29.3 (D-041): a check that failed used to leave its line out, and Health check then said "Protection is on". Now it says so.
+    $none={ param([string]$Area,[string]$Name) [void]$rows.Add((New-YumSecurityRow $Area $Name 'Info' 'Not checked: Windows gave YUMRAM no answer.' 'Press Check again. If it stays like this, restart the PC.' -NotMade)) }
     # --- Firewall
+    # 5.29.3: the switches say "on" even when the firewall's service has been stopped, and then nothing is blocked. With the
+    # service stopped the switches may not answer at all, so it is asked first and counts in both cases (Q-118).
+    $svc=$null; try{ $svc=[string](Get-Service -Name MpsSvc -ErrorAction Stop).Status }catch{}
+    $still={ param([string]$Text) [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' 'Bad' $Text 'Restart the PC. If it says this again, open the firewall settings: they show what is wrong.' 'open:windowsdefender://network' 'Open firewall settings')) }
     try{
         $fw=@(Get-NetFirewallProfile -ErrorAction Stop)
         $off=@($fw | Where-Object { -not $_.Enabled } | ForEach-Object { [string]$_.Name })
-        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' $(if($off.Count){'Bad'}else{'Good'}) $(if($off.Count){'Off for: '+($off -join ', ')+'.'}else{'On for every network (home, work and public Wi-Fi).'}) $(if($off.Count){'Turn it back on - it blocks attacks from the network.'}else{''}) 'open:windowsdefender://network' 'Open firewall settings'))
-    }catch{}
+        if(-not $fw.Count){ throw 'no profiles' }
+        if(-not $off.Count -and -not $svc){ [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' 'Info' 'Switched on. Windows did not say whether it is running.' 'Press Check again.' 'open:windowsdefender://network' 'Open firewall settings' -NotMade)) }
+        elseif(-not $off.Count -and $svc -ne 'Running'){ & $still 'Not running: it is switched on, but Windows'' firewall service is stopped.' } else {
+        [void]$rows.Add((New-YumSecurityRow 'Protection' 'Firewall' $(if($off.Count){'Bad'}else{'Good'}) $(if($off.Count){'Off for: '+($off -join ', ')+'.'}else{'On for every network (home, work and public Wi-Fi).'}) $(if($off.Count){'Turn it back on - it blocks attacks from the network.'}else{''}) 'open:windowsdefender://network' 'Open firewall settings')) }
+    }catch{ if($svc -and $svc -ne 'Running'){ & $still 'Not running: Windows'' firewall service is stopped.' }else{ & $none 'Protection' 'Firewall' } }
     # --- Administrator prompts
     try{
         $sys=Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction Stop
-        $uac=[int]$sys.EnableLUA; $level=[int]$sys.ConsentPromptBehaviorAdmin
+        $uac=[int]$sys.EnableLUA; $level=$(if($null -ne $sys.PSObject.Properties['ConsentPromptBehaviorAdmin']){[int]$sys.ConsentPromptBehaviorAdmin}else{5})
         $st=if($uac -ne 1){'Bad'}elseif($level -eq 0){'Bad'}else{'Good'}
         [void]$rows.Add((New-YumSecurityRow 'Windows' 'Administrator prompts (UAC)' $st $(if($uac -ne 1){'Off: any program can change Windows without asking.'}elseif($level -eq 0){'Set to "never notify": programs get administrator rights silently.'}else{'On: programs must ask before changing Windows.'}) $(if($st -ne 'Good'){'Set User Account Control back to the default level.'}else{''}) 'open:useraccountcontrolsettings' 'Open the setting'))
-    }catch{}
+    }catch{ & $none 'Windows' 'Administrator prompts (UAC)' }
     # --- Secure Boot, disk encryption, memory integrity
     try{ $sb=(Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -ErrorAction Stop).UEFISecureBootEnabled
-         [void]$rows.Add((New-YumSecurityRow 'Windows' 'Secure Boot' $(if([int]$sb -eq 1){'Good'}else{'Warning'}) $(if([int]$sb -eq 1){'On: only signed software can start before Windows (stops boot-level malware).'}else{'Off: turn it on in the BIOS/UEFI settings.'}))) }catch{}
+         [void]$rows.Add((New-YumSecurityRow 'Windows' 'Secure Boot' $(if([int]$sb -eq 1){'Good'}else{'Warning'}) $(if([int]$sb -eq 1){'On: only signed software can start before Windows (stops boot-level malware).'}else{'Off: turn it on in the BIOS/UEFI settings.'}))) }catch [Management.Automation.ItemNotFoundException]{}catch{ & $none 'Windows' 'Secure Boot' }   # not there: an older PC without it
     try{
         $shell=New-Object -ComObject Shell.Application
         $bl=$shell.NameSpace(($env:SystemDrive+'\')).Self.ExtendedProperty('System.Volume.BitLockerProtection')
         # 1 = on, 2 = off, 3 = encrypting/decrypting or suspended, $null = not available on this edition/PC.
-        $txt=switch([int]$bl){1{'On: the Windows drive is encrypted - a stolen laptop does not give your files away.'};3{'Paused or in progress.'};2{'Off: anyone with the drive can read your files.'};default{'Not available on this PC.'}}
+        $txt=switch([int]$bl){1{'On: the Windows drive is encrypted, which helps keep your files private if the PC is stolen.'};3{'Paused or in progress.'};2{'Off: anyone with the drive can read your files.'};default{'Not available on this PC.'}}
         [void]$rows.Add((New-YumSecurityRow 'Windows' 'Disk encryption' $(switch([int]$bl){1{'Good'};2{'Warning'};default{'Info'}}) $txt $(if([int]$bl -eq 2){'Laptops: turn on Device encryption / BitLocker (Settings > Privacy & security). Keep the recovery key somewhere safe.'}else{''}) 'open:ms-settings:deviceencryption' 'Open the setting'))
-    }catch{}
+    }catch{ & $none 'Windows' 'Disk encryption' }
     try{
         $hv=Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -ErrorAction SilentlyContinue
         $on2=($null -ne $hv -and [int]$hv.Enabled -eq 1)
-        [void]$rows.Add((New-YumSecurityRow 'Windows' 'Memory integrity (core isolation)' 'Info' $(if($on2){'On.'}else{'Off.'}) 'Your call. It makes kernel malware harder, but it also blocks undervolting / overclocking tools such as ThrottleStop and some old drivers. If you tune your CPU or GPU, leaving it off is normal.' 'open:windowsdefender://coreisolation' 'Open the setting'))
+        # 5.29.3: switched on is not yet running (it starts at the next restart, and not at all on some PCs).
+        $live=$null; if($on2){ try{ $live=(@((Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -OperationTimeoutSec 10 -ErrorAction Stop).SecurityServicesRunning) -contains 2) }catch{} }
+        [void]$rows.Add((New-YumSecurityRow 'Windows' 'Memory integrity (core isolation)' 'Info' $(if(-not $on2){'Off.'}elseif($null -eq $live){'Switched on. Windows did not say whether it is running.'}elseif($live){'On.'}else{'Switched on, but not running. It starts after Windows restarts, if this PC can use it.'}) 'Your call. It makes kernel malware harder, but it also blocks undervolting / overclocking tools such as ThrottleStop and some old drivers. If you tune your CPU or GPU, leaving it off is normal.' 'open:windowsdefender://coreisolation' 'Open the setting'))
     }catch{}
     # --- Network exposure
     try{ $rdp=[int](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop).fDenyTSConnections
-         [void]$rows.Add((New-YumSecurityRow 'Network' 'Remote Desktop' $(if($rdp -eq 0){'Warning'}else{'Good'}) $(if($rdp -eq 0){'On: this PC accepts remote sign-ins from the network.'}else{'Off: nobody can sign in to this PC remotely.'}) $(if($rdp -eq 0){'Turn it off unless you use it (scammers and attackers target it).'}else{''}) $(if($rdp -eq 0){'open:ms-settings:remotedesktop'}else{''}) $(if($rdp -eq 0){'Open the setting'}else{''}))) }catch{}
+         [void]$rows.Add((New-YumSecurityRow 'Network' 'Remote Desktop' $(if($rdp -eq 0){'Warning'}else{'Good'}) $(if($rdp -eq 0){'On: this PC accepts remote sign-ins from the network.'}else{'Off: nobody can sign in to this PC remotely.'}) $(if($rdp -eq 0){'Turn it off unless you use it (scammers and attackers target it).'}else{''}) $(if($rdp -eq 0){'open:ms-settings:remotedesktop'}else{''}) $(if($rdp -eq 0){'Open the setting'}else{''}))) }catch{ & $none 'Network' 'Remote Desktop' }
     try{ $smb=Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\mrxsmb10' -ErrorAction SilentlyContinue
          if($null -ne $smb){ [void]$rows.Add((New-YumSecurityRow 'Network' 'Old file sharing (SMBv1) on this PC' $(if([int]$smb.Start -ne 4){'Bad'}else{'Good'}) $(if([int]$smb.Start -ne 4){'This PC''s own setting: SMBv1 is installed and can run - the old protocol WannaCry spread through. (Read from Windows on this PC only.)'}else{'SMBv1 is installed but disabled.'}) $(if([int]$smb.Start -ne 4){'Remove "SMB 1.0/CIFS File Sharing Support" in Windows Features.'}else{''}))) } }catch{}
     # --- Updates
     try{
         $last=@(Get-HotFix -ErrorAction Stop | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1)
         if($last.Count){ $days=[int]((Get-Date)-[datetime]$last[0].InstalledOn).TotalDays
-            [void]$rows.Add((New-YumSecurityRow 'Windows' 'Windows updates' $(if($days -gt 60){'Bad'}elseif($days -gt 35){'Warning'}else{'Good'}) ('Last update installed {0} ({1} days ago).' -f ([datetime]$last[0].InstalledOn).ToString('d MMM yyyy'),$days) $(if($days -gt 35){'Open Windows Update and install what is waiting - most attacks use holes that updates already fixed.'}else{''}) 'open:ms-settings:windowsupdate' 'Open Windows Update')) }
-    }catch{}
+            [void]$rows.Add((New-YumSecurityRow 'Windows' 'Windows updates' $(if($days -gt 60){'Bad'}elseif($days -gt 35){'Warning'}else{'Good'}) ('Last update installed {0} ({1} days ago).' -f ([datetime]$last[0].InstalledOn).ToString('d MMM yyyy'),$days) $(if($days -gt 35){'Open Windows Update and install what is waiting. Updates close security holes.'}else{''}) 'open:ms-settings:windowsupdate' 'Open Windows Update')) }
+        else{ & $none 'Windows' 'Windows updates' }
+    }catch{ & $none 'Windows' 'Windows updates' }
     # --- VPN
     foreach($r in @(Get-YumVpnStatus)){ [void]$rows.Add($r) }
     return $rows.ToArray()
@@ -148,15 +251,72 @@ function Get-YumVpnAdapterKind {
     return ''
 }
 
+function Get-YumNetworkSeen {
+    # 5.29.3 (Q-043): which connections are up and which one websites use, as one text. The VPN page compares it with the last
+    # one: when another VPN app goes on or off, it reads its lines again. Kept in memory only. A connected UDP socket sends
+    # nothing; Windows only says which address it would use.
+    $up=@(); $web=''
+    try{ $up=@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { [string]$_.OperationalStatus -eq 'Up' } | ForEach-Object { '{0}/{1}' -f $_.Id,$_.Name } | Sort-Object) }catch{ return '' }
+    $s=$null
+    try{
+        $s=New-Object Net.Sockets.Socket([Net.Sockets.AddressFamily]::InterNetwork,[Net.Sockets.SocketType]::Dgram,[Net.Sockets.ProtocolType]::Udp)
+        $s.Connect('1.1.1.1',53); $web=[string]$s.LocalEndPoint.Address
+    }catch{}finally{ if($null -ne $s){ $s.Dispose() } }
+    return ((@($up)+@($web)) -join '|')
+}
+
+function Get-YumWebSources {
+    # 5.29.3 (Q-109): the PC's own address Windows would use for websites, asked for a few addresses spread over the internet
+    # (some VPNs carry only part of it). A connected UDP socket sends nothing. V6 is '' when there is no IPv6 way out.
+    $ask={ param([Net.Sockets.AddressFamily]$Family,[string]$To)
+        $s=$null
+        try{ $s=New-Object Net.Sockets.Socket($Family,[Net.Sockets.SocketType]::Dgram,[Net.Sockets.ProtocolType]::Udp); $s.Connect($To,443); ([string]$s.LocalEndPoint.Address -split '%')[0] }catch{ '' }finally{ if($null -ne $s){ $s.Dispose() } }
+    }
+    $v4=@(foreach($to in '23.1.1.1','52.1.1.1','104.16.1.1','142.250.1.1','151.101.1.1','199.1.1.1'){ & $ask ([Net.Sockets.AddressFamily]::InterNetwork) $to })
+    return [pscustomobject]@{V4=@($v4 | Where-Object { $_ });V6=[string](& $ask ([Net.Sockets.AddressFamily]::InterNetworkV6) '2606:4700:4700::1111')}
+}
+
+function Get-YumUpAdapters {
+    # The connections that are up, with their own addresses.
+    return @(foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+        if([string]$n.OperationalStatus -ne 'Up'){ continue }
+        $ip=$null; try{ $ip=$n.GetIPProperties() }catch{}
+        [pscustomobject]@{Name=[string]$n.Name;Description=[string]$n.Description;Type=[string]$n.NetworkInterfaceType;Addresses=@(if($ip){ $ip.UnicastAddresses | ForEach-Object { ([string]$_.Address -split '%')[0] } })}
+    })
+}
+
+function Get-YumVpnReach {
+    # Pure (tested): do websites go through a VPN that is up? 'All', 'Part', 'None', 'Unknown', or 'AllButIPv6': IPv4 goes
+    # through it, and IPv6 has a way around it. '' = no VPN is up.
+    param([object[]]$Adapters,$Sources)
+    $vpn=@($Adapters | Where-Object { $null -ne $_ -and (Get-YumVpnAdapterKind -Text ('{0} {1}' -f $_.Name,$_.Description) -Type ([string]$_.Type)) -eq 'Vpn' })
+    if(-not $vpn.Count){ return '' }
+    $own=@($vpn | ForEach-Object { if($_.PSObject.Properties['Addresses']){ $_.Addresses } } | Where-Object { $_ })
+    $v4=@(if($null -ne $Sources){ $Sources.V4 | Where-Object { $_ } })
+    if(-not $own.Count -or -not $v4.Count){ return 'Unknown' }
+    $through=@($v4 | Where-Object { $own -contains $_ }).Count
+    if($through -eq 0){ return 'None' }
+    if($through -lt $v4.Count){ return 'Part' }
+    if([string]$Sources.V6 -and $own -notcontains [string]$Sources.V6){ return 'AllButIPv6' }
+    return 'All'
+}
+
+function Get-YumVpnWebReach { try{ return (Get-YumVpnReach -Adapters @(Get-YumUpAdapters) -Sources (Get-YumWebSources)) }catch{ return 'Unknown' } }
+
 function Get-YumVpnStatus {
     # Connected VPN tunnels (any brand) and VPN apps installed but not connected.
     # 5.28.6 (GitHub #38): -Adapters (@{Name;Description;Type}) and -Programs let the tests pass their own. Tailscale /
     # ZeroTier alone are an Info line (a private network), never "Connected".
-    param([object[]]$Adapters=$null,[object[]]$Programs=$null)
+    # 5.29.3 (Q-109): a VPN that is up is Good only when websites really go through it (a work VPN carries only work).
+    # -Sources: see Get-YumWebSources; made-up adapters without it are only named, not judged. -Conn: the last connection check -
+    # when it found no IPv6, nothing goes around the VPN that way.
+    param([object[]]$Adapters=$null,[object[]]$Programs=$null,$Sources=$null,$Conn=$null)
     $rows=@()
-    $up=@(); $priv=@()
+    $up=@(); $priv=@(); $reach='All'
     try{
-        if($null -eq $Adapters){ $Adapters=@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { [string]$_.OperationalStatus -eq 'Up' } | ForEach-Object { [pscustomobject]@{Name=[string]$_.Name;Description=[string]$_.Description;Type=[string]$_.NetworkInterfaceType} }) }
+        if($null -eq $Adapters){ $Adapters=@(Get-YumUpAdapters); if($null -eq $Sources){ $Sources=Get-YumWebSources } }
+        if($null -ne $Sources){ $reach=Get-YumVpnReach -Adapters $Adapters -Sources $Sources }
+        if($reach -eq 'AllButIPv6' -and $null -ne $Conn -and $Conn.PSObject.Properties['Ip6'] -and [bool]$Conn.Ok -and -not [string]$Conn.Ip6){ $reach='All' }
         foreach($n in @($Adapters)){
             $t=('{0} {1}' -f $n.Name,$n.Description)
             switch(Get-YumVpnAdapterKind -Text $t -Type ([string]$n.Type)){
@@ -171,7 +331,15 @@ function Get-YumVpnStatus {
     try{ if($null -eq $Programs){ $Programs=@(Get-YumInstalledPrograms) }; foreach($p in @($Programs)){ foreach($v in $script:YumSecurityVpnApps){ if([string]$p.Name -match $v.M){ $apps+=[pscustomobject]@{Name=$v.N;Exe=[string]$p.DisplayIcon;Location=[string]$p.InstallLocation} } } } }catch{}
     $apps=@($apps | Sort-Object Name -Unique)
     if($up.Count){
-        $rows+=New-YumSecurityRow 'Network' 'VPN' 'Good' ('Connected: {0}.' -f (($up | Select-Object -Unique) -join ', ')) $script:YumSecurityAdvice.Vpn
+        $names=(($up | Select-Object -Unique) -join ', ')
+        $say=$(switch($reach){
+            'Part'{ @('Info','Part of traffic',' Only part of what this PC sends goes through it. Some websites use your normal connection.') }
+            'None'{ @('Info','Not for websites',' Websites do not go through it, they use your normal connection. That is usual for a work or school VPN.') }
+            'AllButIPv6'{ @('Info','Check IPv6',' Websites go through it, but this PC also has an IPv6 connection beside it. Many VPN apps block that themselves. Press "Check my connection" to be sure.') }
+            'Unknown'{ @('Info','Not sure',' YUMRAM could not see whether websites go through it. Press "Check my connection".') }
+            default{ @('Good','Good','') }
+        })
+        $rows+=New-YumSecurityRow 'Network' 'VPN' $say[0] (('Connected: {0}.' -f $names)+$say[2]) $script:YumSecurityAdvice.Vpn -StateText $say[1] -Data ([pscustomobject]@{Reach=$reach})
     } elseif($apps.Count){
         $rows+=New-YumSecurityRow 'Network' 'VPN' 'Info' (('Not connected. {0} is installed too.' -f (($apps | ForEach-Object Name) -join ', '))+$privNote) ('Connect on public Wi-Fi (cafés, hotels, airports) or whenever you want privacy. '+$script:YumSecurityAdvice.Vpn) 'openvpn' 'Open YUMRAM VPN ›'
     } elseif($priv.Count){
@@ -213,7 +381,9 @@ function Get-YumExeFromCommand {
 
 function Get-YumThreatFindings {
     # Looks where malware hides. Returns findings with Severity (High / Medium / Low), Where, What, Why. Read-only.
-    $out=New-Object System.Collections.Generic.List[object]
+    # 5.29.3 (D-041): one with Severity "Unread" names the places that could not be read: nothing found there is no answer.
+    $out=New-Object System.Collections.Generic.List[object]; $unread=New-Object System.Collections.Generic.List[string]
+    function Add-Unread([string]$What){ if(-not $unread.Contains($What)){ [void]$unread.Add($What) } }
     function Add-Finding([string]$Sev,[string]$Where,[string]$What,[string]$Why,[string]$Path=''){ [void]$out.Add([pscustomobject]@{Severity=$Sev;Where=$Where;What=$What;Why=$Why;Path=$Path}) }
     # 1. Run / RunOnce keys and Startup folders (T1547.001).
     foreach($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run','HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce','HKLM:\Software\Microsoft\Windows\CurrentVersion\Run','HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'){
@@ -225,18 +395,19 @@ function Get-YumThreatFindings {
                 if($why){ $exe=Get-YumExeFromCommand $cmd; $sig=if([IO.File]::Exists($exe)){Get-YumFileSigner $exe}else{''}
                     Add-Finding $(if($sig){'Low'}else{'High'}) ('Starts with Windows ({0})' -f ($k -replace '^HK(CU|LM):\\Software\\','')) ('{0}: {1}' -f $p.Name,$cmd) ($why+$(if($sig){" - but it is signed by $sig"}else{' and it is not signed'})) $exe }
             }
-        }catch{}
+        }catch [Management.Automation.ItemNotFoundException]{}catch{ Add-Unread 'programs that start with Windows' }
     }
     foreach($dir in @([Environment]::GetFolderPath('Startup'),[Environment]::GetFolderPath('CommonStartup'))){
         try{ foreach($f in [IO.Directory]::GetFiles($dir)){
             $ext=[IO.Path]::GetExtension($f).ToLowerInvariant()
             if($ext -in '.vbs','.js','.jse','.wsf','.hta','.ps1','.bat','.cmd','.scr'){ Add-Finding 'Medium' 'Startup folder' ([IO.Path]::GetFileName($f)) 'a script that runs at every sign-in (normal programs use shortcuts here)' $f }
-            elseif($ext -eq '.lnk'){ try{ $t=(New-Object -ComObject WScript.Shell).CreateShortcut($f); $why=Test-YumThreatCommand ('"{0}" {1}' -f $t.TargetPath,$t.Arguments); if($why){ Add-Finding 'High' 'Startup folder' ([IO.Path]::GetFileName($f)) $why $t.TargetPath } }catch{} }
-        } }catch{}
+            elseif($ext -eq '.lnk'){ try{ $t=(New-Object -ComObject WScript.Shell).CreateShortcut($f); $why=Test-YumThreatCommand ('"{0}" {1}' -f $t.TargetPath,$t.Arguments); if($why){ Add-Finding 'High' 'Startup folder' ([IO.Path]::GetFileName($f)) $why $t.TargetPath } }catch{ Add-Unread 'shortcuts in the Startup folder' } }
+        } }catch [IO.DirectoryNotFoundException]{}catch{ if($dir){ Add-Unread 'the Startup folder' } }
     }
     # 2. Scheduled tasks outside Microsoft's own folder (T1053.005).
     try{
-        foreach($t in @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and $_.State -ne 'Disabled' })){
+        $tasks=@(Get-ScheduledTask -ErrorAction SilentlyContinue); if(-not $tasks.Count){ Add-Unread 'scheduled tasks' }   # Windows always has some
+        foreach($t in @($tasks | Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and $_.State -ne 'Disabled' })){
             foreach($a in @($t.Actions)){
                 if(-not $a.PSObject.Properties['Execute']){continue}
                 $cmd=('"{0}" {1}' -f [Environment]::ExpandEnvironmentVariables([string]$a.Execute),[string]$a.Arguments); $why=Test-YumThreatCommand $cmd
@@ -244,7 +415,7 @@ function Get-YumThreatFindings {
                     Add-Finding $(if($sig){'Low'}else{'High'}) 'Scheduled task' ('{0}{1}' -f $t.TaskPath,$t.TaskName) ($why+$(if($sig){" - signed by $sig"}else{''})) $exe }
             }
         }
-    }catch{}
+    }catch{ Add-Unread 'scheduled tasks' }
     # 3. Services running from user / temp folders (T1543.003).
     try{
         foreach($s in @(Get-CimInstance -ClassName Win32_Service -ErrorAction Stop)){
@@ -254,7 +425,7 @@ function Get-YumThreatFindings {
                 Add-Finding $(if($sig){'Low'}else{'High'}) 'Windows service' ('{0} ({1})' -f $s.DisplayName,$s.Name) ('a service that runs from a user or temporary folder'+$(if($sig){" - signed by $sig"}else{' and is not signed'})) $exe
             }
         }
-    }catch{}
+    }catch{ Add-Unread 'services' }
     # 4. WMI event subscriptions that run commands or scripts (T1546.003) - almost never legitimate on a home PC.
     try{
         foreach($c in @(Get-CimInstance -Namespace 'root/subscription' -ClassName __EventConsumer -ErrorAction Stop)){
@@ -265,7 +436,7 @@ function Get-YumThreatFindings {
                 Add-Finding 'High' 'Hidden WMI trigger' ('{0}: {1}' -f $c.Name,$what) 'a hidden trigger that runs a command by itself - a classic way malware survives restarts'
             }
         }
-    }catch{}
+    }catch{ Add-Unread 'hidden WMI triggers' }
     # 5. Hosts file redirecting well-known sites.
     try{
         $hosts=Join-Path $env:windir 'System32\drivers\etc\hosts'
@@ -279,19 +450,20 @@ function Get-YumThreatFindings {
                 }
             }
         }
-    }catch{}
+    }catch [IO.FileNotFoundException]{}catch{ Add-Unread 'the hosts file' }
     # 6. A proxy or proxy script set for your account (redirects all web traffic).
     try{
         $is=Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop
-        if([int]$is.ProxyEnable -eq 1 -and [string]$is.ProxyServer){ Add-Finding 'Medium' 'Web proxy' ([string]$is.ProxyServer) 'all your web traffic goes through this proxy - fine if you or your work set it up, a hijack if not' }
+        if($is.PSObject.Properties['ProxyEnable'] -and [int]$is.ProxyEnable -eq 1 -and $is.PSObject.Properties['ProxyServer'] -and [string]$is.ProxyServer){ Add-Finding 'Medium' 'Web proxy' ([string]$is.ProxyServer) 'all your web traffic goes through this proxy - fine if you or your work set it up, a hijack if not' }
         if($is.PSObject.Properties['AutoConfigURL'] -and [string]$is.AutoConfigURL){ Add-Finding 'Medium' 'Web proxy script' ([string]$is.AutoConfigURL) 'a script decides where your web traffic goes - fine at work, a hijack at home' }
-    }catch{}
+    }catch [Management.Automation.ItemNotFoundException]{}catch{ Add-Unread 'proxy settings' }
     # 7. Browser policies that force extensions (adware installs itself this way).
     foreach($pk in 'HKLM:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist','HKCU:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist','HKLM:\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist','HKCU:\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist','HKLM:\SOFTWARE\Policies\BraveSoftware\Brave\ExtensionInstallForcelist'){
         try{ $p=Get-ItemProperty -Path $pk -ErrorAction Stop
-             foreach($v in $p.PSObject.Properties){ if($v.Name -like 'PS*'){continue}; Add-Finding 'Medium' ('Browser policy ({0})' -f $(if($pk -match 'Edge'){'Edge'}elseif($pk -match 'Brave'){'Brave'}else{'Chrome'})) ([string]$v.Value) 'an extension the browser is forced to install and you cannot remove - adware does this; fine only on a work PC' } }catch{}
+             foreach($v in $p.PSObject.Properties){ if($v.Name -like 'PS*'){continue}; Add-Finding 'Medium' ('Browser policy ({0})' -f $(if($pk -match 'Edge'){'Edge'}elseif($pk -match 'Brave'){'Brave'}else{'Chrome'})) ([string]$v.Value) 'an extension the browser is forced to install and you cannot remove - adware does this; fine only on a work PC' } }catch [Management.Automation.ItemNotFoundException]{}catch{ Add-Unread 'browser policies' }
     }
-    return @($out.ToArray() | Sort-Object @{Expression={ switch($_.Severity){'High'{0};'Medium'{1};default{2}} }})
+    if($unread.Count){ Add-Finding 'Unread' 'Not checked' ($unread -join ', ') 'Windows did not let YUMRAM read this' }
+    return @($out.ToArray() | Sort-Object @{Expression={ switch($_.Severity){'High'{0};'Medium'{1};'Unread'{3};default{2}} }})
 }
 
 # ------------------------------------------------------------------ 5.22.1: browser extension audit
@@ -318,7 +490,69 @@ function Get-YumExtensionName {
     return $n
 }
 
+function Get-YumDictValue {
+    # One value of a parsed browser file (dictionaries whose names keep upper and lower case apart), $null when it isn't there.
+    param($Dict,[string]$Name)
+    if($Dict -is [Collections.Generic.IDictionary[string,object]] -and $Dict.ContainsKey($Name)){ return ,$Dict[$Name] }
+    return $null
+}
+
+function Read-YumBrowserFile {
+    # A browser's own settings file, opened so that the browser can keep writing it. $null when it can't be read. Not
+    # ConvertFrom-Json: Windows PowerShell refuses files that hold the same name in upper and lower case, and these do.
+    param([string]$Path)
+    try{
+        Add-Type -AssemblyName System.Web.Extensions
+        $fs=New-Object IO.FileStream($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try{ $text=(New-Object IO.StreamReader($fs,[Text.Encoding]::UTF8)).ReadToEnd() }finally{ $fs.Dispose() }
+        $js=New-Object Web.Script.Serialization.JavaScriptSerializer; $js.MaxJsonLength=[int]::MaxValue; $js.RecursionLimit=500
+        $d=$js.DeserializeObject($text)
+        if($d -is [Collections.Generic.IDictionary[string,object]]){ return ,$d }
+    }catch{}
+    return $null
+}
+
+function Get-YumProfileNames {
+    # Folder -> the name the browser shows for that profile ("Profile 1" -> "Work"). Often a person's name: shown on the
+    # page only, never written to YUMRAM.log or a report.
+    param([string]$Root)
+    $names=@{}; $f=Join-Path $Root 'Local State'; if(-not [IO.File]::Exists($f)){ return $names }
+    $cache=Get-YumDictValue (Get-YumDictValue (Read-YumBrowserFile $f) 'profile') 'info_cache'
+    if($null -ne $cache){ foreach($k in @($cache.Keys)){ $n=[string](Get-YumDictValue $cache[$k] 'name'); if($n){ $names[[string]$k]=$n } } }
+    return $names
+}
+
+function Get-YumExtensionStates {
+    # 5.29.3 (Q-012): which extensions this profile really has, from the browser's own list. Only the installed and
+    # turned-off state is used, nothing else from those files. Known is $false when a file could not be read or holds no list.
+    # QA: where the browser keeps a "Secure Preferences", the list in there has to be read; notes in the other file are no proof.
+    # A list without one installed extension proves nothing either (browsers bring some of their own).
+    param([string]$ProfileDir)
+    $map=@{}; $lists=0; $failed=$false
+    foreach($n in 'Secure Preferences','Preferences'){
+        $f=Join-Path $ProfileDir $n; if(-not [IO.File]::Exists($f)){ continue }
+        $d=Read-YumBrowserFile $f; if($null -eq $d){ $failed=$true; continue }
+        $set=Get-YumDictValue (Get-YumDictValue $d 'extensions') 'settings'; if($null -eq $set){ if($n -eq 'Secure Preferences'){ $failed=$true }; continue }
+        $lists++
+        foreach($id in @($set.Keys)){
+            $e=$set[$id]; $state=Get-YumDictValue $e 'state'; $why=Get-YumDictValue $e 'disable_reasons'
+            if($null -eq $state -and $null -eq $why -and $null -eq (Get-YumDictValue $e 'path') -and $null -eq (Get-YumDictValue $e 'location')){ continue }   # a note about an extension, not an installed one
+            if([string]$state -eq '2'){ continue }   # 2 = the person removed it
+            $off=([string]$state -eq '0' -or @($why | Where-Object { $null -ne $_ -and [string]$_ -ne '0' }).Count -gt 0)
+            if($off -or -not $map.ContainsKey([string]$id)){ $map[[string]$id]=$(if($off){'Off'}else{'On'}) }
+        }
+    }
+    return [pscustomobject]@{Known=($lists -gt 0 -and $map.Count -gt 0 -and -not $failed);Map=$map}
+}
+
+function Get-YumVersionFolderKey {
+    # Sorts "10.0_0" after "9.0_0" (as text it came before).
+    param([string]$Name)
+    return ((@($Name -split '[._]') | ForEach-Object { $_.PadLeft(12,'0') }) -join '')
+}
+
 function Get-YumBrowserExtensions {
+    # State: On / Off (turned off) / Left (files only, the browser doesn't have it) / Unknown (the browser's list can't be read).
     param([hashtable]$Roots)   # tests pass their own; default = this PC's browsers
     $la=$env:LOCALAPPDATA; $ra=$env:APPDATA
     if(-not $Roots){ $Roots=[ordered]@{Chrome=(Join-Path $la 'Google\Chrome\User Data');Edge=(Join-Path $la 'Microsoft\Edge\User Data');Brave=(Join-Path $la 'BraveSoftware\Brave-Browser\User Data');Vivaldi=(Join-Path $la 'Vivaldi\User Data');Opera=(Join-Path $ra 'Opera Software\Opera Stable')} }
@@ -327,15 +561,18 @@ function Get-YumBrowserExtensions {
         $root=[string]$Roots[$b]; if(-not [IO.Directory]::Exists($root)){ continue }
         $profiles=@(); if([IO.Directory]::Exists((Join-Path $root 'Extensions'))){ $profiles+=$root }
         $profiles+=@([IO.Directory]::GetDirectories($root) | Where-Object { (Split-Path $_ -Leaf) -match '^(Default|Profile \d+)$' })
+        $names=Get-YumProfileNames -Root $root
         foreach($pr in $profiles){
             $ext=Join-Path $pr 'Extensions'; if(-not [IO.Directory]::Exists($ext)){ continue }
+            $folder=Split-Path $pr -Leaf; $states=Get-YumExtensionStates -ProfileDir $pr
             foreach($idDir in [IO.Directory]::GetDirectories($ext)){
                 $id=Split-Path $idDir -Leaf; if($id -eq 'Temp'){ continue }
-                $ver=[IO.Directory]::GetDirectories($idDir) | Sort-Object -Descending | Select-Object -First 1; if(-not $ver){ continue }
+                $ver=[IO.Directory]::GetDirectories($idDir) | Sort-Object { Get-YumVersionFolderKey (Split-Path $_ -Leaf) } -Descending | Select-Object -First 1; if(-not $ver){ continue }
                 $m=$null; try{ $m=Get-Content -LiteralPath (Join-Path $ver 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json }catch{ continue }
                 $name=Get-YumExtensionName -Dir $ver -Manifest $m
                 $store=([string](Get-YumJsonProp $m 'update_url') -match $script:YumStoreUpdateRx)
-                $out.Add([pscustomobject]@{Browser=$b;Profile=(Split-Path $pr -Leaf);Id=$id;Name=$name;Version=[string](Get-YumJsonProp $m 'version');FromStore=$store;Path=$ver})
+                $state=$(if($states.Map.ContainsKey($id)){ $states.Map[$id] }elseif($states.Known){'Left'}else{'Unknown'})
+                $out.Add([pscustomobject]@{Browser=$b;Profile=$folder;ProfileName=[string]$names[$folder];Id=$id;Name=$name;Version=[string](Get-YumJsonProp $m 'version');FromStore=$store;Path=$ver;Folder=$idDir;State=$state})
             }
         }
     }
@@ -356,16 +593,22 @@ function Get-YumBrowserExtensions {
 function Get-YumBadExtensionIds {
     # 5.27.8: known-malicious extension IDs (MalExt Sentry, CC BY 4.0 - see the file's header): the daily copy in
     # <settings>\threat-db\extensions.txt, else the one shipped in Core\Rules. Cached until the file changes.
+    # 5.29.3: a daily copy that is empty or damaged (fewer than 100 IDs, the least a download must hold) is not used: the
+    # check then works with the list that came with YUMRAM, and the next update downloads the daily one again.
     param([string]$Path)
+    $shipped=''
     if(-not $Path){
         $Path=Join-Path $PSScriptRoot 'Rules\malicious-extensions.txt'
-        try{ $d=Join-Path ([string]$script:Yum.ConfigDirectory) 'threat-db\extensions.txt'; if([IO.File]::Exists($d)){ $Path=$d } }catch{}
+        try{ $d=Join-Path ([string]$script:Yum.ConfigDirectory) 'threat-db\extensions.txt'; if([IO.File]::Exists($d)){ $shipped=$Path; $Path=$d } }catch{}
     }
     $set=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     if(-not [IO.File]::Exists($Path)){ return ,$set }
     $stamp=('{0}|{1}' -f $Path,(New-Object IO.FileInfo $Path).LastWriteTimeUtc.Ticks)
     if($script:YumBadExtStamp -eq $stamp -and $null -ne $script:YumBadExtSet){ return ,$script:YumBadExtSet }
     foreach($l in [IO.File]::ReadLines($Path)){ $t=$l.Trim(); if($t -match '^[a-p]{32}$'){ [void]$set.Add($t) } }
+    if($shipped -and $set.Count -lt 100 -and [IO.File]::Exists($shipped)){
+        $set.Clear(); foreach($l in [IO.File]::ReadLines($shipped)){ $t=$l.Trim(); if($t -match '^[a-p]{32}$'){ [void]$set.Add($t) } }
+    }
     $script:YumBadExtSet=$set; $script:YumBadExtStamp=$stamp
     return ,$set
 }
@@ -406,20 +649,109 @@ function Get-YumExtensionPageCommand {
     return [pscustomobject]@{Browser=$Browser;Exe=[string]$Exe;Arguments=($args2 -join ' ');Url=$url}
 }
 
+# 5.29.3 (Q-013): the outside list gives a reason for every extension, and most aren't "malicious" (of 9,138 on 22 Dec 2026,
+# 2,589 are malware or spyware). The words say what the list says and nothing more. "Change your passwords" only where the
+# reason is about harm to the person's data. The reasons are in a file of their own: YUMRAM 5.29.2 and older refuse the ID
+# list when a line holds anything but an ID.
+$script:YumExtReasons=@{
+    'malware'=@{State='Bad';Words='Known malicious extension';Why='It is on a public list of harmful extensions, as malware.'}
+    'spyware'=@{State='Bad';Words='Known malicious extension (spyware)';Why='It is on a public list of harmful extensions, as spyware.'}
+    'search-hijacking'=@{State='Warning';Words='On a public list: takes over your searches';Why='A public list of unwanted extensions names it for taking over web searches.'}
+    'adware'=@{State='Warning';Words='On a public list: adware';Why='A public list of unwanted extensions calls it adware.'}
+    'bundled'=@{State='Warning';Words='On a public list: brings unwanted software along';Why='A public list of unwanted extensions names it for bringing unwanted software along.'}
+    'unwanted'=@{State='Warning';Words='On a public list: possibly unwanted';Why='A public list calls it potentially unwanted software.'}
+    'vulnerable'=@{State='Warning';Words='On a public list: serious security hole';Why='A public list says it has a critical security hole.'}
+    'policy'=@{State='Warning';Words='On a watch list: removed for a policy violation';Why='A public watch list says it was removed for a policy violation. The list doesn''t say which rule.'}
+    'suspicious'=@{State='Warning';Words='On a watch list: called suspicious';Why='A public watch list calls it suspicious, although the store still had it. The list gives no other reason.'}
+    'not-approved'=@{State='Warning';Words='On a watch list: not on the approved list';Why='A public watch list only says that the store has it and that it isn''t on their approved list.'}
+    'unknown'=@{State='Warning';Words='On a watch list: removed from the store, reason not given';Why='A public watch list says it was removed from the store and that the reason isn''t known.'}
+    ''=@{State='Warning';Words='On a public list of harmful or unwanted extensions';Why='A public list of harmful or unwanted extensions names it. YUMRAM doesn''t have the reason yet.'}
+}
+
+function Get-YumExtensionReason {
+    # The list's reason for one extension: the daily file, then the one shipped with YUMRAM. '' when neither has it. The shipped
+    # one is as old as this YUMRAM: used only for an extension the daily file doesn't name.
+    param([string]$Id,[string[]]$Paths)
+    if($Id -notmatch '^[a-p]{32}$'){ return '' }
+    if(-not $Paths){
+        $Paths=@(); try{ $Paths+=(Join-Path ([string]$script:Yum.ConfigDirectory) 'threat-db\extension-reasons.txt') }catch{}
+        $Paths+=(Join-Path $PSScriptRoot 'Rules\extension-reasons.txt')
+    }
+    foreach($p in $Paths){
+        try{ if([IO.File]::Exists($p)){ $m=[regex]::Match([IO.File]::ReadAllText($p),('(?m)^{0} ([a-z-]+)\r?$' -f $Id)); if($m.Success -and $script:YumExtReasons.ContainsKey($m.Groups[1].Value)){ return $m.Groups[1].Value } } }catch{}
+    }
+    return ''
+}
+
+function Get-YumExtensionPlace {
+    # "profile Work (folder Profile 1)": the name the browser shows, and the folder. Only the folder when there is no name.
+    param($Extension)
+    if([string]$Extension.Browser -eq 'Firefox'){ return ('profile {0}' -f $Extension.Profile) }
+    $n=[string](Get-YumJsonProp $Extension 'ProfileName')
+    if($n){ return ('profile {0} (folder {1})' -f $n,$Extension.Profile) }
+    return ('folder {0}' -f $Extension.Profile)
+}
+
+function Get-YumExtensionFolderData {
+    # For "Show folder": the extension's own folder. It stays the same when the browser updates the extension.
+    param($Extension)
+    $f=[string](Get-YumJsonProp $Extension 'Folder'); if(-not $f){ $f=[string]$Extension.Path }
+    return [pscustomobject]@{Folder=$f;Gone=('{0} removed or updated it since the last check. Press Check again.' -f $Extension.Browser)}
+}
+
+function New-YumListedExtensionRow {
+    # One extension that is on the outside list. Never Good or Info, whatever its state.
+    param($Extension,[string]$Reason='')
+    $x=$Extension; $r=$script:YumExtReasons[$Reason]; if($null -eq $r){ $r=$script:YumExtReasons[''] }
+    $harm=([string]$r.State -eq 'Bad'); $state=[string](Get-YumJsonProp $x 'State'); $place=Get-YumExtensionPlace $x; $name=('{0}: {1}' -f $x.Browser,$x.Name)
+    if($state -eq 'Left'){
+        $text=$(if($harm){'Files of a known harmful extension are still on disk; it is not installed in {0}' -f $x.Browser}else{'Left-over files of an extension on a public list; it is not installed in {0}' -f $x.Browser})
+        $advice=('{0} You can delete its folder: close {1}, press "Show folder" and delete the folder named {2}.{3}' -f $r.Why,$x.Browser,$x.Id,$(if($harm){' If you typed passwords while it was installed, change them.'}else{''}))
+        return (New-YumSecurityRow 'Browser' $name 'Warning' ('{0}  •  {1}' -f $text,$place) $advice 'openloc' 'Show folder' (Get-YumExtensionFolderData $x))
+    }
+    $text=[string]$r.Words
+    if($state -eq 'Off'){ $text+='  •  turned off' }elseif($state -eq 'Unknown'){ $text+='  •  could not check whether it is installed' }
+    $do=('press "Open {0} extensions", find {1} and click Remove.' -f $x.Browser,$x.Name)
+    $advice=$(if($harm){'{0} P{1} Then change passwords you typed while it was installed.' -f $r.Why,$do.Substring(1)}elseif($Reason -eq 'vulnerable'){'{0} If there is no update for it, {1}' -f $r.Why,$do}else{'{0} The list says itself that it can contain mistakes. If you use it, whether to keep it is your decision. If not, {1}' -f $r.Why,$do})
+    return (New-YumSecurityRow 'Browser' $name ([string]$r.State) ('{0}  •  {1}' -f $text,$place) $advice 'openext' ('Open {0} extensions' -f $x.Browser) ([pscustomobject]@{Browser=[string]$x.Browser;Profile=[string]$x.Profile;Id=[string]$x.Id;Name=[string]$x.Name}))
+}
+
+function Get-YumExtListNoteRow {
+    # 5.29.3 (Q-108): says that the list of harmful extensions is an old one, once it could not be updated for two days.
+    param([datetime]$Now=(Get-Date))
+    $h=0; try{ $h=[double](Get-YumExtListFailedHours -Now $Now) }catch{}
+    if($h -lt 48){ return }
+    return (New-YumSecurityRow -Area 'Browser' -Name 'The list of harmful browser extensions is an old one' -State 'Warning' -StateText 'Old list' -Text ('YUMRAM couldn''t update it for {0:N0} days, so newly found harmful extensions may be missing here.' -f [math]::Floor($h/24)) -Advice 'Press Update threat database in Virus scan. YUMRAM also tries again by itself.')
+}
+
 function ConvertTo-YumExtensionRows {
-    param([object[]]$Extensions,$BadIds=$null)
+    # -Reasons (id -> reason) and -BadIds are for the tests; without them YUMRAM's own lists are used.
+    param([object[]]$Extensions,$BadIds=$null,[hashtable]$Reasons=$null)
     if($null -eq $BadIds){ $BadIds=Get-YumBadExtensionIds }
     $rows=@()
     foreach($x in @($Extensions | Where-Object { $_.Browser -ne 'Firefox' -and $BadIds.Contains([string]$_.Id) })){
-        $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $x.Browser,$x.Name) 'Bad' ('Known malicious extension  •  profile {0}' -f $x.Profile) ('This extension is on a public list of extensions caught stealing data, injecting ads or hijacking searches (many were removed from the store after they were installed). Press "Open {0} extensions", find {1} and click Remove. Then change passwords you typed while it was installed.' -f $x.Browser,$x.Name) 'openext' ('Open {0} extensions' -f $x.Browser) ([pscustomobject]@{Browser=[string]$x.Browser;Profile=[string]$x.Profile;Id=[string]$x.Id;Name=[string]$x.Name})
+        $rows+=New-YumListedExtensionRow -Extension $x -Reason $(if($null -ne $Reasons){ [string]$Reasons[[string]$x.Id] }else{ Get-YumExtensionReason -Id ([string]$x.Id) })
     }
+    $rows=@(@($rows | Where-Object { $_.State -eq 'Bad' })+@($rows | Where-Object { $_.State -ne 'Bad' }))
     foreach($g in @($Extensions | Group-Object Browser)){
-        $all=@($g.Group); $side=@($all | Where-Object { -not $_.FromStore -and -not $BadIds.Contains([string]$_.Id) })
-        $names=(($all | Select-Object -First 8 | ForEach-Object Name) -join ', ')+$(if($all.Count -gt 8){', …'}else{''})
-        # 5.28.6 (GitHub #38): the summary is Info - one sideloaded extension was counted twice (this line and its own).
-        $rows+=New-YumSecurityRow 'Browser' ('{0} extensions' -f $g.Name) $(if($side.Count){'Info'}else{'Good'}) ('{0} installed: {1}' -f $all.Count,$names) $(if($side.Count){'Most extensions come from the browser''s own store. The ones listed separately did not - check them.'}else{'All come from the official store. Remove any you no longer use - every extension can read the pages you visit.'}) '' '' $null $(if($side.Count){'{0} not from store' -f $side.Count}else{''})
+        $left=@($g.Group | Where-Object { [string](Get-YumJsonProp $_ 'State') -eq 'Left' }); $all=@($g.Group | Where-Object { [string](Get-YumJsonProp $_ 'State') -ne 'Left' })
+        $blind=(@($all | Where-Object { [string](Get-YumJsonProp $_ 'State') -eq 'Unknown' }).Count -gt 0)
+        $listed=@($all | Where-Object { $g.Name -ne 'Firefox' -and $BadIds.Contains([string]$_.Id) }).Count
+        $side=@($all | Where-Object { -not $_.FromStore -and ($g.Name -eq 'Firefox' -or -not $BadIds.Contains([string]$_.Id)) })
+        if($blind){
+            $rows+=New-YumSecurityRow -NotMade 'Browser' ('{0}: could not check which extensions are installed' -f $g.Name) 'Info' ('YUMRAM could not read {0}''s own list of extensions. It shows the ones whose files are on this PC.' -f $g.Name) ('Some of them may be left over from earlier. Close {0} and press Check again.' -f $g.Name)
+        }
+        if($all.Count){
+            $names=(($all | Select-Object -First 8 | ForEach-Object { '{0}{1}' -f $_.Name,$(if([string](Get-YumJsonProp $_ 'State') -eq 'Off'){' (turned off)'}else{''}) }) -join ', ')+$(if($all.Count -gt 8){', …'}else{''})
+            # 5.28.6 (GitHub #38): the summary is Info - one sideloaded extension was counted twice (this line and its own).
+            $rows+=New-YumSecurityRow 'Browser' ('{0} extensions' -f $g.Name) $(if($side.Count -or $listed -or $blind){'Info'}else{'Good'}) ('{0} {1}: {2}' -f $all.Count,$(if($blind){'found'}else{'installed'}),$names) $(if($side.Count){'Most extensions come from the browser''s own store. The ones listed separately did not - check them.'}elseif($listed){'The ones on a public list have a line of their own - check them. Remove any you no longer use - every extension can read the pages you visit.'}else{'All come from the official store. Remove any you no longer use - every extension can read the pages you visit.'}) '' '' $null $(if($side.Count){'{0} not from store' -f $side.Count}else{''})
+        }
         foreach($x in $side){
-            $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $g.Name,$x.Name) 'Warning' ('Not from the official store  •  version {0}  •  profile {1}' -f $x.Version,$x.Profile) ('Sideloaded extensions are a common way adware and data-stealers get in. If you did not add it yourself (for example as a developer), remove it in the browser''s extensions page, then run a YUMRAM scan.') 'openloc' 'Show its folder' ([pscustomobject]@{Path=(Join-Path $x.Path 'manifest.json')}) 'Not from store'
+            $off=$(if([string](Get-YumJsonProp $x 'State') -eq 'Off'){'  •  turned off'}else{''})
+            $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $g.Name,$x.Name) 'Warning' ('Not from the official store{0}  •  version {1}  •  {2}' -f $off,$x.Version,(Get-YumExtensionPlace $x)) ('Sideloaded extensions are a common way adware and data-stealers get in. If you did not add it yourself (for example as a developer), remove it in the browser''s extensions page, then run a YUMRAM scan.{0}' -f $(if($g.Name -ne 'Firefox'){' Its folder is named {0}.' -f $x.Id}else{''})) 'openloc' 'Show its folder' $(if($g.Name -eq 'Firefox'){[pscustomobject]@{Path=[string]$x.Path}}else{Get-YumExtensionFolderData $x}) 'Not from store'
+        }
+        foreach($x in @($left | Where-Object { -not $BadIds.Contains([string]$_.Id) })){
+            $rows+=New-YumSecurityRow 'Browser' ('{0}: {1}' -f $g.Name,$x.Name) 'Info' ('Left-over folder, not installed in {0}  •  {1}' -f $g.Name,(Get-YumExtensionPlace $x)) ('{0} doesn''t have this extension any more; only its files are still on disk. The folder is named {1}.' -f $g.Name,$x.Id) 'openloc' 'Show folder' (Get-YumExtensionFolderData $x) 'Left over'
         }
     }
     return $rows
@@ -466,7 +798,9 @@ function Test-YumWingetRowShape {
     return $true
 }
 function Read-YumWingetTables {
-    # Every table in WinGet's output: @{Header;Starts;Rows=@(string[])}. Lines are the printed lines (progress removed).
+    # Every table in WinGet's output: @{Header;Starts;Rows=@(string[]);Skipped;Said}. Lines are the printed lines (progress
+    # removed). 5.29.3 (Q-034): one line YUMRAM can't read no longer ends the list without a word. Skipped = lines between the
+    # rows that could not be read; Said = the number in WinGet's own sentence after the table ("4 upgrades available."), or -1.
     param([string[]]$Lines)
     $tables=@()
     for($i=1;$i -lt $Lines.Count;$i++){
@@ -474,17 +808,28 @@ function Read-YumWingetTables {
         $h=[string]$Lines[$i-1]; if(-not $h.Trim()){ continue }
         $starts=@(); $col=0; $prevSpace=$true
         for($j=0;$j -lt $h.Length;$j++){ $sp=[char]::IsWhiteSpace($h[$j]); if(-not $sp -and $prevSpace){ $starts+=$col }; $prevSpace=$sp; $col+=Get-YumCellWidth ([int]$h[$j]) }
-        $rows=@()
+        $rows=@(); $skipped=0; $said=-1
         for($k=$i+1;$k -lt $Lines.Count;$k++){
             $l=[string]$Lines[$k]
             if(-not $l.Trim()){ break }
             if($k+1 -lt $Lines.Count -and [string]$Lines[$k+1] -match '^-{10,}\s*$'){ break }   # the next table's header
             $w=0; foreach($ch in $l.ToCharArray()){ $w+=Get-YumCellWidth ([int]$ch) }
-            if($starts.Count -ge 2 -and $w -le $starts[1]){ break }                                   # a sentence after the table
-            if(-not (Test-YumWingetRowShape -Line $l -Starts $starts)){ break }
+            if(($starts.Count -ge 2 -and $w -le $starts[1]) -or -not (Test-YumWingetRowShape -Line $l -Starts $starts)){
+                # A sentence after the table, or a row that can't be read: it is a row when more rows follow.
+                $more=$false
+                if($starts.Count -ge 3){
+                    for($m=$k+1;$m -lt $Lines.Count;$m++){
+                        $nl=[string]$Lines[$m]; if(-not $nl.Trim() -or ($m+1 -lt $Lines.Count -and [string]$Lines[$m+1] -match '^-{10,}\s*$')){ break }
+                        if(Test-YumWingetRowShape -Line $nl -Starts $starts){ $nc=Split-YumWingetLine -Line $nl -Starts $starts; if($nc.Count -ge 3 -and [string]$nc[1] -and [string]$nc[1] -notmatch '\s' -and [string]$nc[2]){ $more=$true; break } }
+                    }
+                }
+                if($more){ $skipped++; continue }
+                for($m=$k;$m -lt $Lines.Count -and ([string]$Lines[$m]).Trim();$m++){ if([string]$Lines[$m] -match '^\s*(\d{1,5})\s'){ $said=[int]$Matches[1]; break } }
+                break
+            }
             $rows+=,(Split-YumWingetLine -Line $l -Starts $starts)
         }
-        $tables+=[pscustomobject]@{Header=$h;Starts=$starts;Rows=$rows}
+        $tables+=[pscustomobject]@{Header=$h;Starts=$starts;Rows=$rows;Skipped=$skipped;Said=$said}
     }
     return $tables
 }
@@ -551,25 +896,43 @@ function Get-YumOutdatedApps {
     # Programs with a newer version (winget, built into Windows 10/11). ~5-15 s; runs in the background.
     # Apps: updates WinGet offers. Pinned: updates WinGet holds back because of a pin ("explicit targeting" table).
     # Readable=$false: WinGet answered with something YUMRAM could not read - nothing is shown rather than guessed.
+    # Complete=$false (5.29.3, Q-034): only part of the list could be read. A program that is missing from it is then not "up to date".
     $w=Get-YumWingetPath
-    if(-not $w){ return [pscustomobject]@{Available=$false;Readable=$true;Apps=@();Pinned=@();Note='winget (App Installer) is not installed.'} }
+    if(-not $w){ return [pscustomobject]@{Available=$false;Readable=$true;Complete=$false;Apps=@();Pinned=@();Note='winget (App Installer) is not installed.'} }
     try{
         $r=Invoke-YumWingetRead -Winget $w -Arguments @('upgrade','--accept-source-agreements','--disable-interactivity')
         $tables=@(Read-YumWingetTables -Lines $r.Lines)
-        $apps=@(); $pinned=@()
+        $apps=@(); $pinned=@(); $complete=$true; $note=''
+        # 5.29.3 (Q-034): with more than one source, WinGet carries on when one can't be reached. It ends with code 0 and only
+        # says so in a line above the list, in Windows' language; the source's own name in it is never translated.
+        # On its first use WinGet also names the Store's source above the list, to show that source's terms: that sentence has a
+        # link right below it. It isn't a source that failed (QA), and terms alone are no answer either.
+        $before=@(); foreach($l in @($r.Lines)){ if([string]$l -match '^-{10,}\s*$'){ $before=@($before | Select-Object -SkipLast 1); break }; if(([string]$l).Trim()){ $before+=[string]$l } }
+        $said=@(); for($i=0;$i -lt $before.Count;$i++){
+            if($before[$i] -match 'https?://|"US"'){ continue }
+            if($i+1 -lt $before.Count -and $before[$i+1] -match 'https?://'){ continue }
+            $said+=$before[$i]
+        }
+        $before=$said
+        $missed=(@($before | Where-Object { $_ -cmatch '(?<![\w.-])(winget|msstore)(?![\w-])' }).Count -gt 0)
         if($tables.Count){
             $first=$tables[0]
-            if(@($first.Starts).Count -lt 4){ return [pscustomobject]@{Available=$true;Readable=$false;Apps=@();Pinned=@();Note='YUMRAM could not read WinGet''s list on this PC, so it shows no program updates rather than guess. Use WinGet or each program''s own updater.'} }
+            if(@($first.Starts).Count -lt 4){ return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note='YUMRAM could not read WinGet''s list on this PC, so it shows no program updates rather than guess. Use WinGet or each program''s own updater.'} }
             $apps=@(ConvertTo-YumWingetPackageRows -Table $first)
             if($tables.Count -ge 2){ $pinned=@(ConvertTo-YumWingetPackageRows -Table $tables[1]) }
+            $all=0; foreach($t in $tables){ $all+=@($t.Rows).Count }
+            $complete=($first.Skipped -eq 0 -and $first.Said -le $all -and $apps.Count -eq @($first.Rows).Count -and @($apps | Where-Object { -not $_.Available }).Count -eq 0)
+            if($missed){ $complete=$false; $note='WinGet could not reach all of its sources, so there may be more updates.' }
+        } elseif($r.Code -eq 0 -and ($missed -or $before.Count -eq 0)){
+            return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note=$(if($missed){'WinGet could not reach all of its sources, so YUMRAM can''t tell whether there are updates.'}else{'WinGet gave no answer.'})}
         } elseif($r.Code -ne 0){
-            return [pscustomobject]@{Available=$true;Readable=$false;Apps=@();Pinned=@();Note=('WinGet could not check for updates (0x{0:X8}).' -f $r.Code)}
+            return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note=('WinGet could not check for updates (0x{0:X8}).' -f $r.Code)}
         }
         $apps=@($apps | Where-Object { $_.Available })
         # 5.28.8 (#56): a 32-bit (or other) build of a .NET runtime that winget's list leaves out (one ID for every build).
         if(Get-Command Get-YumRuntimeArchUpdates -ErrorAction SilentlyContinue){ try{ $apps+=@(Get-YumRuntimeArchUpdates -Winget $w -Listed $apps) }catch{} }
-        return [pscustomobject]@{Available=$true;Readable=$true;Apps=$apps;Pinned=$pinned;Note=''}
-    }catch{ return [pscustomobject]@{Available=$false;Readable=$false;Apps=@();Pinned=@();Note=$_.Exception.Message} }
+        return [pscustomobject]@{Available=$true;Readable=$true;Complete=$complete;Apps=$apps;Pinned=$pinned;Note=$(if($complete){''}elseif($note){$note}else{'YUMRAM could read only part of WinGet''s list, so there may be more updates.'})}
+    }catch{ return [pscustomobject]@{Available=$true;Readable=$false;Complete=$false;Apps=@();Pinned=@();Note=$_.Exception.Message} }
 }
 
 # 5.25.0 (user: "better security page"; Windows' privacy dashboard, GlassWire, TCPView): which apps used the camera,
@@ -584,7 +947,8 @@ function Format-YumAgo {
 function Get-YumPrivacyAccess {
     # Windows records when each app last used a sensitive device (Settings > Privacy & security > Camera / Microphone /
     # Location > "Recent activity"). One entry per app (newest), with whether it is using it right now.
-    param([string]$Capability)
+    # -Unread (5.29.3, D-041): a list that gets the capability's name when Windows did not let YUMRAM read the record.
+    param([string]$Capability,[Collections.Generic.List[string]]$Unread)
     $base='HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\'+$Capability
     $out=@{}
     $add={ param([string]$App,[string]$Path,$Props)
@@ -609,7 +973,7 @@ function Get-YumPrivacyAccess {
                 & $add $app '' $p
             }
         }
-    }catch{}
+    }catch [Management.Automation.ItemNotFoundException]{}catch{ if($null -ne $Unread){ $Unread.Add($Capability) } }
     return @($out.Values | Sort-Object Last -Descending)
 }
 function Test-YumOddProgramPlace {
@@ -625,7 +989,8 @@ function Test-YumOddProgramPlace {
 function Get-YumPrivacyRows {
     $rows=@()
     foreach($c in @(@{Cap='webcam';Name='Camera';Url='ms-settings:privacy-webcam'},@{Cap='microphone';Name='Microphone';Url='ms-settings:privacy-microphone'},@{Cap='location';Name='Location';Url='ms-settings:privacy-location'})){
-        $apps=@(Get-YumPrivacyAccess -Capability $c.Cap)
+        $no=New-Object Collections.Generic.List[string]; $apps=@(Get-YumPrivacyAccess -Capability $c.Cap -Unread $no)
+        if($no.Count){ $rows+=New-YumSecurityRow -Area 'Privacy' -Name ('{0}: not checked' -f $c.Name) -State 'Info' -Text 'Windows did not let YUMRAM read which apps used it.' -Advice 'Press Check again, or look in Windows'' privacy settings.' -Action ('open:'+$c.Url) -ActionText ('Open {0} privacy settings ›' -f $c.Name.ToLower()) -NotMade; continue }
         $now=@($apps | Where-Object { $_.InUse })
         $odd=@($apps | Where-Object { Test-YumOddProgramPlace $_.Path })
         $recent=@($apps | Where-Object { ((Get-Date)-$_.Last).TotalDays -le 30 })
@@ -653,8 +1018,8 @@ function Get-YumNetworkExposure {
             $p=$null; try{ $p=Get-Process -Id $c.OwningProcess -ErrorAction Stop }catch{}
             $n=if($p){$p.ProcessName}else{'pid '+$c.OwningProcess}
             if($windows -contains $n.ToLowerInvariant()){ continue }
-            $path=''; try{ $path=[string]$p.Path }catch{}
-            if(-not $by.ContainsKey($n)){ $by[$n]=[pscustomobject]@{Name=$n;Path=$path;Ports=New-Object System.Collections.Generic.List[int];Company=$(try{[string]$p.Company}catch{''})} }
+            $path=''; try{ $path=[string][YumRamProcActivity]::ImagePath($c.OwningProcess) }catch{}
+            if(-not $by.ContainsKey($n)){ $by[$n]=[pscustomobject]@{Name=$n;Path=$path;Ports=New-Object System.Collections.Generic.List[int];Company=$(try{[string][Diagnostics.FileVersionInfo]::GetVersionInfo($path).CompanyName}catch{''})} }
             if(-not $by[$n].Ports.Contains([int]$c.LocalPort)){ [void]$by[$n].Ports.Add([int]$c.LocalPort) }
         }
     }catch{ return $null }
@@ -665,7 +1030,7 @@ function Get-YumNetworkExposure {
 function Get-YumNetworkExposureRows {
     param([object[]]$Listeners=$null)
     $ex=$(if($PSBoundParameters.ContainsKey('Listeners')){ Get-YumNetworkExposure -Listeners $Listeners }else{ Get-YumNetworkExposure })
-    if($null -eq $ex){ return @() }
+    if($null -eq $ex){ return @(New-YumSecurityRow -Area 'Network' -Name 'This PC: open connections not checked' -State 'Info' -Text 'Windows gave YUMRAM no list of programs that accept connections from the network.' -Advice 'Press Check again.' -NotMade) }   # 5.29.3 (D-041)
     $ex=@($ex)
     if(-not $ex.Count){ return @(New-YumSecurityRow -Area 'Network' -Name 'This PC: no program accepts connections from the network' -State 'Good' -Text 'Only Windows'' own services are listening (local check of this PC).' -Advice 'Nothing to do - other computers cannot connect to your programs.') }
     # 5.28.6 (GitHub #38): a program whose path Windows does not show (a SYSTEM service, without administrator) is not

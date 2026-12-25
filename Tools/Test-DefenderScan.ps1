@@ -49,6 +49,16 @@ function Invoke-Mp([string[]]$Arguments){
     try{ $o=& $script:mp @Arguments 2>&1; $code=$LASTEXITCODE }finally{ $ErrorActionPreference=$eap }
     return [pscustomobject]@{Code=[int]$code;Text=(($o | ForEach-Object { "$_" }) -join "`n")}
 }
+function Get-NamedFiles([string]$Text){
+    # D-052: every file Defender names, with its checksum, so a report can be tied to an exact file. "x.zip->y" is y inside x.zip.
+    # Reads only; a file that can't be read is still listed.
+    foreach($p in @([regex]::Matches($Text,'(?mi)^\s*(?:container)?file\s*:\s*(.+?)\s*$') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)){
+        $file=($p -split '->')[0]; $sum='not readable'
+        try{ $sum=(Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() }catch{}
+        $name=$p; if($name.StartsWith($script:work+'\',[StringComparison]::OrdinalIgnoreCase)){ $name=$name.Substring($script:work.Length+1) }
+        '  Defender names: {0}  SHA-256{1} {2}' -f $name,$(if($p -match '->'){' of the archive'}else{''}),$sum
+    }
+}
 function Get-Verdict([string]$Path){
     # Found = Defender named a threat; Clean = it said there is none. Anything else is an error, never a pass.
     # -DisableRemediation: report only, the file stays as it is (and skipped folders are scanned too).
@@ -82,6 +92,7 @@ try{
     $mp=Get-MpCmdRun   # an update can bring a newer scanner
     $s=Get-MpComputerStatus; $now=Get-MpPreference; $left=@(@($now.ExclusionPath)+@($now.ExclusionExtension)+@($now.ExclusionProcess) | Where-Object { $_ })
     Say ('Defender: definitions {0} ({1:yyyy-MM-dd HH:mm}), engine {2}' -f $s.AntivirusSignatureVersion,$s.AntivirusSignatureLastUpdated,$s.AMEngineVersion)
+    Say ('Real-time protection on this machine: {0}' -f $(if([bool]$s.RealTimeProtectionEnabled){ 'on' }else{ 'off' }))   # every result names it
     if(-not $s.AMServiceEnabled -or -not $s.AntivirusEnabled){ throw 'Defender is switched off on this machine, so the release cannot be checked.' }
     if(((Get-Date)-$s.AntivirusSignatureLastUpdated).TotalHours -gt 48){ throw 'Defender''s definitions are more than two days old, so the release cannot be checked.' }
     if($left.Count){ throw ('Not checked: Defender still skips {0}' -f ($left -join ', ')) }
@@ -104,14 +115,14 @@ try{
         $to=Join-Path $test $f
         Invoke-WebRequest -Uri ('https://secure.eicar.org/{0}' -f $f) -OutFile $to -UseBasicParsing
         $v=Get-Verdict $to
-        Say ('Control {0}: {1} {2}' -f $f,$v.State,($v.Names -join ', '))
+        Say ('Control {0}: {1} {2}' -f $f,$v.State,($v.Names -join ', ')); foreach($n in @(Get-NamedFiles $v.Text)){ Say $n }
         if($v.State -ne 'Found'){ throw ('Defender did not find the test file {0}, so its answer means nothing here (code {1}): {2}' -f $f,$v.Code,$v.Text) }
     }
 
     if($Known){
         foreach($f in @(Get-ChildItem -LiteralPath $Known -File | Sort-Object Name)){
             $v=Get-Verdict $f.FullName
-            Say ('Known file {0} (SHA-256 {1}): {2} {3}' -f $f.Name,(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),$v.State,($v.Names -join ', '))
+            Say ('Known file {0} (SHA-256 {1}): {2} {3}' -f $f.Name,(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),$v.State,($v.Names -join ', ')); foreach($n in @(Get-NamedFiles $v.Text)){ Say $n }
         }
         return
     }
@@ -126,7 +137,7 @@ try{
     $found=@(); $errors=@()
     foreach($t in @(@('YUMRAM.exe',$exe),@('everything in the zip',$un),@([IO.Path]::GetFileName($zip),$zip),@([IO.Path]::GetFileName($setup),$setup))){
         $v=Get-Verdict $t[1]
-        Say ('{0}: {1} {2}' -f $t[0],$v.State,($v.Names -join ', '))
+        Say ('{0}: {1} {2}' -f $t[0],$v.State,($v.Names -join ', ')); foreach($n in @(Get-NamedFiles $v.Text)){ Say $n }
         if($v.State -eq 'Found'){ $found+=('{0} ({1})' -f $t[0],($v.Names -join ', ')) }
         elseif($v.State -ne 'Clean'){ $errors+=('{0} (code {1}): {2}' -f $t[0],$v.Code,$v.Text) }
     }

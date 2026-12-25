@@ -159,8 +159,8 @@ try{
     Assert-That ($al.Count -eq 1 -and [int]$al[0].ProcessId -eq $pr.Id) 'Guard notices the program within one tick.'
     $gr=@(ConvertTo-YumGuardRows)
     Assert-That ($gr[0].Name -eq 'YUMRAM Guard' -and @($gr | Where-Object { $_.Action -eq 'guardstop' -and $_.Text -match 'Still running' }).Count -eq 1) 'Security lists Guard and the alert with Stop and quarantine.'
-    $script:Yum.GameWasRunning=$true; $script:Yum.LastGuardTick=[datetime]::MinValue; $k0=$script:Yum.GuardKnown.Count; $script:Yum.GuardKnown=@{1=$true}
-    Invoke-YumGuardTick; Assert-That ($script:Yum.GuardKnown.Count -eq 1) 'Guard waits while a game runs.'
+    $script:Yum.GameWasRunning=$true; $script:Yum.LastGuardTick=[datetime]::MinValue; $c0=[int]$script:Yum.GuardChecked; $script:Yum.GuardKnown=@{1=$true}
+    Invoke-YumGuardTick; Assert-That ([int]$script:Yum.GuardChecked -eq $c0 -and $script:Yum['GuardWaitPrograms'].Count -ge 1) 'Guard waits while a game runs: programs are only noted.'; $script:Yum['GuardWaitPrograms'].Clear()
     $script:Yum.GameWasRunning=$false
     Add-YumGuardAllowed -Sha256 $v.Sha256; Remove-YumGuardAlert -Id $al[0].Id
     Assert-That ($null -eq (Test-YumGuardFile -Path $exe) -and -not @(Get-YumGuardAlerts).Count) '"It''s mine" stops Guard asking about that file.'

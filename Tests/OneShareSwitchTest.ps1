@@ -61,9 +61,9 @@ try{
     Assert-That (-not [bool]$c['CommunityShareResults'] -and -not [bool]$c['CommunityShareAsked']) 'Never answered: off, and the one ask still comes.'
     Assert-That (-not $c.Contains('CommunityUseShared') -and (Test-YumUseSharedResults) -and (Get-YumCommunityConfig).UseShared) 'Using shared results was on (the old default): the key goes, and the weekly file follows the update check.'
     $c['UpdateCheckEnabled']=$false; Assert-That (-not (Test-YumUseSharedResults) -and -not (Get-YumCommunityConfig).UseShared) 'Update check off: no weekly game tips file either.'
-    Assert-That ((Get-YumAboutPrivacyText) -match '^On this PC now: update checks off  •') 'About: update checks off, no game tips file mentioned.'
-    $c['UpdateCheckEnabled']=$true; Assert-That ((Get-YumAboutPrivacyText) -match 'update checks on \(with the weekly game tips file\)') 'About: the game tips file follows the update check.'
-    $c['CommunityUseShared']=$false; Assert-That ((Get-YumAboutPrivacyText) -match 'update checks on \(game tips file off\)') 'About: a kept "off" is shown.'
+    Assert-That ((Get-YumAboutPrivacyText) -match '^On this PC now: checks for a new YUMRAM off  •') 'About: checks for a new YUMRAM off, no game tips file mentioned.'
+    $c['UpdateCheckEnabled']=$true; Assert-That ((Get-YumAboutPrivacyText) -match 'checks for a new YUMRAM on \(with the weekly game tips file\)') 'About: the game tips file follows the update check.'
+    $c['CommunityUseShared']=$false; Assert-That ((Get-YumAboutPrivacyText) -match 'checks for a new YUMRAM on \(game tips file off\)') 'About: a kept "off" is shown.'
     [void]$c.Remove('CommunityUseShared')
     # c) only "Share how my games run" on -> OFF, asked again, games played so far dropped
     $c=& $mkOld $false $true $false $true $true ''
@@ -150,7 +150,7 @@ try{
     Assert-That ($script:Posted.Count -eq 0 -and $script:Shown.Count -eq 0) 'Both off: never sent, never asked again.'
     # a) both on: both kinds keep going, no question
     [void](& $mkOld $true $true $true $true $true ''); $c=$script:Yum.Config; $script:Yum.ConfigDirectory=$tmp
-    $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityGamesSentThrough']=''; $c['CommunitySendDay']=''; $script:Posted.Clear(); $script:Shown.Clear()
+    $c['CommunityEndpoint']='https://results.example.test'; $c['CommunityGamesSentThrough']=[datetime]::UtcNow.AddDays(-5).ToString('o'); $c['CommunitySendDay']=''; $script:Posted.Clear(); $script:Shown.Clear()
     Invoke-YumCommunityAfterBenchmark; [void](Invoke-YumCommunityAfterGame)
     Assert-That (($script:Posted -join ',') -eq 'yumram-cpu-results,yumram-game-sessions' -and $script:Shown.Count -eq 0) ('Both on: both kinds sent, nothing asked: {0}' -f ($script:Posted -join ','))
     # never answered: nothing sent before the one yes
@@ -200,7 +200,7 @@ try{
     $now2=[datetime]::Now
     $ss=@(foreach($n in 'Fortnite','Minecraft'){ [pscustomobject]@{Name=$n;Local=$false;Started=$now2.AddHours(-2).ToString('o');Minutes=75;StartAvailableGB=9.2;MinAvailableGB=2.9;TopUps=2;FreedGB=1.4;CpuAvg=40;CpuMax=70;GpuMax=90;MaxTempC=81;Priority='Raised';Device='Desktop';OnBattery=$false;GpuState='Good';GpuText='';GpuPath='';CareLevel='Balanced';PowerMode='Balanced';VramPeakPct=63;CommitPeakPct=48} })
     $gp=New-YumGameSessionsPayload -Sessions $ss -Machine $machine -Gpu 'NVIDIA GeForce RTX 3070' -RamGB 32
-    $kn=[pscustomobject]@{Knowledge=@([pscustomobject]@{GameClass='Shooter';GameKey='Shooter';Hog='Compile';GameShareNoHog=0.42;Low1ByLevel=[pscustomobject]@{Off=58;Gentle=71;Balanced=76;Strong=79};AvgByLevel=[pscustomobject]@{Off=120;Gentle=131;Balanced=138;Strong=141}})}
+    $kn=[pscustomobject]@{Knowledge=@([pscustomobject]@{GameClass='Medium';GameKey='Medium';Hog='Half';GameShareNoHog=0.42;Low1ByLevel=[pscustomobject]@{Off=58;Gentle=71;Balanced=76;Strong=79};AvgByLevel=[pscustomobject]@{Off=120;Gentle=131;Balanced=138;Strong=141}})}
     $bp=New-YumCommunityPayload -Knowledge $kn -Machine $machine
     Assert-That ($null -ne $gp -and $null -ne $bp -and @($gp.Games).Count -eq 2) 'Stand-in payloads built by the real builders.'
     $fields=@(@(Get-YumShareFieldNames $gp)+@(Get-YumShareFieldNames $bp)+@(Get-YumShareFieldNames $gp.Machine)+@(Get-YumShareFieldNames $bp.Machine)+@($gp.Games | ForEach-Object { Get-YumShareFieldNames $_ })+@($bp.Results | ForEach-Object { Get-YumShareFieldNames $_ })) | Select-Object -Unique
@@ -209,11 +209,20 @@ try{
     $missing=@($fields | Where-Object { @($dw.View.Included) -notcontains $_ -or -not $script:YumShareFieldWords.Contains($_) })
     Assert-That ($missing.Count -eq 0) ('Every field sent is named in the readable view; missing: {0}' -f ($missing -join ', '))
     Assert-That ($dw.Data -eq ('--- Games you play ---'+[Environment]::NewLine+(ConvertTo-YumCommunityText -Payload $gp)+[Environment]::NewLine+[Environment]::NewLine+'--- After "Measure games" ---'+[Environment]::NewLine+(ConvertTo-YumCommunityText -Payload $bp))) 'The exact text below it is the same payloads, unchanged.'
+    # ... and that is what goes out: the same content, only without the layout spaces. The day it is sent, no time of day (D-041).
+    $conf=${function:Get-YumCommunityConfig}; function Get-YumCommunityConfig { [pscustomobject]@{ShareResults=$true;UseShared=$true;Endpoint='https://example.invalid';FeedUrl=''} }
+    try{ foreach($pl in $gp,$bp){
+        $script:Sent=@(); $r=Send-YumCommunityResults -Payload $pl -Poster { param($Url,$Body) $script:Sent+=[string]$Body; '{"ok":true}' }
+        Assert-That ($r.Success -and $script:Sent.Count -eq 1) ('Sent once to the stand-in: {0}' -f $r.Reason)
+        $flat={ param($t) ConvertTo-Json -InputObject ($t | ConvertFrom-Json) -Depth 8 -Compress }
+        Assert-That ((& $flat $script:Sent[0]) -ceq (& $flat (ConvertTo-YumCommunityText -Payload $pl))) ('{0}: what goes out is what is shown.' -f $pl.Kind)
+        Assert-That ([string]$pl.Day -match '^\d{4}-\d\d-\d\d$' -and $script:Sent[0] -notmatch '\d\d:\d\d') ('{0}: the day, no time of day.' -f $pl.Kind)
+    } }finally{ Set-Item function:script:Get-YumCommunityConfig -Value $conf; Set-Item function:Get-YumCommunityConfig -Value $conf }
     $r0=@($dw.View.Games)[0]; $p0=@($gp.Games)[0]
     Assert-That ($r0.Game -eq [string]$p0.Game -and $r0.Lowest -eq ('{0:0.0} GB' -f [double]$p0.LowestFreeGB) -and $r0.Hottest -eq ('{0} °C' -f [int]$p0.HottestC) -and $r0.TopUps -eq [string][int]$p0.TopUps -and $r0.Played -eq '1 h 15 min') ('The games table shows the payload''s own values: {0}' -f ($r0 | Out-String))
     Assert-That ((@($dw.View.Pc | ForEach-Object { $_.Label }) -join ',') -eq 'CPU,CPU layout,Graphics card,Memory,Laptop or desktop,Windows,YUMRAM version' -and @($dw.View.Pc)[1].Value -eq '8 cores, 16 threads, performance and efficiency cores, cores in 2 groups') 'Your PC: CPU, layout, graphics card, memory, laptop or desktop, Windows build, YUMRAM version.'
     $b0=@($dw.View.Bench)[0]
-    Assert-That ($b0.Game -eq 'Shooter' -and $b0.Load -eq 'Compile' -and $b0.Off -eq '58' -and $b0.Strong -eq '79') '"Measure games": frame rates by CPU care level.'
+    Assert-That ($b0.Game -eq 'Medium' -and $b0.Load -eq 'Half' -and $b0.Off -eq '58' -and $b0.Strong -eq '79') '"Measure games": frame rates by CPU care level.'
     Assert-That ($dw.ViewText.Contains($script:YumShareNeverText) -and $script:YumShareNeverText.Contains('any ID')) 'The short "Never shared" line.'
     $extra=[ordered]@{}; foreach($k in $p0.Keys){ $extra[$k]=$p0[$k] }; $extra['SomethingNew']=1
     $gx=[ordered]@{}; foreach($k in $gp.Keys){ $gx[$k]=$gp[$k] }; $gx['Games']=@($extra)
