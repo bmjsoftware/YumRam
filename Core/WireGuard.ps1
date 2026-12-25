@@ -70,6 +70,7 @@ function ConvertFrom-YumWireGuardConfig {
     $o=[pscustomobject]@{Valid=($problems.Count -eq 0);Problems=@($problems);Endpoint=$endpoint;Server=$server;Address=[string]$iface['address'];Dns=[string]$iface['dns'];FullTunnel=$full;KillSwitch=$(if((Get-Command Get-YumVpnEngine -ErrorAction SilentlyContinue) -and (Get-YumVpnEngine) -eq 'YUMRAM'){$full}else{($zero -and $peers -eq 1)});Peers=$peers;Provider=$provider}
     # 5.29.3 (line 251): does it carry all traffic? All of IPv4, and IPv6 is carried too or blocked beside it (the block is on).
     Add-Member -InputObject $o -NotePropertyName Carries -NotePropertyValue $(if($full4 -and ($full6 -or [bool]$o.KillSwitch)){'All'}else{'Part'})
+    Add-Member -InputObject $o -NotePropertyName Full4 -NotePropertyValue $full4; Add-Member -InputObject $o -NotePropertyName Full6 -NotePropertyValue $full6
     return $o
 }
 
@@ -167,6 +168,52 @@ function Get-YumVpnEntryCarries {
     return ''
 }
 
+function Get-YumVpnStoredCarries {
+    # 5.29.3 (line 251). Pure (tested): what a stored VPN file carries, from its text and the block saved with its entry.
+    # Only the one word leaves this function: 'All', 'Part', or '' when the text can't be read as a VPN file.
+    param([string]$Text,[bool]$KillSwitch)
+    try{
+        $i=ConvertFrom-YumWireGuardConfig -Text $Text
+        if($null -eq $i -or -not [bool]$i.Valid){ return '' }
+        if([bool]$i.Full4 -and ([bool]$i.Full6 -or $KillSwitch)){ return 'All' }
+        return 'Part'
+    }catch{ return '' }
+}
+function Get-YumVpnStoredFilePath {
+    # 5.29.3 (line 251). Pure (tested): where the administrator part keeps this entry's file, or '' when the entry's name is
+    # not one YUMRAM gives (a name never becomes a path).
+    param($Entry)
+    $n=''; try{ $n=[string]$Entry.Name }catch{}
+    if($n -notmatch '\A[A-Za-z0-9_=+.-]{1,32}\z' -or $n -match '\.\.'){ return '' }
+    $own=$false; try{ $own=($Entry.PSObject.Properties['Engine'] -and [string]$Entry.Engine -eq 'YUMRAM') }catch{}
+    return (Join-Path (Join-Path (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'YUMRAM') $(if($own){'Vpn'}else{'WireGuard'})) ($n+'.conf'))
+}
+$script:YumVpnCarriesLooked=$false   # set once per start by Complete-YumVpnCarries
+function Complete-YumVpnCarries {
+    # 5.29.3 (line 251): a VPN added before 5.29.3 has no saved word on what it carries, so YUMRAM would not connect it by
+    # itself. Once per start, and only when YUMRAM runs as administrator (only administrators can read the stored files),
+    # YUMRAM reads each such file itself and saves the one word. Nothing else of the file is kept, shown or logged.
+    # Returns how many entries got their word. -Read and -Exists are for tests.
+    param([scriptblock]$Read={ param($p) [IO.File]::ReadAllText($p) },[scriptblock]$Exists={ param($p) ([IO.File]::Exists($p) -and (((New-Object IO.FileInfo $p).Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)) },[switch]$Again)
+    if($script:YumVpnCarriesLooked -and -not $Again){ return 0 }
+    $script:YumVpnCarriesLooked=$true
+    $n=0
+    try{
+        if(-not (Test-YumIsElevated)){ return 0 }
+        $items=@(Get-YumWireGuardList)
+        foreach($e in $items){
+            if(Get-YumVpnEntryCarries -Entry $e){ continue }
+            $p=Get-YumVpnStoredFilePath -Entry $e; if(-not $p){ continue }
+            $c=''
+            try{ if(-not [bool](& $Exists $p)){ continue }; $ks=$false; try{ $ks=[bool]$e.KillSwitch }catch{}; $c=Get-YumVpnStoredCarries -Text ([string](& $Read $p)) -KillSwitch $ks }catch{ continue }
+            if(-not $c){ continue }
+            if($e.PSObject.Properties['Carries']){ $e.Carries=$c }else{ Add-Member -InputObject $e -NotePropertyName Carries -NotePropertyValue $c }
+            $n++
+        }
+        if($n){ Save-YumWireGuardList -Items $items; try{ Write-YumLog ('VPN: read once what {0} VPN file(s) from before this version carry, and saved only that.' -f $n) }catch{} }
+    }catch{ try{ Write-YumLogException -Context 'VPN: reading what the stored files carry' -Exception $_.Exception }catch{} }
+    return $n
+}
 function Get-YumVpnAutoChoice {
     # 5.29.3 (line 251). Pure (tested): the VPN that connects by itself on open Wi-Fi is the first one that carries all traffic,
     # not the first in the list. Why (when there is none): 'One' / 'Several' = only VPNs that carry part; 'Unknown' = YUMRAM
@@ -213,6 +260,7 @@ function Get-YumEngineKillSwitch {
 
 function Get-YumWireGuardTunnels {
     # YUMRAM's tunnels: the details kept here plus whether Windows has the service and it is connected.
+    try{ [void](Complete-YumVpnCarries) }catch{}   # 5.29.3 (line 251): once per start, see there
     $out=@()
     foreach($t in @(Get-YumWireGuardList)){
         # 5.27.6: a tunnel runs on YUMRAM's own engine (service YumTunnel$<name>) or on the WireGuard app.
