@@ -224,7 +224,8 @@ function Show-YumWindowsBloat {
         })
         $ui.RemoveSuggested.Add_Click({param($s,$e)
             $st=$s.Tag;if($st.Busy){return}
-            $sel=@($st.Apps | Where-Object { $_.Suggest -eq 'Remove' })
+            $pick=Select-YumBloatBulkApps -Apps @($st.Apps); $sel=@($pick.Apps); $leftText=Get-YumBloatLeftText -Left @($pick.Left)   # 5.29.3 (Q-058): looked at again now
+            if($leftText){ $st.Ui.Details.Text=$leftText; try{ $st.Ui.Apps.Items.Refresh() }catch{}; try{ Write-YumLog ('Windows bloat: {0} app(s) left the offer at the click (saved something since the page was loaded, or not readable).' -f @($pick.Left).Count) }catch{}; if($sel.Count -eq 0){ return } }
             if($sel.Count -eq 0){ $none='None of the apps that can be removed together is installed.'; $st.Ui.Details.Text=$none; try{Show-YumToast -Text $none}catch{}; return }
             $names=($sel | ForEach-Object { '  •  '+$_.Name }) -join [Environment]::NewLine
             if(-not (Confirm-YumBloat -Message ('Remove these {0} apps?{1}{1}{2}{1}{1}Please only go on if you don''t use any of them. They are uninstalled for your account. Anything saved inside them is deleted too, such as game progress or settings. You can install them again from the Microsoft Store if it still offers them, but without what was saved in them.' -f $sel.Count,[Environment]::NewLine,$names))){return}

@@ -305,6 +305,28 @@ function ConvertTo-YumBloatAppRows {
     return @($rows | Sort-Object @{Expression={if($_.Suggest -eq 'Remove'){0}else{1}}},Name)
 }
 
+function Select-YumBloatBulkApps {
+    # 5.29.3 (Q-058): the list was read when the page was loaded, and an app may have saved something since. So at the click
+    # every app about to be offered together is looked at again: one that has saved something by now, or that can't be
+    # looked at, leaves the offer and its row says why. -DataReader: for tests.
+    param([object[]]$Apps,[scriptblock]$DataReader={ param($pfn) Get-YumBloatAppData -PackageFamilyName $pfn })
+    $go=New-Object System.Collections.Generic.List[object]; $left=New-Object System.Collections.Generic.List[object]
+    foreach($a in @($Apps | Where-Object { $null -ne $_ -and $_.Suggest -eq 'Remove' })){
+        $d=[pscustomobject]@{Files=0;Bytes=[long]0;Unread=$true}; try{ $d=& $DataReader ([string]$a.PackageFamilyName) }catch{ $d=[pscustomobject]@{Files=0;Bytes=[long]0;Unread=$true} }
+        if($null -eq $d -or $d.Files -gt 0 -or $d.Unread){
+            $why=$(if($null -ne $d -and $d.Files -gt 0){'It has saved something on this PC, so look inside it before you remove it.'}else{'YUMRAM couldn''t check whether it has saved something, so look inside it before you remove it.'})
+            $a.Suggest='Your call'; if(([string]$a.Why).IndexOf($why) -lt 0){ $a.Why=(([string]$a.Why)+' '+$why).Trim() }
+            [void]$left.Add([pscustomobject]@{App=$a;Why=$why})
+        } else { [void]$go.Add($a) }
+    }
+    return [pscustomobject]@{Apps=$go.ToArray();Left=$left.ToArray()}
+}
+function Get-YumBloatLeftText {
+    # One line per app that left the offer at the click: its name and why.
+    param([object[]]$Left)
+    return ((@($Left | Where-Object { $null -ne $_ }) | ForEach-Object { '{0}: {1}' -f $_.App.Name,$_.Why }) -join [Environment]::NewLine)
+}
+
 function Get-YumWindowsBloatList {
     # Real scan: @{Read;Apps}. Provisioned packages are only readable as administrator.
     # 5.29.3 (Q-064): Read=$false when Windows gave no app list (an error, or not one app: Windows itself always has some), so
