@@ -108,4 +108,7 @@ try{
         Invoke-Case 'EXTLIST' $ver { Test-ExtList $ver }; Invoke-Case 'PAUSED' $ver { Test-Paused $ver }
     }
 }catch{ Result 'WHOLE' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen 'error' }
-Say ('pictures: {0}, not looked at yet' -f @(Get-ChildItem $pics).Count); Stop-Yum; Finish
+# 25 Dec: one line GitHub shows on the run's page without a sign-in. Row names only, plus the line number of an error; never a row's text.
+function Show-Rows{ $bad=@($script:Rows | Where-Object { -not $_.Pass } | ForEach-Object { $x=[string]$_.Id; if([string]$_.Detail -match '^error: .*\(line (\d+)\)$'){ $x+=' (error at line '+$Matches[1]+')' }; $x }); $good=@($script:Rows | Where-Object { $_.Pass } | ForEach-Object { [string]$_.Id })
+    Write-Host ('::notice title=QA rows::part {0} on {1}: failed {2}: {3} | passed {4}: {5} | notes {6}' -f $Part,$os.Caption,$bad.Count,($bad -join ', '),$good.Count,($good -join ', '),$script:Notes) }
+Say ('pictures: {0}, not looked at yet' -f @(Get-ChildItem $pics).Count); Stop-Yum; Show-Rows; Finish
