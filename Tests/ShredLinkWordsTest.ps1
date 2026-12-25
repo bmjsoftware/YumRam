@@ -16,6 +16,8 @@ function Get-Sha([string]$Path){ return (Get-FileHash -LiteralPath $Path -Algori
 # 1. the words
 Assert-That ((Get-YumShredLinksText -Count 2) -ceq '2 of them are links. YUMRAM removes only the link; the file or folder it leads to stays.') 'Before: the question''s sentence.'
 Assert-That ((Get-YumShredLinksText -Count 2 -Done) -ceq 'Links removed: 2. The files or folders they lead to are still there.') 'After: the result''s sentence.'
+Assert-That ((Get-YumShredLinksText -Count 1) -ceq '1 of them is a link. YUMRAM removes only the link; the file or folder it leads to stays.') 'Before, one link.'
+Assert-That ((Get-YumShredLinksText -Count 1 -Done) -ceq 'Links removed: 1. The file or folder it leads to is still there.') 'After, one link.'
 
 $tmp=Join-Path $env:TEMP ('yum-shredlink-'+[guid]::NewGuid().ToString('N').Substring(0,8))
 [void][IO.Directory]::CreateDirectory("$tmp\mine\photos"); [void][IO.Directory]::CreateDirectory("$tmp\pick")
@@ -35,7 +37,7 @@ try{
     $found=Get-YumShredCount -Paths $paths
     Assert-That ([int]$found.Links -eq $want) ('Links among the picked items are counted. Got {0}, expected {1}.' -f $found.Links,$want)
     $q=Get-YumShredQuestion -Paths $paths -Found $found
-    Assert-That ($q.Contains(('{0} of them are links. YUMRAM removes only the link; the file or folder it leads to stays.' -f $want))) ('The question names the links. Got: {0}' -f $q)
+    Assert-That ($q.Contains((Get-YumShredLinksText -Count $want))) ('The question names the links. Got: {0}' -f $q)
     Assert-That ($q -notmatch 'Recovery programs find only random data') 'With a link among them, the question doesn''t say that only random data is left.'
     $plainFound=Get-YumShredCount -Paths @("$tmp\pick\plain.txt")
     $pq=Get-YumShredQuestion -Paths @("$tmp\pick\plain.txt") -Found $plainFound
@@ -49,12 +51,12 @@ try{
     Assert-That ([IO.File]::Exists("$tmp\mine\photos\a.txt") -and (Get-Sha "$tmp\mine\photos\a.txt") -eq $before.A) 'The folder a link led to still holds its file, unchanged.'
     Assert-That ([IO.File]::Exists("$tmp\mine\letter.txt") -and (Get-Sha "$tmp\mine\letter.txt") -eq $before.L) 'The file a link led to is still there, unchanged.'
     Assert-That ([int]$r.Links -eq $want -and [int]$r.Shredded -eq 1) ('Links are counted apart: {0} links, {1} shredded. {2}' -f $r.Links,$r.Shredded,$r.Message)
-    Assert-That ($r.Message -match '^Shredded 1 file \(' -and $r.Message.Contains(('Links removed: {0}. The files or folders they lead to are still there.' -f $want))) ('The result: {0}' -f $r.Message)
+    Assert-That ($r.Message -match '^Shredded 1 file \(' -and $r.Message.Contains((Get-YumShredLinksText -Count $want -Done))) ('The result: {0}' -f $r.Message)
 
     # 4. only a link picked: nothing is called shredded
     cmd /c mklink /J "$tmp\pick\again" "$tmp\mine\photos" | Out-Null
     $r2=Invoke-YumShred -Paths @("$tmp\pick\again")
-    Assert-That ([int]$r2.Shredded -eq 0 -and [int]$r2.Links -eq 1 -and $r2.Message -notmatch 'Shredded \d|Recovery programs' -and $r2.Message.Contains('Links removed: 1. The files or folders they lead to are still there.')) ('Only a link: {0}' -f $r2.Message)
+    Assert-That ([int]$r2.Shredded -eq 0 -and [int]$r2.Links -eq 1 -and $r2.Message -notmatch 'Shredded \d|Recovery programs' -and $r2.Message.Contains('Links removed: 1. The file or folder it leads to is still there.')) ('Only a link: {0}' -f $r2.Message)
     Assert-That ([IO.File]::Exists("$tmp\mine\photos\a.txt") -and (Get-Sha "$tmp\mine\photos\a.txt") -eq $before.A) 'And its folder is still whole.'
     if(-not $fileLink){ Write-Host 'Note: this account may not make a link to a file, so only links to folders were tried.' }
 }finally{

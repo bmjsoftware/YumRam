@@ -173,7 +173,8 @@ function Get-YumShredLinksText {
     # 5.29.3 (line 241): a link among the picked items is only removed - what it leads to stays, so nothing about it is
     # called shredded. Before (the question) and after (-Done). Tested.
     param([int]$Count,[switch]$Done)
-    if($Done){ return ('Links removed: {0}. The files or folders they lead to are still there.' -f $Count) }
+    if($Done){ if($Count -eq 1){ return 'Links removed: 1. The file or folder it leads to is still there.' }; return ('Links removed: {0}. The files or folders they lead to are still there.' -f $Count) }
+    if($Count -eq 1){ return '1 of them is a link. YUMRAM removes only the link; the file or folder it leads to stays.' }
     return ('{0} of them are links. YUMRAM removes only the link; the file or folder it leads to stays.' -f $Count)
 }
 

@@ -86,6 +86,7 @@ Assert-That ($script:log[0] -eq 'Warned: this PC joined an open Wi-Fi network (n
 $page=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\SecurityPage.ps1')); $xaml=[IO.File]::ReadAllText((Join-Path $repoRoot 'UI\Xaml\Vpn.xaml'))
 Assert-That ($page -match '(?s)\$pick=Get-YumVpnAutoChoice -Tunnels @\(Get-YumWireGuardTunnels \| Where-Object \{ \$_\.Installed \}\).{0,400}if\(\$null -eq \$pick\.Tunnel -and \$pick\.Why\)\{ \$o\.NoFull=\[string\]\$pick\.Why; \$o\.NoFullLabel=\[string\]\$pick\.Label; return \$o \}.{0,400}\$t=Invoke-YumWireGuardAutoConnect') 'The watcher stops with the reason before anything is connected.'
 Assert-That ($page.Contains('$own={ $null -ne $pick.Tunnel }')) 'The notice about a waiting game comes only when a VPN would have connected.'
+Assert-That ($wg.Contains('On, but YUMRAM can''''t tell whether your VPN carries all of your traffic. So on open Wi-Fi it warns you and doesn''''t connect by itself.') -and -not $wg.Contains('whether your VPN carries all of your traffic. YUMRAM only warns')) 'The row says it in a way that reads one way only when YUMRAM can''t tell what the VPN carries.'
 Assert-That ($wg.Contains('On, but no VPN here carries all of your traffic. YUMRAM only warns you on open Wi-Fi.')) 'The row "Connect on open Wi-Fi" says when no VPN here carries all.'
 Assert-That ($xaml.Contains('ToolTip="Cafés, hotels and airports: when you join a Wi-Fi without a password, YUMRAM connects a VPN for you if you have one that carries all of your traffic. ')) 'The switch''s tooltip starts with the rule.'
 
