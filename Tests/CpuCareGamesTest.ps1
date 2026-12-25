@@ -114,7 +114,7 @@ if($currentSessionId -eq 0){
 }
 # 3b. While gaming the PC counts as busy from 50 % (focused re-test: starved game at 50-55 % whole-PC load).
 $cbx=[IO.File]::ReadAllText((Join-Path $root 'Core\CpuBalance.ps1'))
-Assert-That ($cbx -match '\$busyAt=if\(\$gamingNow\)\{\[math\]::Min\(\[double\]\$cfg\.SystemPercent,50\.0\)\}' -and $cbx -match 'if\(\$total -ge \$busyAt\)') 'Gaming lowers the busy trigger to 50 %.'
+Assert-That ($cbx.Contains('$busyAt=Get-YumCpuBusyAt -SystemPercent ([double]$cfg.SystemPercent) -Gaming ([bool]$gamingNow)') -and $cbx -match 'if\(\$total -ge \$busyAt\)' -and (Get-YumCpuBusyAt -SystemPercent 70 -Gaming $true) -eq 50 -and (Get-YumCpuBusyAt -SystemPercent 40 -Gaming $true) -eq 40 -and (Get-YumCpuBusyAt -SystemPercent 70 -Gaming $false) -eq 70) 'Gaming lowers the busy trigger to 50 %.'
 
 # 4. Wiring.
 $cb=[IO.File]::ReadAllText((Join-Path $root 'Core\CpuBalance.ps1'))
