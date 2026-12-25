@@ -41,6 +41,7 @@ jobs:
           $n = 0
           foreach ($f in @(Get-ChildItem 'C:\Users\yumqa*\AppData\Local\Programs\YUMRAM-RT*\YUMRAM.log', "$env:LOCALAPPDATA\Programs\YUMRAM*\YUMRAM.log" -ErrorAction SilentlyContinue)) { $n++; Copy-Item -LiteralPath $f.FullName -Destination "$env:RUNNER_TEMP\rt\YUMRAM-$n.log" }
           "$n log(s) copied"
+      # The setup itself is not kept: its SHA-256 is in realtime-run.txt.
       - name: Keep the results (14 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (same pin as tests.yml)
@@ -50,6 +51,5 @@ jobs:
           path: |
             ${{ runner.temp }}\rt\realtime-run.txt
             ${{ runner.temp }}\rt\realtime-run.json
-            ${{ runner.temp }}\rt\b-new\YUMRAM-Setup-*.exe
             ${{ runner.temp }}\rt\b-new\SHA256SUMS*
             ${{ runner.temp }}\rt\YUMRAM-*.log

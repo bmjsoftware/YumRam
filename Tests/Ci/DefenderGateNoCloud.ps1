@@ -36,7 +36,7 @@ try{
     $b=Invoke-Gate
     $blocked=($v -join ' ') -notmatch '(?i)successfully established'
     $okB=($b.Code -ne 0 -and $b.Text -match '(?i)cloud check could not be reached')
-    if(-not $blocked){ Write-Host 'INCONCLUSIVE N2: the block did not hold (MAPS still connected), so the gate''s cloud rule was not exercised.'; $fail++ }
+    if(-not $blocked){ Write-Host '::warning title=Defender gate without the cloud::N2 gave no result: the block did not hold on this machine, so the rule was not tried here.'; Write-Host 'INCONCLUSIVE N2: the block did not hold (MAPS still connected), so the gate''s cloud rule was not exercised.'; $fail++ }
     else{ Write-Host ('{0} N2 cloud blocked: exit {1}; refusal names the cloud {2}' -f $(if($okB){'PASS'}else{'FAIL'}),$b.Code,($b.Text -match '(?i)cloud check could not be reached')); if(-not $okB){ $fail++; Write-Host $b.Text } }
     # 3. The refusal must come from the cloud rule, not from a failed definition update (which would hide the test).
     $okC=($b.Text -notmatch "definitions could not be updated")
