@@ -593,16 +593,22 @@ function Get-YumBrowserExtensions {
 function Get-YumBadExtensionIds {
     # 5.27.8: known-malicious extension IDs (MalExt Sentry, CC BY 4.0 - see the file's header): the daily copy in
     # <settings>\threat-db\extensions.txt, else the one shipped in Core\Rules. Cached until the file changes.
+    # 5.29.3: a daily copy that is empty or damaged (fewer than 100 IDs, the least a download must hold) is not used: the
+    # check then works with the list that came with YUMRAM, and the next update downloads the daily one again.
     param([string]$Path)
+    $shipped=''
     if(-not $Path){
         $Path=Join-Path $PSScriptRoot 'Rules\malicious-extensions.txt'
-        try{ $d=Join-Path ([string]$script:Yum.ConfigDirectory) 'threat-db\extensions.txt'; if([IO.File]::Exists($d)){ $Path=$d } }catch{}
+        try{ $d=Join-Path ([string]$script:Yum.ConfigDirectory) 'threat-db\extensions.txt'; if([IO.File]::Exists($d)){ $shipped=$Path; $Path=$d } }catch{}
     }
     $set=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     if(-not [IO.File]::Exists($Path)){ return ,$set }
     $stamp=('{0}|{1}' -f $Path,(New-Object IO.FileInfo $Path).LastWriteTimeUtc.Ticks)
     if($script:YumBadExtStamp -eq $stamp -and $null -ne $script:YumBadExtSet){ return ,$script:YumBadExtSet }
     foreach($l in [IO.File]::ReadLines($Path)){ $t=$l.Trim(); if($t -match '^[a-p]{32}$'){ [void]$set.Add($t) } }
+    if($shipped -and $set.Count -lt 100 -and [IO.File]::Exists($shipped)){
+        $set.Clear(); foreach($l in [IO.File]::ReadLines($shipped)){ $t=$l.Trim(); if($t -match '^[a-p]{32}$'){ [void]$set.Add($t) } }
+    }
     $script:YumBadExtSet=$set; $script:YumBadExtStamp=$stamp
     return ,$set
 }

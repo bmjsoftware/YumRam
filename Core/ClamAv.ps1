@@ -225,6 +225,14 @@ function Test-YumBadExtensionListText {
     return $n
 }
 
+function Test-YumListFileIs {
+    # Tested. True only when the file is there and holds exactly what that SHA-256 says. An emptied or damaged copy is not
+    # "the list we have": it is downloaded again.
+    param([string]$Path,[string]$Sha)
+    if(-not $Sha -or -not [IO.File]::Exists($Path)){ return $false }
+    try{ return ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Sha) }catch{ return $false }
+}
+
 function Update-YumBadExtensionList {
     # 5.27.8: the known-malicious browser extension list (MalExt Sentry, CC BY 4.0), published next to the threat database.
     # Downloaded only when it changed, after GitHub's SHA-256 matches; must hold only extension IDs.
@@ -234,14 +242,14 @@ function Update-YumBadExtensionList {
     $sha=''; if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }; if(-not $sha){ return $false }
     $dest=Join-Path (Get-YumThreatDbFolder) 'extensions.txt'
     $st=Get-YumClamAvState; $have=''; try{ if($st -and $st.PSObject.Properties['ExtListSha']){ $have=[string]$st.ExtListSha } }catch{}
-    if($have -eq $sha -and [IO.File]::Exists($dest)){ return $false }
+    if($have -eq $sha -and (Test-YumListFileIs -Path $dest -Sha $sha)){ return $false }
     $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-PC-care'; $wc.Encoding=[Text.Encoding]::UTF8
     $data=$null; try{ $data=$wc.DownloadData([string]$a.browser_download_url) } finally { $wc.Dispose() }
     $got=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($data)) -replace '-','').ToLowerInvariant()
     if($got -ne $sha){ throw 'The extension list does not match its published SHA-256.' }
     $text=[Text.Encoding]::UTF8.GetString($data)
     if((Test-YumBadExtensionListText -Text $text) -lt 100){ throw 'The extension list is not in the expected format.' }
-    [IO.File]::WriteAllText($dest,$text,(New-Object Text.UTF8Encoding $false))
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dest)); [IO.File]::WriteAllBytes($dest,$data)   # the bytes as published, so the copy can be checked against that SHA-256 later
     Set-YumClamAvState -Values @{ExtListSha=$sha}
     return $true
 }
@@ -263,14 +271,14 @@ function Update-YumExtensionReasons {
     $sha=''; if([string]$a.digest -match '^sha256:([0-9a-fA-F]{64})$'){ $sha=$Matches[1].ToLowerInvariant() }; if(-not $sha){ return $false }
     $dest=Join-Path (Get-YumThreatDbFolder) 'extension-reasons.txt'
     $st=Get-YumClamAvState; $have=''; try{ if($st -and $st.PSObject.Properties['ExtReasonSha']){ $have=[string]$st.ExtReasonSha } }catch{}
-    if($have -eq $sha -and [IO.File]::Exists($dest)){ return $false }
+    if($have -eq $sha -and (Test-YumListFileIs -Path $dest -Sha $sha)){ return $false }
     $wc=New-Object Net.WebClient; $wc.Headers['User-Agent']='YUMRAM-PC-care'
     $data=$null; try{ $data=$wc.DownloadData([string]$a.browser_download_url) } finally { $wc.Dispose() }
     $got=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($data)) -replace '-','').ToLowerInvariant()
     if($got -ne $sha){ throw 'The list of reasons does not match its published SHA-256.' }
     $text=[Text.Encoding]::UTF8.GetString($data)
     if((Test-YumExtensionReasonText -Text $text) -lt 100){ throw 'The list of reasons is not in the expected format.' }
-    [IO.File]::WriteAllText($dest,$text,(New-Object Text.UTF8Encoding $false))
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dest)); [IO.File]::WriteAllBytes($dest,$data)
     Set-YumClamAvState -Values @{ExtReasonSha=$sha}
     return $true
 }
