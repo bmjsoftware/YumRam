@@ -74,10 +74,10 @@ function Send-KeysUntilAsked($P,[string]$NoteFile,[string]$Ver,[string]$FirstDec
         if(-not $d2){ Note ('GUARD {0}: no second guard file found, so the second alarm shows nothing' -f $Ver) }else{
             Start-Sleep 12; $script:Second=Start-Process $w2 -ArgumentList ('"{0}"' -f $d2.FullName) -PassThru
             $at=''; $gw2=$AE::RootElement.FindFirst($TS::Children,$byGuard); for($i=0;$i -lt 40 -and $at -notmatch 'another alarm';$i++){ Start-Sleep 1; try{ $ab=$gw2.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'Alarm')); if($ab){ $at=(([Windows.Automation.TextPattern]$ab.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)).DocumentRange.GetText(-1) -replace '\s+',' ').Trim() } }catch{} }
-            $logged=@(@(Read-LogShared $logf | Select-Object -Skip $n0) | Where-Object { $_ -match 'Ransomware guard alarm: QaWriter' }).Count
+            Start-Sleep 5; $late=@(@(Read-LogShared $logf | Select-Object -Skip $n0) | Where-Object { $_ -match 'Ransomware guard alarm:' }); $logged=$late.Count; $named=@($late | Where-Object { $_ -match 'QaWriter' }).Count
             Say ('GUARD {0}: second alarm: the window adds "{1}"; log lines about it: {2}; second program frozen: {3}' -f $Ver,$at,$logged,(Test-Frozen $script:Second)); Save-Screen "guard-$Ver-second-alarm"
             Result 'GUARD-250-shown' ($at -match 'another alarm') ('a second program changed another guarded file while the question was open: the open window says so: {0}' -f ($at -match 'another alarm'))
-            Result 'GUARD-250-logged' ($logged -ge 1) ('the log has a line for the second alarm that names the program: {0}' -f ($logged -ge 1))
+            Result 'GUARD-250-logged' ($logged -ge 1) ('the log has a new alarm line after the second program started: {0} lines' -f $logged); Result 'GUARD-250-log-names-it' ($named -ge 1) ('an alarm line names the second program or its file: {0} of {1}' -f $named,$logged)
             Start-Sleep 3
         }
         # The stray click: the pointer is where an answer appears, and clicks keep coming. The question is on top but not in front, so the first click brings it to the front and presses in one go.
