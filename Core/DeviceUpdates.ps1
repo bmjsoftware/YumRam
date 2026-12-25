@@ -1174,6 +1174,16 @@ function New-YumUpdateRow {
     [pscustomobject]@{Area=$Area;Name=$Name;State=$State;StateText=$StateText;Text=$Text;Advice=$Advice;Action=$Action;ActionText=$ActionText;Data=$Data;Key=$key;Pickable=($Action -in 'update','wu');Selected=$false}
 }
 
+function Get-YumBiosAddressNote {
+    # 5.29.3 (line 244): Dell's and Lenovo's support pages are opened for exactly this PC - the web address then holds its
+    # service tag or serial number. The row says so, without showing the address or the number. '' for every other address.
+    # Tested.
+    param([string]$SupportUrl)
+    if($SupportUrl -match '\Ahttps://www\.dell\.com/support/home/product-support/servicetag/[^/]+/'){ return 'The button opens Dell''s page for exactly this PC. The web address contains this PC''s service tag.' }
+    if($SupportUrl -match '\Ahttps://pcsupport\.lenovo\.com/search\?query=.+'){ return 'The button opens Lenovo''s page for exactly this PC. The web address contains this PC''s serial number.' }
+    return ''
+}
+
 function ConvertTo-YumDeviceUpdateRows {
     # Turns the Windows Update offers, the firmware info and the graphics drivers into rows for the list.
     param($Offers,$Firmware,[object[]]$Gpus)
@@ -1189,7 +1199,7 @@ function ConvertTo-YumDeviceUpdateRows {
         $st=if($age -gt 730){'Info'}else{'Good'}
         $when=if($Firmware.BiosDate){ 'built {0} ({1})' -f $Firmware.BiosDate.ToString('d MMM yyyy',[Globalization.CultureInfo]::InvariantCulture),$(if($age -lt 60){'recent'}elseif($age -lt 365){'{0:N0} months old' -f ($age/30)}else{'{0:N1} years old' -f ($age/365)}) }else{'date unknown'}
         $search=([string]$Firmware.SupportUrl -like 'https://duckduckgo.com/*')
-        $rows+=New-YumUpdateRow -Area 'Firmware' -Name ('BIOS / UEFI {0}' -f $Firmware.BiosVersion) -State $st -StateText $(if($st -eq 'Good'){'Recent'}else{'Check maker'}) -Text ('{0} {1}  •  {2}' -f $Firmware.Maker,$Firmware.Model,$when) -Advice ('If Windows Update has a firmware update for this PC it is listed above. Otherwise {0} publishes BIOS updates on this model''s support page - {3}. The date here is the firmware''s build date; the maker''s site often lists a release date a few weeks or months later for the same version, so compare the version number ({2}). Only update the BIOS if the maker lists a fix you need, with the charger plugged in.' -f $(if($Firmware.Maker){$Firmware.Maker}else{'the maker'}),$Firmware.Model,$Firmware.BiosVersion,$(if($search){'the button searches the web for it'}else{'the button opens the maker''s site for it'})) -Action ('open:'+$Firmware.SupportUrl) -ActionText $(if($search){'Search the web for it ›'}else{('Open {0} support ›' -f $(if($Firmware.Maker -match 'ASUS'){'ASUS'}elseif($Firmware.Maker){($Firmware.Maker -split '\s')[0]}else{'maker'}))}) -Data $Firmware
+        $rows+=New-YumUpdateRow -Area 'Firmware' -Name ('BIOS / UEFI {0}' -f $Firmware.BiosVersion) -State $st -StateText $(if($st -eq 'Good'){'Recent'}else{'Check maker'}) -Text ('{0} {1}  •  {2}' -f $Firmware.Maker,$Firmware.Model,$when) -Advice ('If Windows Update has a firmware update for this PC it is listed above. Otherwise {0} publishes BIOS updates on this model''s support page - {3}. The date here is the firmware''s build date; the maker''s site often lists a release date a few weeks or months later for the same version, so compare the version number ({2}). Only update the BIOS if the maker lists a fix you need, with the charger plugged in.{4}' -f $(if($Firmware.Maker){$Firmware.Maker}else{'the maker'}),$Firmware.Model,$Firmware.BiosVersion,$(if($search){'the button searches the web for it'}else{'the button opens the maker''s site for it'}),$(if($note244=Get-YumBiosAddressNote -SupportUrl ([string]$Firmware.SupportUrl)){' '+$note244}else{''})) -Action ('open:'+$Firmware.SupportUrl) -ActionText $(if($search){'Search the web for it ›'}else{('Open {0} support ›' -f $(if($Firmware.Maker -match 'ASUS'){'ASUS'}elseif($Firmware.Maker){($Firmware.Maker -split '\s')[0]}else{'maker'}))}) -Data $Firmware
         # 5.27.3: what ASUS lists as newest for this model - "Latest", or "Update available" with ASUS's own updater.
         $lt=$null; if($Firmware.PSObject.Properties['Latest']){ $lt=$Firmware.Latest }
         if($null -ne $lt -and [string]$lt.Version){
