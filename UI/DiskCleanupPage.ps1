@@ -699,7 +699,7 @@ function Update-YumDupGroupsAfterRemoval {
     foreach($g in @($left | Group-Object Group)){
         $rs=@($g.Group); if($rs.Count -lt 2){ continue }
         $size=[double]$rs[0].Size
-        $head=('{0} copies of {1}  -  {2} each  -  {3} can be freed' -f $rs.Count,[string]$rs[0].Name,(Format-YumBytes $size),(Format-YumBytes ($size*($rs.Count-1))))
+        $head=('{0} copies of {1}  -  {2} each  -  {3} in extra copies' -f $rs.Count,[string]$rs[0].Name,(Format-YumBytes $size),(Format-YumBytes ($size*($rs.Count-1))))
         foreach($r in $rs){ $r.GroupName=$head; $out.Add($r) }
     }
     return $out.ToArray()
@@ -762,7 +762,7 @@ function Start-YumDupScan {
             Set-YumDupBusy -State $st -Busy $false
             Set-YumDupRows -State $st -Rows $rows
             if($rows.Count -eq 0){
-                $st.Ui.Summary.Text=$first+$(if($stopped){'No copies found before you stopped.'}else{'No duplicate files - every file of 1 MB or more here is the only one of its kind.'})
+                $st.Ui.Summary.Text=$first+(Get-YumDupNoneText -Stopped ([bool]$stopped))
             } else {
                 $waste=0.0; foreach($g in $res){ $waste+=[double]$g.Wasted }
                 $prog=@($rows | Where-Object { [bool]$_.Program -and -not [bool]$_.Keep }).Count
@@ -812,8 +812,7 @@ function Start-YumDupRemoval {
         if($null -ne $res){
             $failed=@($res.Failed)
             $st.RemovedCount=[int]$st['RemovedCount']+[int]$res.Removed
-            $freed=$(if($res.PSObject.Properties['Freed'] -and [double]$res.Freed -gt 0){' - {0} freed' -f (Format-YumBytes ([double]$res.Freed))}else{''})
-            $st.Ui.Summary.Text=('Moved {0} to the Recycle Bin{1}.{2}' -f [int]$res.Removed,$freed,$(if($failed.Count){' Not moved: {0} (see below).' -f $failed.Count}else{' Empty the Recycle Bin when you are sure you do not need them.'}))
+            $st.Ui.Summary.Text=(Get-YumDupMovedText -Removed ([int]$res.Removed) -Failed ([int]$failed.Count))
             $st.Ui.Details.Text=$(if($failed.Count){ (@($failed | Select-Object -First 3) -join '; ')+$(if($failed.Count -gt 3){'; and {0} more' -f ($failed.Count-3)}else{''}) }else{''})
         }
     })

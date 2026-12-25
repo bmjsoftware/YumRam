@@ -157,6 +157,20 @@ function Get-YumUserFolders {
     return @(Get-YumDistinctRoots -Path $list)
 }
 
+function Get-YumDupNoneText {
+    # 5.29.3 (line 61): what the window says when the search found no copies. It names what the search leaves out, so
+    # "none found" is never read as "there are none". Tested.
+    param([bool]$Stopped)
+    if($Stopped){ return 'No copies found before you stopped.' }
+    return 'No copies found. Not included: files under 1 MB, OneDrive files, program and game folders, other people''s files and files YUMRAM couldn''t read.'
+}
+function Get-YumDupMovedText {
+    # 5.29.3 (line 66): what the window says after moving copies. A file in the Recycle Bin still takes up its space, so no
+    # amount is called "freed". Tested.
+    param([int]$Removed,[int]$Failed)
+    return ('Moved {0} to the Recycle Bin. They still take up space until you empty it.{1}' -f $Removed,$(if($Failed -gt 0){' Not moved: {0} (see below).' -f $Failed}else{''}))
+}
+
 function Find-YumDuplicateFiles {
     # Returns groups @{Size;Hash;Wasted;Files=@(@{Path;Name;Folder;Modified})} biggest waste first. $Shared (synchronized)
     # gets Phase / Files / Groups / Cancel for live progress.
@@ -234,13 +248,13 @@ function Find-YumDuplicateFiles {
 
 function ConvertTo-YumDuplicateRows {
     # Flat list for the screen: each copy with its group (all but the oldest ticked). GroupName is the group's heading,
-    # e.g. "3 copies of photo.jpg - 2.0 MB each - 4.0 MB can be freed".
+    # e.g. "3 copies of photo.jpg - 2.0 MB each - 4.0 MB in extra copies".
     param([object[]]$Groups)
     $rows=New-Object System.Collections.Generic.List[object]; $g=0
     foreach($grp in $Groups){
         $g++
         $i=0; $n=@($grp.Files).Count
-        $head=('{0} copies of {1}  -  {2} each  -  {3} can be freed' -f $n,[string]@($grp.Files)[0].Name,(Format-YumBytes ([double]$grp.Size)),(Format-YumBytes ([double]$grp.Wasted)))
+        $head=('{0} copies of {1}  -  {2} each  -  {3} in extra copies' -f $n,[string]@($grp.Files)[0].Name,(Format-YumBytes ([double]$grp.Size)),(Format-YumBytes ([double]$grp.Wasted)))
         foreach($f in $grp.Files){
             # 5.28.7 (QA): program and game parts (.exe, .dll, .pak…) are never ticked for you.
             $prog=Test-YumProgramFile -Name ([string]$f.Name)
