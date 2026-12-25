@@ -73,6 +73,12 @@ try{
     $old=Join-Path $watch 'already-here.bin'; [IO.File]::WriteAllBytes($old,$bytes)   # was there before: not scanned
     $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground
     $firstOp=$(if($null -eq $script:Yum.ClamBg.Ps){'none'}else{[string]$script:Yum.ClamBg.Op})   # what the first look started, if anything
+    # One thing per look: a look that started a job of its own (after the scan above: the once-per-version check of the last scan's
+    # finds) is followed by looks that only wait for it, and the one that collects it does nothing else. The app's timer goes on
+    # looking every 10 seconds; the same here, so that the new file below meets a look that is free.
+    $looks=0; while($null -ne $script:Yum.ClamBg.Ps -and $looks -lt 300){ Start-Sleep -Milliseconds 200; $script:Yum['LastClamBg']=[datetime]::MinValue; Invoke-YumClamBackground; $looks++ }
+    Assert-That ($null -eq $script:Yum.ClamBg.Ps) ('The job the first look started ({0}) is collected within a minute.' -f $firstOp)
+    if($firstOp -eq 'recheck'){ Assert-That ([string]$script:Yum.Config['OwnScanRecheckedVersion'] -eq [string]$script:Yum.Config['Version']) 'The last scan''s finds are checked again once per version, and that is noted.' }
     $script:Yum.ClamBg.Since=(Get-Date).AddSeconds(-1); (Get-Item $old).LastWriteTime=(Get-Date).AddMinutes(-5)
     Start-Sleep -Milliseconds 1200
     $newbad=Join-Path $watch 'new-download.bin'; [IO.File]::WriteAllBytes($newbad,$bytes)
