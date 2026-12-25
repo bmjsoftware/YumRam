@@ -372,7 +372,7 @@ static class YumramSetup
                 if (!updatesSet) updates.Checked = UpdatesTick(path.Text);
                 if (!researchSet) research.Checked = ResearchTick(path.Text);
             };
-            var note = new Label { Text = "Sharing your own results stays off unless you choose it. The VPN, virus scanner and look-ups only connect when you use them.", AutoSize = false, Size = new Size(470, 36), Location = new Point(26, 342), ForeColor = Color.FromArgb(190, 180, 205) };
+            var note = new Label { Text = "Sharing your own results stays off unless you choose it. YUMRAM also downloads its virus list by itself; you can turn that off on the Security page.", AutoSize = false, Size = new Size(470, 36), Location = new Point(26, 342), ForeColor = Color.FromArgb(190, 180, 205) };
             var policy = new LinkLabel { Text = "Read the privacy policy", AutoSize = true, Location = new Point(26, 380), LinkColor = Color.FromArgb(207, 168, 255), ActiveLinkColor = Color.White };
             policy.LinkClicked += (s, e) => { try { Process.Start(new ProcessStartInfo(PrivacyUrl) { UseShellExecute = true }); } catch { } };
             status = new Label { Text = "", AutoSize = false, Size = new Size(300, 52), Location = new Point(26, 436), ForeColor = Color.FromArgb(134, 239, 172) };
