@@ -1,0 +1,50 @@
+# YUMRAM QA (26 Dec 2026): why do Microsoft Defender's definitions stay old on GitHub's Windows 11 machine?
+# Facts only: NO file of YUMRAM and no checkout. The two documented ways to update are tried and what they answer is
+# printed. Protection is not turned down, nothing is excluded; samples are never sent (set and read back first).
+# GitHub's machines only, read-only rights, no repository secrets, nothing stored but the log.
+name: qa-definitions-look
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/definitions-look' ]
+permissions:
+  contents: read
+jobs:
+  look:
+    name: definitions (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-11-arm, windows-2025 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Read, update both ways, read
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Continue'
+          if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
+          function Note([string]$t){ Write-Host ('::notice title=QA definitions::{0}' -f ($t -replace 'C:\\Users\\[^\\\s"]+','<profile>' -replace '%','pct' -replace "[\r\n]+",' ~ ')) }
+          try{ Set-MpPreference -SubmitSamplesConsent NeverSend -ErrorAction Stop }catch{}
+          $c=$null; try{ $c=(Get-MpPreference -ErrorAction Stop).SubmitSamplesConsent }catch{}
+          if("$c" -ne '2'){ Note ('not checked: sample sending reads "{0}", not 2' -f $c); exit 1 }
+          function State([string]$When){
+              $s=Get-MpComputerStatus
+              Note ('{0}: definitions {1} of {2:yyyy-MM-dd HH:mm}, age {3} days; engine {4}; platform {5}; real-time {6}; tamper protection {7}; samples not sent' -f $When,$s.AntivirusSignatureVersion,$s.AntivirusSignatureLastUpdated,$s.AntivirusSignatureAge,$s.AMEngineVersion,$s.AMProductVersion,$s.RealTimeProtectionEnabled,$s.IsTamperProtected)
+          }
+          $os='?'; try{ $o=Get-CimInstance Win32_OperatingSystem; $os=('{0}, build {1}, {2}' -f $o.Caption,$o.BuildNumber,$o.OSArchitecture) }catch{}
+          Note ('machine: '+$os)
+          $p=Get-MpPreference
+          Note ('update settings: fallback order "{0}"; scheduled check interval {1}; file shares "{2}"; Windows Update service: {3}; Defender service: {4}' -f $p.SignatureFallbackOrder,$p.SignatureUpdateInterval,$p.SignatureDefinitionUpdateFileSharesSources,(Get-Service wuauserv -ErrorAction SilentlyContinue | ForEach-Object { '{0}/{1}' -f $_.Status,$_.StartType }),(Get-Service WinDefend -ErrorAction SilentlyContinue | ForEach-Object { '{0}/{1}' -f $_.Status,$_.StartType }))
+          State 'at the start'
+          $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+          $o1=@(& $mp -SignatureUpdate 2>&1 | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() }); $x1=$LASTEXITCODE
+          Note ('way 1, the command-line tool: exit code {0}; it says: {1}' -f $x1,(($o1 | Select-Object -Last 6) -join ' / '))
+          State 'after way 1'
+          $e2='no error'; try{ Update-MpSignature -ErrorAction Stop }catch{ $e2=$_.Exception.Message }
+          Note ('way 2, the PowerShell command: '+$e2)
+          State 'after way 2'
+          $o3=@(& $mp -SignatureUpdate -MMPC 2>&1 | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() }); $x3=$LASTEXITCODE
+          Note ('way 3, the tool asking Microsoft''s own server directly: exit code {0}; it says: {1}' -f $x3,(($o3 | Select-Object -Last 6) -join ' / '))
+          State 'after way 3'
+          exit 0
