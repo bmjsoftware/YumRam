@@ -1,11 +1,12 @@
-# YUMRAM QA (26 Dec 2026, CEO D-168, line 111): machines WITHOUT any YUMRAM file. Protection turned up as in the
-# real-time test; on six of them the harmless anti-virus test file is saved every 30 seconds, four only wait.
-# Question: does the machine stay? GitHub's machines only, read-only rights, no repository secrets, nothing stored.
+# YUMRAM QA (26 Dec 2026, CEO D-168, line 111), second go for Server 2025 only: machines WITHOUT any YUMRAM file.
+# The first go (run 52001454256) never ended its one step on five of five Server 2025 machines. Here the same work is
+# cut into short steps, each with its own time limit, so a step that hangs names itself.
+# GitHub's machines only, read-only rights, no repository secrets, nothing stored.
 name: qa-protection-testfile
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/three-goes' ]
+    branches: [ 'qa/protection-2025' ]
 permissions:
   contents: read
 jobs:
@@ -15,24 +16,32 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: 2022 a, os: windows-2022, mode: testfile }
-          - { name: 2022 b, os: windows-2022, mode: testfile }
-          - { name: 2022 c, os: windows-2022, mode: testfile }
           - { name: 2025 a, os: windows-2025, mode: testfile }
           - { name: 2025 b, os: windows-2025, mode: testfile }
-          - { name: 2025 c, os: windows-2025, mode: testfile }
-          - { name: 2022 d, os: windows-2022, mode: control }
-          - { name: 2022 e, os: windows-2022, mode: control }
-          - { name: 2025 d, os: windows-2025, mode: control }
-          - { name: 2025 e, os: windows-2025, mode: control }
+          - { name: 2025 c, os: windows-2025, mode: control }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Protection up, then twelve minutes
+      - name: 1 never send read back, exclusions removed
+        timeout-minutes: 4
         shell: powershell
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Minutes 12 -Label "${{ matrix.name }}"
-          exit $LASTEXITCODE
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Label "${{ matrix.name }}" -Stage exclusions
+      - name: 2 protection settings turned up
+        timeout-minutes: 4
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Label "${{ matrix.name }}" -Stage turnup
+      - name: 3 definitions update
+        timeout-minutes: 8
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Label "${{ matrix.name }}" -Stage update
+      - name: 4 protection read as up
+        timeout-minutes: 4
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Label "${{ matrix.name }}" -Stage ready
+      - name: 5 six minutes
+        timeout-minutes: 10
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Minutes 6 -Label "${{ matrix.name }}" -Stage loop
