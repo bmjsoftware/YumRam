@@ -80,14 +80,15 @@ function Test-Version([string]$Name,[string]$File,[bool]$IsNew){
     Stop-Yum; Install-Qa $File; Set-Config @{ClamAutoUpdate=$false}
     foreach($w in 'published','changed','three'){
         if(($IsNew -and $w -eq 'published') -or ($w -eq 'three' -and -not $three)){ continue }
-        Stop-Yum; $db=Join-Path $dir 'threat-db'; if(Test-Path -LiteralPath $db){ Remove-Item -LiteralPath $db -Recurse -Force }
+        Stop-Yum; $db=Join-Path $dir 'threat-db'; foreach($x in $db,($db+'.previous'),($db+'.new')){ if(Test-Path -LiteralPath $x){ Remove-Item -LiteralPath $x -Recurse -Force } }   # 25 Dec: all three, or YUMRAM puts the last good database back at its start
+        $l0=$(if(Test-Path -LiteralPath $logf){ @(Read-LogShared $logf).Count }else{ 0 })
         [IO.File]::WriteAllText($which,$(switch($w){ 'changed' { $new } 'three' { $three } default { $srv } })); $m0=@([IO.File]::ReadAllLines($slog)).Count
         Start-Yum; $s=Update-List "u-$Name-$w"; Stop-Yum
         $req=@([IO.File]::ReadAllLines($slog) | Select-Object -Skip $m0); $api=@($req | Where-Object { $_ -match ' api\.github\.com\S* \S+ 403$' }).Count
         $gs=@($req | Where-Object { $_ -match 'yumram-threat-db\.sha256 200$' }).Count; $gz=@($req | Where-Object { $_ -match 'yumram-threat-db\.zip 200$' }).Count; $ge=@($req | Where-Object { $_ -match 'yumram-extensions\.txt 200$' }).Count; $gr=@($req | Where-Object { $_ -match 'yumram-extension-reasons\.txt 200$' }).Count
-        $rules=@(Get-ChildItem -LiteralPath $db -Recurse -File -ErrorAction SilentlyContinue).Count; $ids=Get-Ids (Join-Path $db 'extensions.txt')
-        $ok=($s -match '\d+ rule files' -and $s -notmatch '(?i)not updated' -and $api -ge 1 -and $gs -ge 1 -and $gz -ge 1 -and $rules -ge 50)
-        $t=('YUMRAM {0}, the question turned down ({1} times), the checksum file {2}: read {3}, zip fetched {4}, list fetched {5}, reasons fetched {9}; files in its database folder {6}, extension IDs {7}; the page says "{8}"' -f $Name,$api,$w,$gs,$gz,$ge,$rules,$ids,$s,$gr)
+        $back=@(@(Read-LogShared $logf) | Select-Object -Skip $l0 | Where-Object { $_ -match 'last good database is back' }).Count; $rules=@(Get-ChildItem -LiteralPath $db -Recurse -File -ErrorAction SilentlyContinue).Count; $ids=Get-Ids (Join-Path $db 'extensions.txt')
+        $ok=($s -match '\d+ rule files' -and $back -eq 0 -and $s -notmatch '(?i)not updated' -and $api -ge 1 -and $gs -ge 1 -and $gz -ge 1 -and $rules -ge 50)
+        $t=('YUMRAM {0}, the question turned down ({1} times), the checksum file {2}: read {3}, zip fetched {4}, list fetched {5}, reasons fetched {9}; last good database put back {10} times; files in its database folder {6}, extension IDs {7}; the page says "{8}"' -f $Name,$api,$w,$gs,$gz,$ge,$rules,$ids,$s,$gr,$back)
         if($w -eq 'published'){ Say ('CONTROL '+$t); if(-not $ok){ throw 'the control with the file as published today did not update, so this machine shows nothing' } }
         elseif($IsNew){ Result $(if($w -eq 'three'){ 'FILE-new-extension-list-three' }else{ 'FILE-new-extension-list' }) ($ok -and $ids -ge 1000 -and $s -notmatch '(?i)extensions was not updated') $t }
         else{ Result $(if($w -eq 'three'){ "FILE-$Name-updates-three" }else{ "FILE-$Name-updates" }) $ok $t }
