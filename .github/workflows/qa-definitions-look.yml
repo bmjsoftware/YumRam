@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ windows-11-arm, windows-2025 ]
+        os: [ windows-11-arm ]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Read, update both ways, read
         shell: powershell
@@ -40,11 +40,19 @@ jobs:
           $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
           $o1=@(& $mp -SignatureUpdate 2>&1 | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() }); $x1=$LASTEXITCODE
           Note ('way 1, the command-line tool: exit code {0}; it says: {1}' -f $x1,(($o1 | Select-Object -Last 6) -join ' / '))
-          State 'after way 1'
           $e2='no error'; try{ Update-MpSignature -ErrorAction Stop }catch{ $e2=$_.Exception.Message }
           Note ('way 2, the PowerShell command: '+$e2)
           State 'after way 2'
-          $o3=@(& $mp -SignatureUpdate -MMPC 2>&1 | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() }); $x3=$LASTEXITCODE
-          Note ('way 3, the tool asking Microsoft''s own server directly: exit code {0}; it says: {1}' -f $x3,(($o3 | Select-Object -Last 6) -join ' / '))
-          State 'after way 3'
+          # 26 Dec, second look: the answer was "another installation is already running" (0x80070652) while the machine was
+          # updating Defender itself. So: wait and ask again, once a minute, for up to 15 minutes.
+          $done=$false; $acc=@()
+          for($i=1; $i -le 15; $i++){
+              Start-Sleep -Seconds 60
+              $o=@(& $mp -SignatureUpdate 2>&1 | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() }); $x=$LASTEXITCODE
+              $s=Get-MpComputerStatus
+              $acc+=('minute {0}: exit code {1}; definitions {2}, age {3} days; platform {4}; last line: {5}' -f $i,$x,$s.AntivirusSignatureVersion,$s.AntivirusSignatureAge,$s.AMProductVersion,($o | Select-Object -Last 1))
+              if($x -eq 0 -and [int]$s.AntivirusSignatureAge -le 1){ $done=$true; break }
+          }
+          Note (($acc -join ' ~ ')+(' ~ definitions fresh within 15 minutes: {0}' -f $done))
+          State 'at the end'
           exit 0
