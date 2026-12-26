@@ -5,7 +5,7 @@
 # so that the file as it WILL be published can be given to installed versions before it is published. Everything is put back at the end.
 #   - the question "what is new" is turned down, as GitHub does after 60 questions an hour;
 #   - the file address gives the checksum file and the lists, first as published today (the control), then with the two new lines.
-param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][string]$Pr,[string]$Setup=$env:SETUP)
+param([Parameter(Mandatory=$true)][string]$Out,[Parameter(Mandatory=$true)][string]$Pr,[string]$App='',[string]$Setup=$env:SETUP)
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
@@ -46,10 +46,20 @@ $chg=[IO.File]::ReadAllBytes((Join-Path $new 'yumram-threat-db.sha256')); $chgT=
 $first=@($origT -split "`n")[0]; $fb=$enc.GetBytes($first+"`n"); $same=($chg.Length -ge $fb.Length); if($same){ for($i=0;$i -lt $fb.Length;$i++){ if($chg[$i] -ne $fb[$i]){ $same=$false; break } } }
 Result 'FILE-first-line' ($same -and $first -match '^[0-9a-f]{64}  yumram-threat-db\.zip$') ('the first line is the published one, byte for byte, with a line feed after it: {0}' -f $same)
 $want=@($first); foreach($n in 'yumram-extensions.txt','yumram-extension-reasons.txt'){ $f=Join-Path $srv $n; if(Test-Path -LiteralPath $f){ $want+=('{0}  {1}' -f (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant(),$n) } }
-Result 'FILE-shape' (($cl -join '|') -eq ($want -join '|') -and $want.Count -eq 3 -and $chgT -notmatch "`r" -and $chgT.EndsWith("`n") -and -not $chgT.EndsWith("`n`n")) ('three lines (the zip, the list, its reasons) with the checksums of the published lists, line feeds only, no empty line: {0} line(s), {1} bytes' -f $cl.Count,$chg.Length)
+Result 'FILE-shape' (($cl -join '|') -eq ($want -join '|') -and $chgT -notmatch "`r" -and $chgT.EndsWith("`n") -and -not $chgT.EndsWith("`n`n")) ('today: the zip''s line and one line for each list that is published today ({2} of 2), with the checksums of the published lists, line feeds only, no empty line: {0} line(s), {1} bytes' -f $cl.Count,$chg.Length,($want.Count-1))
 $o=Invoke-Native { powershell -NoProfile -ExecutionPolicy Bypass -File $tool -Dir $new }; $again=[IO.File]::ReadAllBytes((Join-Path $new 'yumram-threat-db.sha256'))
 Result 'FILE-twice' ($LASTEXITCODE -eq 0 -and [Convert]::ToBase64String($again) -eq [Convert]::ToBase64String($chg)) 'run a second time the script leaves the file exactly as it was'
 $mm=[regex]::Matches($chgT,'(?m)^([0-9a-fA-F]{64})\s+\*?yumram-threat-db\.zip\s*$'); Result 'FILE-old-expression' ($mm.Count -eq 1 -and $first.StartsWith($mm[0].Groups[1].Value)) ('the expression 5.29.0 to 5.29.2 use finds the zip''s line once: {0}' -f $mm.Count)
+
+# the state after the new version's build: the reasons file is published too (today it isn't), so the file has three lines
+$three=''; $rf=Join-Path $App 'Core\Rules\extension-reasons.txt'
+if($want.Count -lt 3 -and $App -and (Test-Path -LiteralPath $rf)){
+    $three=Join-Path $Out 'three'; Copy-Item -LiteralPath $srv -Destination $three -Recurse; Copy-Item -LiteralPath $rf -Destination (Join-Path $three 'yumram-extension-reasons.txt')
+    $o=Invoke-Native { powershell -NoProfile -ExecutionPolicy Bypass -File $tool -Dir $three }; $t3=$enc.GetString([IO.File]::ReadAllBytes((Join-Path $three 'yumram-threat-db.sha256'))); $l3=@($t3.TrimEnd("`n") -split "`n")
+    $w3=@($want)+('{0}  yumram-extension-reasons.txt' -f (Get-FileHash -LiteralPath $rf -Algorithm SHA256).Hash.ToLowerInvariant())
+    Result 'FILE-shape-three' ($LASTEXITCODE -eq 0 -and ($l3 -join '|') -eq ($w3 -join '|') -and $w3.Count -eq 3 -and $t3 -notmatch "`r" -and $t3.EndsWith("`n") -and -not $t3.EndsWith("`n`n")) ('with a reasons file beside the list (the one the new version carries, as a stand-in): three lines, the zip''s first and unchanged: {0} line(s)' -f $l3.Count)
+    $m3=[regex]::Matches($t3,'(?m)^([0-9a-fA-F]{64})\s+\*?yumram-threat-db\.zip\s*$'); Result 'FILE-old-expression-three' ($m3.Count -eq 1 -and $first.StartsWith($m3[0].Groups[1].Value)) ('the expression 5.29.0 to 5.29.2 use finds the zip''s line once in the three-line file: {0}' -f $m3.Count)
+}elseif($want.Count -eq 3){ Say 'the reasons file is published today, so "changed" already is the three-line file' }else{ Note 'no reasons file to stand in: the three-line file was not tried' }
 
 # the stand-in for the two addresses
 $ctl=Join-Path $Out 'ctl'; New-Item -ItemType Directory -Path $ctl -Force | Out-Null; $which=Join-Path $ctl 'which'; [IO.File]::WriteAllText($which,$srv); $slog=Join-Path $Out 'server-requests.txt'; [IO.File]::WriteAllText($slog,'')
@@ -68,19 +78,19 @@ $code=$code.Replace('WHICH',$which).Replace('SLOG',$slog)
 $hosts=Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'; $hosts0=[IO.File]::ReadAllBytes($hosts); $server=$null; $cert=$null
 function Test-Version([string]$Name,[string]$File,[bool]$IsNew){
     Stop-Yum; Install-Qa $File; Set-Config @{ClamAutoUpdate=$false}
-    foreach($w in 'published','changed'){
-        if($IsNew -and $w -eq 'published'){ continue }
+    foreach($w in 'published','changed','three'){
+        if(($IsNew -and $w -eq 'published') -or ($w -eq 'three' -and -not $three)){ continue }
         Stop-Yum; $db=Join-Path $dir 'threat-db'; if(Test-Path -LiteralPath $db){ Remove-Item -LiteralPath $db -Recurse -Force }
-        [IO.File]::WriteAllText($which,$(if($w -eq 'changed'){ $new }else{ $srv })); $m0=@([IO.File]::ReadAllLines($slog)).Count
+        [IO.File]::WriteAllText($which,$(switch($w){ 'changed' { $new } 'three' { $three } default { $srv } })); $m0=@([IO.File]::ReadAllLines($slog)).Count
         Start-Yum; $s=Update-List "u-$Name-$w"; Stop-Yum
         $req=@([IO.File]::ReadAllLines($slog) | Select-Object -Skip $m0); $api=@($req | Where-Object { $_ -match ' api\.github\.com\S* \S+ 403$' }).Count
-        $gs=@($req | Where-Object { $_ -match 'yumram-threat-db\.sha256 200$' }).Count; $gz=@($req | Where-Object { $_ -match 'yumram-threat-db\.zip 200$' }).Count; $ge=@($req | Where-Object { $_ -match 'yumram-extensions\.txt 200$' }).Count
+        $gs=@($req | Where-Object { $_ -match 'yumram-threat-db\.sha256 200$' }).Count; $gz=@($req | Where-Object { $_ -match 'yumram-threat-db\.zip 200$' }).Count; $ge=@($req | Where-Object { $_ -match 'yumram-extensions\.txt 200$' }).Count; $gr=@($req | Where-Object { $_ -match 'yumram-extension-reasons\.txt 200$' }).Count
         $rules=@(Get-ChildItem -LiteralPath $db -Recurse -File -ErrorAction SilentlyContinue).Count; $ids=Get-Ids (Join-Path $db 'extensions.txt')
         $ok=($s -match '\d+ rule files' -and $s -notmatch '(?i)not updated' -and $api -ge 1 -and $gs -ge 1 -and $gz -ge 1 -and $rules -ge 50)
-        $t=('YUMRAM {0}, the question turned down ({1} times), the checksum file {2}: read {3}, zip fetched {4}, list fetched {5}; files in its database folder {6}, extension IDs {7}; the page says "{8}"' -f $Name,$api,$w,$gs,$gz,$ge,$rules,$ids,$s)
+        $t=('YUMRAM {0}, the question turned down ({1} times), the checksum file {2}: read {3}, zip fetched {4}, list fetched {5}, reasons fetched {9}; files in its database folder {6}, extension IDs {7}; the page says "{8}"' -f $Name,$api,$w,$gs,$gz,$ge,$rules,$ids,$s,$gr)
         if($w -eq 'published'){ Say ('CONTROL '+$t); if(-not $ok){ throw 'the control with the file as published today did not update, so this machine shows nothing' } }
-        elseif($IsNew){ Result 'FILE-new-extension-list' ($ok -and $ids -ge 1000 -and $s -notmatch '(?i)extensions was not updated') $t }
-        else{ Result "FILE-$Name-updates" $ok $t }
+        elseif($IsNew){ Result $(if($w -eq 'three'){ 'FILE-new-extension-list-three' }else{ 'FILE-new-extension-list' }) ($ok -and $ids -ge 1000 -and $s -notmatch '(?i)extensions was not updated') $t }
+        else{ Result $(if($w -eq 'three'){ "FILE-$Name-updates-three" }else{ "FILE-$Name-updates" }) $ok $t }
     }
 }
 try{

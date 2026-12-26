@@ -51,7 +51,7 @@ jobs:
         run: |
           $q="$env:RUNNER_TEMP/qa"; $h=(Get-FileHash -LiteralPath $env:SETUP -Algorithm SHA256).Hash
           switch('${{ matrix.run }}'){
-            'Sum' { powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/ChecksumFile.ps1 -Out $q -Pr "$env:GITHUB_WORKSPACE\pr" }
+            'Sum' { powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/ChecksumFile.ps1 -Out $q -Pr "$env:GITHUB_WORKSPACE\pr" -App "$env:GITHUB_WORKSPACE\app293" }
             'Security' { powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/SecurityPage5293.ps1 -Out $q -Part Truth -Setup $env:SETUP -SetupSha $h -Version 5.29.3 }
             'Open' { powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/AutoUpdateOpen5293.ps1 -Out $q -Setup $env:SETUP -SetupSha $h -Version 5.29.3 }
           }
