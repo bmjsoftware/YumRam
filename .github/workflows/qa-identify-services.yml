@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 2c1a63c4e6691934400d3693b233a1989cf64418
+          ref: b65ae3d3b87840c2aab17d7d7a1413e7a98a5c34
           path: app293
       - name: Which services, both versions
         shell: powershell
