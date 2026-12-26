@@ -1,0 +1,53 @@
+# YUMRAM QA (26 Dec 2026, CEO D-168): can Smart App Control be switched ON on GitHub's Windows 11 machine?
+# Only Microsoft's documented value and its documented reload command are used. NO file of YUMRAM and no checkout:
+# nothing of ours is on this machine. It only turns a protection of Windows up, on a machine that is thrown away.
+# GitHub's machines only, read-only rights, no repository secrets, nothing stored but the log.
+name: qa-app-control-state
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/three-goes' ]
+permissions:
+  contents: read
+jobs:
+  state:
+    name: app control state (win11)
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - name: Read, set "evaluation", read, set "on", read
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Continue'
+          if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC.' }
+          $key='HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy'; $name='VerifiedAndReputablePolicyState'
+          function Note([string]$t){ Write-Host ('::notice title=QA app control::{0}' -f ($t -replace '%','pct' -replace "[\r\n]+",' ~ ')) }
+          function Read-State([string]$When){
+              $v='(no value)'; try{ $v=[string](Get-ItemProperty -LiteralPath $key -Name $name -ErrorAction Stop).$name }catch{}
+              $w='(Windows Security gives no such line)'
+              try{ $s=Get-MpComputerStatus -ErrorAction Stop; if($s.PSObject.Properties['SmartAppControlState']){ $w=[string]$s.SmartAppControlState } }catch{ $w=('not readable: '+$_.Exception.Message) }
+              $pol='(policy list not readable)'
+              try{
+                  $j=(& "$env:WINDIR\System32\CiTool.exe" -lp -json 2>$null | Out-String | ConvertFrom-Json)
+                  $all=@($j.Policies); $hit=@($all | Where-Object { [string]$_.FriendlyName -match 'Smart|Verified|Reputable' } | ForEach-Object { '{0} (enforced {1}, authorized {2})' -f $_.FriendlyName,$_.IsEnforced,$_.IsAuthorized })
+                  $pol=('{0} policies; matching: {1}' -f $all.Count,$(if($hit.Count){ $hit -join ' | ' }else{ 'none' }))
+              }catch{ $pol=('policy list not readable: '+$_.Exception.Message) }
+              Note ('{0}: value {1}; Windows Security says "{2}"; {3}' -f $When,$v,$w,$pol)
+          }
+          function Set-State([int]$Value){
+              $r='written'
+              try{ Set-ItemProperty -LiteralPath $key -Name $name -Type DWord -Value $Value -ErrorAction Stop }catch{ $r=('NOT written: '+$_.Exception.Message) }
+              $o=''; try{ $o=((& "$env:WINDIR\System32\CiTool.exe" -r 2>&1 | ForEach-Object { [string]$_ } | Select-Object -Last 2) -join ' / ') }catch{ $o=('reload failed: '+$_.Exception.Message) }
+              Note ('set to {0}: {1}; reload says: {2}' -f $Value,$r,$o)
+              Start-Sleep -Seconds 15
+          }
+          $os='?'; try{ $o=Get-CimInstance Win32_OperatingSystem; $os=('{0}, build {1}, {2}' -f $o.Caption,$o.BuildNumber,$o.OSArchitecture) }catch{}
+          Note ('machine: '+$os)
+          Read-State 'at the start'
+          Set-State 2
+          Read-State 'after "evaluation" (2)'
+          Set-State 1
+          Read-State 'after "on" (1)'
+          Start-Sleep -Seconds 60
+          Read-State 'one minute later'
+          exit 0

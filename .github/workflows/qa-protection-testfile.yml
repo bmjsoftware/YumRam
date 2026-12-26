@@ -1,0 +1,38 @@
+# YUMRAM QA (26 Dec 2026, CEO D-168, line 111): machines WITHOUT any YUMRAM file. Protection turned up as in the
+# real-time test; on six of them the harmless anti-virus test file is saved every 30 seconds, four only wait.
+# Question: does the machine stay? GitHub's machines only, read-only rights, no repository secrets, nothing stored.
+name: qa-protection-testfile
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/three-goes' ]
+permissions:
+  contents: read
+jobs:
+  look:
+    name: ${{ matrix.mode }} ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 2022 a, os: windows-2022, mode: testfile }
+          - { name: 2022 b, os: windows-2022, mode: testfile }
+          - { name: 2022 c, os: windows-2022, mode: testfile }
+          - { name: 2025 a, os: windows-2025, mode: testfile }
+          - { name: 2025 b, os: windows-2025, mode: testfile }
+          - { name: 2025 c, os: windows-2025, mode: testfile }
+          - { name: 2022 d, os: windows-2022, mode: control }
+          - { name: 2022 e, os: windows-2022, mode: control }
+          - { name: 2025 d, os: windows-2025, mode: control }
+          - { name: 2025 e, os: windows-2025, mode: control }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Protection up, then twelve minutes
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Minutes 12 -Label "${{ matrix.name }}"
+          exit $LASTEXITCODE

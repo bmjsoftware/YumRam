@@ -1,0 +1,46 @@
+# YUMRAM QA (26 Dec 2026, CEO D-168): the real-time protection test on GitHub's Windows 11 machine, which comes with
+# real-time protection on. Ordinary account first, then administrator, ten minutes each, the newest test build only.
+# GitHub's machines only, read-only rights, no repository secrets, nothing stored but the log (no setup, no files).
+# Protection only goes up; no exclusion; samples are never sent (read back by the test before anything of ours runs).
+name: qa-realtime-win11
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/three-goes' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: b65ae3d3b87840c2aab17d7d7a1413e7a98a5c34
+jobs:
+  realtime:
+    name: win11 ${{ matrix.account }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        account: [ Standard, Admin ]
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: The machine before
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeFacts.ps1 -When before -Label "${{ matrix.account }}"
+      - name: Real-time protection on; install and run the test build for ten minutes
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File app\Tests\Ci\RealtimeRun5293.ps1 -Repo "$env:GITHUB_WORKSPACE\app" -Out "$env:RUNNER_TEMP\rt" -Minutes 10 -Account ${{ matrix.account }} -Only RT2
+          exit $LASTEXITCODE
+      - name: The machine after and the result lines
+        if: always()
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeFacts.ps1 -When after -Out "$env:RUNNER_TEMP\rt" -Label "${{ matrix.account }}"
