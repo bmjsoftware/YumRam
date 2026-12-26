@@ -1,6 +1,6 @@
-# YUMRAM QA (26 Dec 2026, CEO D-168, line 111), second go for Server 2025 only: machines WITHOUT any YUMRAM file.
+# YUMRAM QA (26 Dec 2026, CEO D-168, line 111), third go for Server 2025 only: machines WITHOUT any YUMRAM file.
 # The first go (run 52001454256) never ended its one step on five of five Server 2025 machines. Here the same work is
-# cut into short steps, each with its own time limit, so a step that hangs names itself.
+# run for the first go's 12 minutes: two machines in short steps, two in the first go's one-step form.
 # GitHub's machines only, read-only rights, no repository secrets, nothing stored.
 name: qa-protection-testfile
 on:
@@ -11,37 +11,48 @@ permissions:
   contents: read
 jobs:
   look:
-    name: ${{ matrix.mode }} ${{ matrix.name }}
+    name: ${{ matrix.mode }} ${{ matrix.name }} ${{ matrix.way }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: 2025 a, os: windows-2025, mode: testfile }
-          - { name: 2025 b, os: windows-2025, mode: testfile }
-          - { name: 2025 c, os: windows-2025, mode: control }
+          - { name: 2025 a, os: windows-2025, mode: testfile, way: steps }
+          - { name: 2025 b, os: windows-2025, mode: control, way: steps }
+          - { name: 2025 c, os: windows-2025, mode: testfile, way: one }
+          - { name: 2025 d, os: windows-2025, mode: control, way: one }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: 1 never send read back, exclusions removed
+        if: matrix.way == 'steps'
         timeout-minutes: 4
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Label "${{ matrix.name }}" -Stage exclusions
       - name: 2 protection settings turned up
+        if: matrix.way == 'steps'
         timeout-minutes: 4
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Label "${{ matrix.name }}" -Stage turnup
       - name: 3 definitions update
+        if: matrix.way == 'steps'
         timeout-minutes: 8
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Label "${{ matrix.name }}" -Stage update
       - name: 4 protection read as up
+        if: matrix.way == 'steps'
         timeout-minutes: 4
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Label "${{ matrix.name }}" -Stage ready
-      - name: 5 six minutes
-        timeout-minutes: 10
+      - name: 5 twelve minutes
+        if: matrix.way == 'steps'
+        timeout-minutes: 18
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Minutes 6 -Label "${{ matrix.name }}" -Stage loop
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Minutes 12 -Label "${{ matrix.name }}" -Stage loop
+      - name: all in one step, as in the first go
+        if: matrix.way == 'one'
+        timeout-minutes: 25
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\ProtectionTestFile.ps1 -Mode ${{ matrix.mode }} -Label "${{ matrix.name }}"
