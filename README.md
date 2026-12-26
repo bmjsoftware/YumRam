@@ -14,15 +14,13 @@
 
 **Known problems in YUMRAM 5.29.0:** please read [what you can do until the next version](https://github.com/bmjsoftware/YumRam/issues/158) before you use it.
 
-If YUMRAM helped you, a ⭐ [star on GitHub](https://github.com/bmjsoftware/YumRam) helps other people find it, and helps us get the installer code-signed.
+If YUMRAM helped you, a ⭐ [star on GitHub](https://github.com/bmjsoftware/YumRam) helps other people find it.
 
 </div>
 
 > [!IMPORTANT]
 > **Windows may say "Windows protected your PC" the first time you run the installer.**
-> Windows shows this for new programs that are not code-signed, and YUMRAM isn't signed yet. If you downloaded it from
-> this repository's Releases page, click **More info**, then **Run anyway**. You can check the download against
-> `SHA256SUMS.txt` on the release page, and all the code is here to read.
+> Windows shows this for programs it doesn't know yet, and a new file without a code signature is one of them. YUMRAM isn't code-signed yet. Before you run it, check that your download is the file we published: compare it with `SHA256SUMS.txt` on the release page ([how to check](https://bmjsoftware.github.io/yumram/#verify)). If it doesn't match, don't run it. If it matches and the window offers to run it anyway, that's your decision. If you're not sure, don't run it. All the code is here to read.
 >
 > **If Microsoft Defender names a threat, that is something else: don't override it.** Keep Defender on and tell us the name it
 > shows. Microsoft Defender has removed YUMRAM 5.29.2, and it has flagged 5.29.1. Microsoft's answer, which version to use and
@@ -85,8 +83,7 @@ YUMRAM is free, with no ads, no account and no tracking. If it helps you, a tip 
    to **Settings › Apps** (where you can uninstall it).
 3. Set your memory goal on the Overview and press **Turn on** under *Automatic care*.
 
-> The installer is not code-signed yet, so Windows SmartScreen may say *"Windows protected your PC"*.
-> Choose **More info › Run anyway**. Every release lists SHA-256 checksums in `SHA256SUMS.txt`.
+> The installer is not code-signed yet, so Windows SmartScreen may say *"Windows protected your PC"*. Check your download first: every release lists SHA-256 checksums in `SHA256SUMS.txt`. If it matches and the window offers to run it anyway, that's your decision.
 
 **Administrator rights** make the strongest reclaim possible (file cache, memory lists, memory
 combining). In **Settings › General › Administrator rights** choose *Ask each time*, *Start without
