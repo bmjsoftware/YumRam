@@ -1,0 +1,68 @@
+# YUMRAM QA (23 Dec 2026): group A lines whose fix nobody had seen on a screen yet: 2, 37, 87, 108.
+# The published 5.29.0 first as the control, then the new version over it. Every file and program is made up.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 3 machines.
+name: qa-checksum-file
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/checksum-file' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: ee9d64f8e826de59caa532d4a6e69b271a45d339
+  PR_COMMIT: 81a780962e970032b32688e0d2538025cab3b47f
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: checksum file 2025, run: Sum, os: windows-2025 }
+          - { name: checksum file 2022, run: Sum, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app293
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.PR_COMMIT }}
+          path: pr
+      - name: Build the setup from that commit
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File app293\Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
+          if($LASTEXITCODE){ throw 'the build failed' }
+          $v=([IO.File]::ReadAllText('app293\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
+          if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
+          "SETUP=$s" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
+      - name: The published versions and the new one read the checksum file with two more lines
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          $q="$env:RUNNER_TEMP/qa"; $h=(Get-FileHash -LiteralPath $env:SETUP -Algorithm SHA256).Hash
+          switch('${{ matrix.run }}'){
+            'Sum' { powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/ChecksumFile.ps1 -Out $q -Pr "$env:GITHUB_WORKSPACE\pr" }
+            'Security' { powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/SecurityPage5293.ps1 -Out $q -Part Truth -Setup $env:SETUP -SetupSha $h -Version 5.29.3 }
+            'Open' { powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/AutoUpdateOpen5293.ps1 -Out $q -Setup $env:SETUP -SetupSha $h -Version 5.29.3 }
+          }
+          exit $LASTEXITCODE
+      - name: Keep the pictures and text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksum-file-${{ matrix.run }}-${{ matrix.os }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/pictures/*.png
+            ${{ runner.temp }}/qa/*.txt
