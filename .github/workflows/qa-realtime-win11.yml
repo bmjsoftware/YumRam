@@ -6,7 +6,7 @@ name: qa-realtime-win11
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/three-goes' ]
+    branches: [ 'qa/realtime-win11' ]
 permissions:
   contents: read
 env:
@@ -22,6 +22,14 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 60
     steps:
+      # D-148: before any file of ours is on this machine (it comes with real-time protection on).
+      - name: Never send samples, read back
+        shell: powershell
+        run: |
+          try{ Set-MpPreference -SubmitSamplesConsent NeverSend -ErrorAction Stop }catch{}
+          $c=$null; try{ $c=(Get-MpPreference -ErrorAction Stop).SubmitSamplesConsent }catch{}
+          "sample sending reads $c (2 = never send)"
+          if("$c" -ne '2'){ Write-Host '::notice title=QA realtime::not checked: Windows did not take never send samples'; exit 1 }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -34,6 +42,20 @@ jobs:
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeFacts.ps1 -When before -Label "${{ matrix.account }}"
+      # 26 Dec, second go: this machine answers "another installation is already running" to a definitions update in its
+      # first minutes (it is updating Windows' protection itself; run 52002266138). So: ask once a minute until the
+      # definitions are of today. The test's own condition for the definitions is unchanged.
+      - name: Wait until the machine's definitions are fresh
+        shell: powershell
+        run: |
+          $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'; $ok=$false
+          for($i=0; $i -le 15; $i++){
+              if($i){ Start-Sleep -Seconds 60 }
+              $null=& $mp -SignatureUpdate 2>&1; $x=$LASTEXITCODE; $s=Get-MpComputerStatus
+              if($x -eq 0 -and [int]$s.AntivirusSignatureAge -le 1){ $ok=$true; break }
+          }
+          Write-Host ('::notice title=QA realtime ${{ matrix.account }} definitions::fresh {0} after {1} minute(s): {2}, age {3} days' -f $ok,$i,$s.AntivirusSignatureVersion,$s.AntivirusSignatureAge)
+          if(-not $ok){ exit 1 }
       - name: Real-time protection on; install and run the test build for ten minutes
         shell: powershell
         run: |
