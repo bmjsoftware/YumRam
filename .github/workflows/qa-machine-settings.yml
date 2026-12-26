@@ -1,0 +1,25 @@
+# QA: reads which protection settings a fresh GitHub machine has. Reading only.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the log. 3 machines.
+name: qa-machine-settings
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/machine-settings' ]
+permissions:
+  contents: read
+jobs:
+  read:
+    name: settings ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, windows-2025, windows-11-arm ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the settings
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/MachineSettings.ps1
