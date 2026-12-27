@@ -1,0 +1,61 @@
+# YUMRAM QA (27 Dec 2026, CEO D-190): lines 3 and 31 of group A, the start that went silent once in 620.
+# Many plain starts of the build with the start-step logging ("new") and of the published 5.29.0 ("old").
+# TRIAL FORM: two machines, six starts each, to see that the test reads both versions right. The full form follows.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test's text results.
+name: qa-start-hunt
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/start-hunt' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: 6459337cf92e0d7ee601545a3b840663e2f2e880
+jobs:
+  starts:
+    name: starts ${{ matrix.kind }} ${{ matrix.os }} ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        kind: [ new, old ]
+        os: [ windows-2025 ]
+        part: [ 1 ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.kind == 'new'
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app293
+      - name: Build the setup from the logging commit
+        if: matrix.kind == 'new'
+        timeout-minutes: 12
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File app293\Tools\Build-Release.ps1 -OutDir "$env:RUNNER_TEMP\build"
+          if($LASTEXITCODE){ throw 'the build failed' }
+          $v=([IO.File]::ReadAllText('app293\VERSION')).Trim(); $s=Join-Path $env:RUNNER_TEMP "build\YUMRAM-Setup-$v.exe"
+          if(-not (Test-Path -LiteralPath $s)){ throw 'no setup after the build' }
+          "SETUP=$s" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding ascii
+      - name: Plain starts, each looked at after 45 seconds
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartHunt.ps1 -Out "$env:RUNNER_TEMP/qa" -Kind '${{ matrix.kind }}' -Setup "$env:SETUP" -Label '${{ matrix.os }} ${{ matrix.part }}' -Starts 6 -FreshEvery 3 -Minutes 20
+          exit $LASTEXITCODE
+      - name: Keep the text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: starts-${{ matrix.kind }}-${{ matrix.os }}-${{ matrix.part }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/*.txt
