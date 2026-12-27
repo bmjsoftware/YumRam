@@ -1,3 +1,5 @@
+# 27 Dec 2026, CEO D-198 (line 111): the administrator job of 26 Dec (run 52003368099, which lost its machine) ten times,
+# unchanged in its steps; two machines at a time.
 # YUMRAM QA (26 Dec 2026, CEO D-168): the real-time protection test on GitHub's Windows 11 machine, which comes with
 # real-time protection on. Ordinary account first, then administrator, ten minutes each, the newest test build only.
 # GitHub's machines only, read-only rights, no repository secrets, nothing stored but the log (no setup, no files).
@@ -6,19 +8,20 @@ name: qa-realtime-win11
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/realtime-win11' ]
+    branches: [ 'qa/admin-111-form' ]
 permissions:
   contents: read
 env:
   APP_COMMIT: b65ae3d3b87840c2aab17d7d7a1413e7a98a5c34
 jobs:
   realtime:
-    name: win11 ${{ matrix.account }}
+    name: win11 ${{ matrix.account }} ${{ matrix.go }}
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
-        account: [ Standard, Admin ]
+        account: [ Admin ]
+        go: [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 ]
     runs-on: windows-11-arm
     timeout-minutes: 60
     steps:
