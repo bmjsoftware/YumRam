@@ -951,47 +951,48 @@ function Invoke-YumWindowTick {
     # WindowTickUtc / WindowTickBusy tell the rest of YUMRAM that the timer is alive (Test-YumWindowTimerStopped).
     param($Timer)
     $script:Yum['WindowTickUtc']=[datetime]::UtcNow; $script:Yum['WindowTickBusy']=$true; $script:Yum['WindowTicks']=[long]$script:Yum['WindowTicks']+1
+    Write-YumStartStep -Who window -Step ('timer turn {0}' -f $script:Yum['WindowTicks']) -Quiet:([long]$script:Yum['WindowTicks'] -gt 1)
     $y=$script:Yum; $y['WindowStep']='start'   # for the log, when the window stands still (Write-YumWindowStandstill)
     try{
         try{$want=if($script:Yum.Window.IsVisible){[TimeSpan]::FromSeconds([double]$script:Yum.Config.UIRefreshIntervalSeconds)}else{[TimeSpan]::FromSeconds(1)};if($Timer.Interval -ne $want){$Timer.Interval=$want}}catch{ Write-YumWindowStepError $_ }
         try{ $sig=$script:Yum['ShowSignal']; if($null -ne $sig -and $sig.WaitOne(0)){ Show-YumMainWindow } }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumUiFromSnapshot'; try{ Update-YumUiFromSnapshot }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumCpuBalanceUi'; try{ Update-YumCpuBalanceUi }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumUpdateUi'; try{ Update-YumUpdateUi }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumNoticesUi'; try{ Update-YumNoticesUi }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumSideScanUi'; try{ Update-YumSideScanUi }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumDiskAutoCleanIfDue'; try{ Invoke-YumDiskAutoCleanIfDue }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumOpenWifiWatch'; try{ Invoke-YumOpenWifiWatch }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumVpnConfigWatch'; try{ Invoke-YumVpnConfigWatch }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumGuardNotify'; try{ Invoke-YumGuardNotify }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumHealthLink'; try{ Update-YumHealthLink }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumHealthReminder'; try{ Invoke-YumHealthReminder }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumUpdatesBackground'; try{ Invoke-YumUpdatesBackground }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumStartupWatch'; try{ Invoke-YumStartupWatch }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumScanRequests'; try{ Invoke-YumScanRequests }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumCliRequests'; try{ Invoke-YumCliRequests }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumShredRequests'; try{ Invoke-YumShredRequests }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumPlayRequests'; try{ Invoke-YumPlayRequests }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumPendingPlay'; try{ Update-YumPendingPlay }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumDiagBanner'; try{ Update-YumDiagBanner }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumWarpHealthWatch'; try{ Invoke-YumWarpHealthWatch }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumVpnLivenessWatch'; try{ Invoke-YumVpnLivenessWatch }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumOldClamAvCleanup'; try{ Invoke-YumOldClamAvCleanup }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumRansomGuardWatch'; try{ Invoke-YumRansomGuardWatch }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumSecurityLiveTick'; try{ Invoke-YumSecurityLiveTick }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumClamBackground'; try{ Invoke-YumClamBackground }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumGameWatch'; try{ Update-YumGameWatch }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumVramWatch'; try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumVramWatch } }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumAutoUpdate'; try{ Update-YumAutoUpdate }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumOwnExeWatch'; try{ Invoke-YumOwnExeWatch }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumUnfinishedUpdateWatch'; try{ Invoke-YumUnfinishedUpdateWatch }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumIntelligenceDbPreload'; try{ Start-YumIntelligenceDbPreload }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumGameStandbyGuard'; try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumGameStandbyGuard } }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumProcessMetaWarmup'; try{ Start-YumProcessMetaWarmup }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumCleanupResultUI'; try{ Update-YumCleanupResultUI }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumReclaimVerification'; try{ [void](Update-YumReclaimVerification) }catch{ Write-YumWindowStepError $_ }
-        $y['WindowStep']='YumReclaimResultUI'; try{ Update-YumReclaimResultUI }catch{ Write-YumWindowStepError $_ }
-    }finally{ $script:Yum['WindowTickUtc']=[datetime]::UtcNow; $script:Yum['WindowTickBusy']=$false }
+        $y['WindowStep']='YumUiFromSnapshot'; Write-YumStartStep -Who window -Step 'YumUiFromSnapshot' -Quiet; try{ Update-YumUiFromSnapshot }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumCpuBalanceUi'; Write-YumStartStep -Who window -Step 'YumCpuBalanceUi' -Quiet; try{ Update-YumCpuBalanceUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumUpdateUi'; Write-YumStartStep -Who window -Step 'YumUpdateUi' -Quiet; try{ Update-YumUpdateUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumNoticesUi'; Write-YumStartStep -Who window -Step 'YumNoticesUi' -Quiet; try{ Update-YumNoticesUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumSideScanUi'; Write-YumStartStep -Who window -Step 'YumSideScanUi' -Quiet; try{ Update-YumSideScanUi }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumDiskAutoCleanIfDue'; Write-YumStartStep -Who window -Step 'YumDiskAutoCleanIfDue' -Quiet; try{ Invoke-YumDiskAutoCleanIfDue }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumOpenWifiWatch'; Write-YumStartStep -Who window -Step 'YumOpenWifiWatch' -Quiet; try{ Invoke-YumOpenWifiWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumVpnConfigWatch'; Write-YumStartStep -Who window -Step 'YumVpnConfigWatch' -Quiet; try{ Invoke-YumVpnConfigWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumGuardNotify'; Write-YumStartStep -Who window -Step 'YumGuardNotify' -Quiet; try{ Invoke-YumGuardNotify }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumHealthLink'; Write-YumStartStep -Who window -Step 'YumHealthLink' -Quiet; try{ Update-YumHealthLink }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumHealthReminder'; Write-YumStartStep -Who window -Step 'YumHealthReminder' -Quiet; try{ Invoke-YumHealthReminder }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumUpdatesBackground'; Write-YumStartStep -Who window -Step 'YumUpdatesBackground' -Quiet; try{ Invoke-YumUpdatesBackground }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumStartupWatch'; Write-YumStartStep -Who window -Step 'YumStartupWatch' -Quiet; try{ Invoke-YumStartupWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumScanRequests'; Write-YumStartStep -Who window -Step 'YumScanRequests' -Quiet; try{ Invoke-YumScanRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumCliRequests'; Write-YumStartStep -Who window -Step 'YumCliRequests' -Quiet; try{ Invoke-YumCliRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumShredRequests'; Write-YumStartStep -Who window -Step 'YumShredRequests' -Quiet; try{ Invoke-YumShredRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumPlayRequests'; Write-YumStartStep -Who window -Step 'YumPlayRequests' -Quiet; try{ Invoke-YumPlayRequests }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumPendingPlay'; Write-YumStartStep -Who window -Step 'YumPendingPlay' -Quiet; try{ Update-YumPendingPlay }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumDiagBanner'; Write-YumStartStep -Who window -Step 'YumDiagBanner' -Quiet; try{ Update-YumDiagBanner }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumWarpHealthWatch'; Write-YumStartStep -Who window -Step 'YumWarpHealthWatch' -Quiet; try{ Invoke-YumWarpHealthWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumVpnLivenessWatch'; Write-YumStartStep -Who window -Step 'YumVpnLivenessWatch' -Quiet; try{ Invoke-YumVpnLivenessWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumOldClamAvCleanup'; Write-YumStartStep -Who window -Step 'YumOldClamAvCleanup' -Quiet; try{ Invoke-YumOldClamAvCleanup }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumRansomGuardWatch'; Write-YumStartStep -Who window -Step 'YumRansomGuardWatch' -Quiet; try{ Invoke-YumRansomGuardWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumSecurityLiveTick'; Write-YumStartStep -Who window -Step 'YumSecurityLiveTick' -Quiet; try{ Invoke-YumSecurityLiveTick }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumClamBackground'; Write-YumStartStep -Who window -Step 'YumClamBackground' -Quiet; try{ Invoke-YumClamBackground }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumGameWatch'; Write-YumStartStep -Who window -Step 'YumGameWatch' -Quiet; try{ Update-YumGameWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumVramWatch'; Write-YumStartStep -Who window -Step 'YumVramWatch' -Quiet; try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumVramWatch } }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumAutoUpdate'; Write-YumStartStep -Who window -Step 'YumAutoUpdate' -Quiet; try{ Update-YumAutoUpdate }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumOwnExeWatch'; Write-YumStartStep -Who window -Step 'YumOwnExeWatch' -Quiet; try{ Invoke-YumOwnExeWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumUnfinishedUpdateWatch'; Write-YumStartStep -Who window -Step 'YumUnfinishedUpdateWatch' -Quiet; try{ Invoke-YumUnfinishedUpdateWatch }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumIntelligenceDbPreload'; Write-YumStartStep -Who window -Step 'YumIntelligenceDbPreload' -Quiet; try{ Start-YumIntelligenceDbPreload }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumGameStandbyGuard'; Write-YumStartStep -Who window -Step 'YumGameStandbyGuard' -Quiet; try{ if([bool]$script:Yum.MonitoringActive){ Invoke-YumGameStandbyGuard } }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumProcessMetaWarmup'; Write-YumStartStep -Who window -Step 'YumProcessMetaWarmup' -Quiet; try{ Start-YumProcessMetaWarmup }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumCleanupResultUI'; Write-YumStartStep -Who window -Step 'YumCleanupResultUI' -Quiet; try{ Update-YumCleanupResultUI }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumReclaimVerification'; Write-YumStartStep -Who window -Step 'YumReclaimVerification' -Quiet; try{ [void](Update-YumReclaimVerification) }catch{ Write-YumWindowStepError $_ }
+        $y['WindowStep']='YumReclaimResultUI'; Write-YumStartStep -Who window -Step 'YumReclaimResultUI' -Quiet; try{ Update-YumReclaimResultUI }catch{ Write-YumWindowStepError $_ }
+    }finally{ $script:Yum['WindowTickUtc']=[datetime]::UtcNow; $script:Yum['WindowTickBusy']=$false; Write-YumStartStep -Who window -Step 'timer turn' -When after -Quiet }
 }
 function Set-YumToolTipLimit {
     # 5.29.3 (Q-021): why the window's timers could stand still. Current .NET versions show a tooltip for up to
@@ -1124,12 +1125,19 @@ function Start-YumApplicationUi {
     # 5.15.3: after an automatic update YUMRAM comes back the way it was - hidden in the tray (or the mini bar) if it was hidden.
     try{ if([bool]$script:Yum.Config['StartHiddenOnce']){ Update-YumConfigValue -Name StartHiddenOnce -Value $false; if(Test-YumMiniBarPreferred){ Show-YumMiniBar } elseif($null -ne $script:Yum.TrayIcon){ $script:Yum.TrayHintShown=$true; Hide-YumToTray } } }catch{}
     try{ $script:Yum.Window.Add_PreviewMouseDown({ $script:Yum['LastUserInput']=Get-Date }); $script:Yum.Window.Add_PreviewKeyDown({ $script:Yum['LastUserInput']=Get-Date }) }catch{}
+    Write-YumStartStep -Who window -Step 'hotkey'   # 5.29.3 (D-190): logging only
     try{ Register-YumGlobalHotkey }catch{}
+    Write-YumStartStep -Who window -Step 'freed figures'   # 5.29.3 (D-190): logging only
     try{ Update-YumFreedStatsUi }catch{}
     # 5.10: once-a-day GitHub release check in the background (Settings > General to turn off).
+    Write-YumStartStep -Who window -Step 'update check start'   # 5.29.3 (D-190): logging only
     try{ Start-YumUpdateCheck }catch{ Write-YumLogException -Context 'Update check start failed' -Exception $_.Exception }
+    Write-YumStartStep -Who window -Step 'wipe check'   # 5.29.3 (D-190): logging only
     try{ $wl=Clear-YumFreeSpaceWipeAtStart; if($wl){ $wt=('A free-space wipe on {0}: was cut off. YUMRAM freed the space it had filled; run it again if you still want it.' -f $wl); Write-YumLog $wt; Show-YumToast -Text $wt -Kind 'Warn' -Seconds 8 } }catch{ Write-YumLogException -Context 'Wipe leftover' -Exception $_.Exception }   # 5.29.3 (Q-080)
+    Write-YumStartStep -Who window -Step 'shared results start'   # 5.29.3 (D-190): logging only
     try{ Start-YumCommunityFetch }catch{}   # 5.15: shared game results (weekly, public file, sends nothing about you)
+    try{ [void]$script:Yum.Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background,[Action]{ Write-YumStartStep -Who window -Step 'message loop first turn' -When after }) }catch{}
+    Write-YumStartStep -Who window -Step 'message loop'
     [System.Windows.Threading.Dispatcher]::PushFrame($script:Yum.MainFrame)   # returns when the window closes
 }
 function Update-YumReclaimButtons {

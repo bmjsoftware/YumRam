@@ -40,8 +40,10 @@ function Write-YumLog {
             New-Item -ItemType Directory -Path $folder -Force | Out-Null
         }
         $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $Message
+        Set-YumStartLogMark 'log wait'   # 5.29.3 (D-190): logging only - where this thread is with the log itself
         [System.Threading.Monitor]::Enter($script:Yum.LogLock)
         try {
+            Set-YumStartLogMark 'log write'
             # 5.15 review: the log had no size limit. Every 200 lines (per thread) check it; above 5 MB keep one
             # older copy (YUMRAM.old.log) and start a fresh file - at most ~10 MB on disk.
             $script:YumLogWrites = [int]$script:YumLogWrites + 1
@@ -49,7 +51,64 @@ function Write-YumLog {
                 try { $fi = New-Object IO.FileInfo $path; if ($fi.Exists -and $fi.Length -gt 5MB) { $old = [IO.Path]::ChangeExtension($path, '.old.log'); if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }; Move-Item -LiteralPath $path -Destination $old -Force } } catch { }
             }
             Add-Content -LiteralPath $path -Value $line -Encoding UTF8
-        } finally { [System.Threading.Monitor]::Exit($script:Yum.LogLock) }
+        } finally { [System.Threading.Monitor]::Exit($script:Yum.LogLock); Set-YumStartLogMark 'log done' }
+    } catch { }
+}
+
+function Set-YumStartLogMark {
+    # 5.29.3 (D-190): LOGGING ONLY. The second half of a thread's step file (Write-YumStartStep): is this thread waiting
+    # for the log, writing it, or done. Says nothing until that thread has named its first step, and nothing after the
+    # two minutes. Never waits for anything.
+    param([string]$Text)
+    try {
+        $who = $null; try { $who = $script:YumStartStepWho } catch { }
+        if (-not $who) { return }
+        $fs = $script:YumStartStepFiles[$who]
+        if ($fs -isnot [IO.Stream]) { return }
+        $bytes = [Text.Encoding]::ASCII.GetBytes(('{0} {1}' -f (Get-Date -Format 'HH:mm:ss.fff'), $Text).PadRight(32).Substring(0, 32))
+        $fs.Position = 96; $fs.Write($bytes, 0, $bytes.Length); $fs.Flush()
+    } catch { }
+}
+
+function Write-YumStartStep {
+    # 5.29.3 (open problems 3 and 31, D-190): LOGGING ONLY. For the first two minutes after YUMRAM started, the window
+    # and the background worker say which step they are at: (1) in a small file each of its own, one line that is
+    # written over every time and WITHOUT the log's lock, so a start that goes silent still says where it stood; the
+    # file stays open for those two minutes (others can read it), so nothing is opened and closed per step; (2) as a
+    # log line (not with -Quiet). A step's line means the step before it is over. The step names are fixed words from
+    # the code: no command line, no file, folder or account name ever goes in. The file's second half says where that
+    # thread is with the log itself (Set-YumStartLogMark), because every thread's log line goes through one lock.
+    param([Parameter(Mandatory)][ValidateSet('window','worker')][string]$Who,[Parameter(Mandatory)][string]$Step,[ValidateSet('before','after')][string]$When='before',[switch]$Quiet,[double]$Age=-1)
+    try {
+        if ($null -eq $script:Yum -or $null -eq $script:Yum.Config) { return }
+        if (-not [bool]$script:Yum.Config.Logging) { return }
+        $open = $null; try { $open = $script:YumStartStepFiles } catch { }
+        if ($null -eq $open) { $open = @{}; $script:YumStartStepFiles = $open }
+        if ($Age -lt 0) { $Age = ([datetime]::Now - [Diagnostics.Process]::GetCurrentProcess().StartTime).TotalSeconds }
+        if ($Age -gt 120 -or [bool]$script:Yum['StartStepsOver']) {
+            $script:Yum['StartStepsOver'] = $true
+            foreach ($k in @($open.Keys)) { try { if ($open[$k] -is [IO.Stream]) { $open[$k].Dispose() } } catch { }; $open.Remove($k) }
+            return
+        }
+        $clean = ($Step -replace '[^A-Za-z0-9 ]', '')
+        $script:YumStartStepWho = $Who   # this thread's own file, also for Set-YumStartLogMark
+        try {
+            if (-not $open.ContainsKey($Who)) {
+                $open[$Who] = $false   # tried once; stays $false when there is no log folder, a link is in the way, or the file can't be opened
+                $log = Get-YumLogPath
+                if (-not [string]::IsNullOrWhiteSpace($log)) {
+                    $file = Join-Path (Split-Path -Parent $log) ('start-step-{0}.txt' -f $Who)
+                    $link = $false; try { $link = (([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) -ne 0) } catch { }   # a link to another file is not ours
+                    if (-not $link) { $open[$Who] = New-Object IO.FileStream($file, [IO.FileMode]::Create, [IO.FileAccess]::Write, ([IO.FileShare]'ReadWrite, Delete')) }
+                }
+            }
+            $fs = $open[$Who]
+            if ($fs -is [IO.Stream]) {
+                $bytes = [Text.Encoding]::ASCII.GetBytes(('{0} {1} {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $When, $clean).PadRight(96).Substring(0, 96))
+                $fs.Position = 0; $fs.Write($bytes, 0, $bytes.Length); $fs.Flush()
+            }
+        } catch { }
+        if (-not $Quiet) { Write-YumLog ('Start step ({0}): {1} {2}.' -f $Who, $When, $clean) }
     } catch { }
 }
 
@@ -82,4 +141,4 @@ function Get-YumChangeFailedText {
     param($Exception)
     $m=''; try{ $m=[string]$Exception.Message }catch{}
     return ('{0}: {1}' -f $(if(Test-YumAccessDenied -Exception $Exception){'Windows refused the change'}else{'Could not change it'}),$m)
-}
+}

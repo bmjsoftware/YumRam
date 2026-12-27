@@ -456,7 +456,6 @@ Update-YumFreedStatsUi
 Update-YumNavSelection
 Update-YumSidebarStatus
 Update-YumSideScanUi
-Register-YumGlobalHotkey
 # UI\StartupPage.ps1
 Export-YumInventory
 Start-YumInventoryLoad

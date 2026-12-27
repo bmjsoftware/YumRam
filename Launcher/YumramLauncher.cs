@@ -1477,7 +1477,7 @@ static class YumramLauncher
         "ready-after-signin.json", "startup-impact.json", "delayed-start.json.tmp", "delayed-start.json.bak", "delayed-start-session.txt", "scan-clean.bin", "scan-clean.bin.tmp", "ransom-paused.txt", "ransom-paused.txt.tmp",
         "config.json", "state.json", "stats.json", "history.json", "cpu-balance.json", "reclaim-learning.json", "intelligence-db.json",
         "manual-organizations.json", "research-cache.json", "research-history.json", "research-status.json",
-        "research-live-results.json", "research-live-results.tmp", "YUMRAM.log", "YUMRAM.old.log", "Research-Diagnostics.log",
+        "research-live-results.json", "research-live-results.tmp", "YUMRAM.log", "YUMRAM.old.log", "start-step-window.txt", "start-step-worker.txt", "Research-Diagnostics.log",
         "YUMRAM-app-startup.log", "YUMRAM-app-startup-error.log", "YUMRAM-startup.log", "YUMRAM-launcher.log",
         "cpu-knowledge.json", "cpu-community.json", "windows-bloat-undo.json", "windows-bloat-history.json" };
 
