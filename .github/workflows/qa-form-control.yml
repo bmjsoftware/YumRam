@@ -1,0 +1,67 @@
+# YUMRAM QA (27 Dec 2026, line 111): the control for the one-step real-time test on GitHub's Windows 11 machine.
+# The same steps and protection settings as that test, in the same order, but no YUMRAM file is ever started:
+# "files" builds the test build first as the test does (its files lie on the disk), "nofiles" does not build.
+# Question: does the machine stay for twelve minutes when YUMRAM does not run at all?
+# GitHub's machines only, read-only rights, no repository secrets, nothing stored but the log.
+# Protection only goes up; samples are never sent (read back by the test before anything else).
+name: qa-form-control
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/admin-111-control' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: b65ae3d3b87840c2aab17d7d7a1413e7a98a5c34
+jobs:
+  control:
+    name: control ${{ matrix.mode }} ${{ matrix.go }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mode: [ nofiles, files ]
+        go: [ 1, 2, 3 ]
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - name: Never send samples, read back
+        shell: powershell
+        run: |
+          try{ Set-MpPreference -SubmitSamplesConsent NeverSend -ErrorAction Stop }catch{}
+          $c=$null; try{ $c=(Get-MpPreference -ErrorAction Stop).SubmitSamplesConsent }catch{}
+          "sample sending reads $c (2 = never send)"
+          if("$c" -ne '2'){ Write-Host '::notice title=QA form control::not checked: Windows did not take never send samples'; exit 1 }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: The machine before
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeFacts.ps1 -When before -Label "control-${{ matrix.mode }}"
+      - name: Wait until the machine's definitions are fresh
+        shell: powershell
+        run: |
+          $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'; $ok=$false
+          for($i=0; $i -le 15; $i++){
+              if($i){ Start-Sleep -Seconds 60 }
+              $null=& $mp -SignatureUpdate 2>&1; $x=$LASTEXITCODE; $s=Get-MpComputerStatus
+              if($x -eq 0 -and [int]$s.AntivirusSignatureAge -le 1){ $ok=$true; break }
+          }
+          Write-Host ('::notice title=QA form control ${{ matrix.mode }} definitions::fresh {0} after {1} minute(s): {2}, age {3} days' -f $ok,$i,$s.AntivirusSignatureVersion,$s.AntivirusSignatureAge)
+          if(-not $ok){ exit 1 }
+      - name: Protection up, the test file, then twelve minutes without YUMRAM
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\FormControl.ps1 -App "$env:GITHUB_WORKSPACE\app" -Out "$env:RUNNER_TEMP\rt" -Mode ${{ matrix.mode }} -Minutes 12 -Label "${{ matrix.go }}"
+          exit $LASTEXITCODE
+      - name: The machine after
+        if: always()
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeFacts.ps1 -When after -Out "$env:RUNNER_TEMP\rt" -Label "control-${{ matrix.mode }}"
