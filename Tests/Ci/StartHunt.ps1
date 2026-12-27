@@ -14,7 +14,8 @@ param(
     [string]$Label='',
     [int]$Starts=150,
     [int]$FreshEvery=25,
-    [int]$Minutes=165
+    [int]$Minutes=165,
+    [int]$ControlStart=0   # the test of this test: YUMRAM is ended by force 8 s into that start, so its marks MUST be missing
 )
 $ErrorActionPreference='Stop'; Set-StrictMode -Version 2
 if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC (it installs, starts and ends YUMRAM).' }
@@ -93,7 +94,7 @@ for($i=1;$i -le $Starts;$i++){
         if($i -eq 1 -or ($FreshEvery -gt 0 -and (($i-1) % $FreshEvery) -eq 0)){ if(Install-Fresh){ $fresh=$true; $cFresh++ } else { Say ('S{0}: the folder could not be emptied, so this is not a first start' -f $i) } }
         $cTried++; $t0=Get-Date
         Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
-        Start-Sleep 45
+        if($ControlStart -eq $i){ Start-Sleep 8; foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; Say ('S{0}: CONTROL: YUMRAM was ended by force 8 s into this start, on purpose' -f $i); Start-Sleep 37 } else { Start-Sleep 45 }
         $log=@(Get-LogSince $logf $t0); $m=Get-Marks $log; $ok=Test-Marks $m; $slow=$false
         if(-not $ok){ Start-Sleep 25; $log=@(Get-LogSince $logf $t0); $m=Get-Marks $log; $ok=Test-Marks $m; $slow=$ok }
         $procs=@(Get-YumProcs $dir); $pids=@($procs | ForEach-Object { [int]$_.ProcessId })
@@ -134,5 +135,6 @@ for($i=1;$i -le $Starts;$i++){
 }
 $count=('starts {0}, first starts in an empty folder {1}; clean {2} (slow among them {3}); SUSPECT {4}; closed by itself when asked {5}, ended by force {6}; test errors {7}; {8:N0} minutes; {9}; {10} build {11}' -f $cTried,$cFresh,$cClean,$cSlow,$cSuspect,$cClosed,$cForced,$cErr,$all.Elapsed.TotalMinutes,$v,$os.Caption,$os.BuildNumber)
 Say ('COUNT: '+$count); Note 'count' $count
+if($ControlStart -gt 0){ if($cSuspect -eq 1 -and $cErr -eq 0){ Say 'CONTROL PASS: the one start ended on purpose was counted as suspect, and no other.'; exit 0 }; Say ('CONTROL FAIL: {0} suspect start(s) counted, 1 expected' -f $cSuspect); exit 1 }
 if($cSuspect -gt 0 -or $cErr -gt 0){ exit 1 }
 exit 0
