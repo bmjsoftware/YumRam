@@ -1,0 +1,128 @@
+# YUMRAM QA (28 Dec 2026, CEO D-207, line 111): nine of GitHub's Windows 11 machines, which come with real-time protection on.
+# The one-step test lost its machine 11 times of 11 with YUMRAM as administrator; the same minutes cut into steps lost 0 of 3.
+# The one-step test does three things before YUMRAM is installed. Here each is done ALONE on three machines, then the
+# newest test build runs with administrator rights for ten minutes, every minute its own short step.
+# GitHub's machines only, read-only rights, no repository secrets, nothing stored but the log (no setup, no files).
+# Protection only goes up; no exclusion is added; samples are never sent (read back before anything of ours is there).
+name: qa-admin-111-one
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/admin-111-one' ]
+permissions:
+  contents: read
+env:
+  APP_COMMIT: b65ae3d3b87840c2aab17d7d7a1413e7a98a5c34
+jobs:
+  watch:
+    name: one ${{ matrix.setting }} ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { name: 1, setting: excl }
+          - { name: 2, setting: excl }
+          - { name: 3, setting: excl }
+          - { name: 1, setting: cloud }
+          - { name: 2, setting: cloud }
+          - { name: 3, setting: cloud }
+          - { name: 1, setting: file }
+          - { name: 2, setting: file }
+          - { name: 3, setting: file }
+    runs-on: windows-11-arm
+    timeout-minutes: 50
+    steps:
+      - name: Never send samples, read back
+        timeout-minutes: 3
+        shell: powershell
+        run: |
+          try{ Set-MpPreference -SubmitSamplesConsent NeverSend -ErrorAction Stop }catch{}
+          $c=$null; try{ $c=(Get-MpPreference -ErrorAction Stop).SubmitSamplesConsent }catch{}
+          "sample sending reads $c (2 = never send)"
+          if("$c" -ne '2'){ Write-Host '::notice title=QA 111::not checked: Windows did not take never send samples'; exit 1 }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.APP_COMMIT }}
+          path: app
+      - name: The machine before
+        timeout-minutes: 4
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\RealtimeFacts.ps1 -When before -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Wait until the machine's definitions are fresh
+        timeout-minutes: 20
+        shell: powershell
+        run: |
+          $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'; $ok=$false
+          for($i=0; $i -le 15; $i++){
+              if($i){ Start-Sleep -Seconds 60 }
+              $null=& $mp -SignatureUpdate 2>&1; $x=$LASTEXITCODE; $s=Get-MpComputerStatus
+              if($x -eq 0 -and [int]$s.AntivirusSignatureAge -le 1){ $ok=$true; break }
+          }
+          Write-Host ('::notice title=QA 111 ${{ matrix.setting }} ${{ matrix.name }} definitions::fresh {0} after {1} minute(s): {2}, age {3} days' -f $ok,$i,$s.AntivirusSignatureVersion,$s.AntivirusSignatureAge)
+          if(-not $ok){ exit 1 }
+      - name: Build the test build
+        timeout-minutes: 12
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage build -App "$env:GITHUB_WORKSPACE\app" -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: One setting only
+        timeout-minutes: 6
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage setting -Setting ${{ matrix.setting }} -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Install it
+        timeout-minutes: 5
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage install -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Start YUMRAM with administrator rights
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage start -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Minute 1
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 1 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Minute 2
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 2 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Minute 3
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 3 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Minute 4
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 4 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Minute 5
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 5 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Minute 6
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 6 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Minute 7
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 7 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Minute 8
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 8 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Minute 9
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 9 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Minute 10
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 10 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: End
+        if: always()
+        timeout-minutes: 4
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage end -Label "${{ matrix.setting }} ${{ matrix.name }}"

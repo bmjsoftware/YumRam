@@ -4,7 +4,10 @@
 # Here the same work is cut into short steps; every minute is its own step and sends one line out, so a lost machine
 # tells where it was. -Mode without: the same minutes with no YUMRAM file on the machine at all.
 # GitHub's machines only. Nothing is stored; no file goes anywhere; samples are never sent (read back in the workflow).
-param([ValidateSet('with','without')][string]$Mode='with',[ValidateSet('build','install','start','mark','minute','end')][string]$Stage='minute',[int]$N=0,[string]$Label='',[string]$App='')
+# 28 Dec 2026 (CEO D-207): -Stage setting does ONE of the three things the one-step test does before YUMRAM is installed
+# (excl = the machine's exclusions removed; cloud = cloud and unwanted-program protection on; file = the harmless
+# anti-virus test file), so that three machines each show whether that one thing alone is enough to lose the machine.
+param([ValidateSet('with','without')][string]$Mode='with',[ValidateSet('build','setting','install','start','mark','minute','end')][string]$Stage='minute',[int]$N=0,[string]$Label='',[string]$App='',[ValidateSet('none','excl','cloud','file')][string]$Setting='none')
 $ErrorActionPreference='Stop'
 if(-not $env:GITHUB_ACTIONS){ throw 'GitHub machines only: this never runs on a person''s PC.' }
 $W=Join-Path $env:RUNNER_TEMP 'aw'; if(-not (Test-Path -LiteralPath $W)){ New-Item -ItemType Directory -Path $W | Out-Null }
@@ -35,8 +38,38 @@ switch($Stage){
     Note ('build exit {0} after {1:N0} s; version {2}; setup there {3}; {4}' -f $x,$sw.Elapsed.TotalSeconds,$v,(Test-Path -LiteralPath $setup),(Facts))
     if($x -or -not (Test-Path -LiteralPath $setup)){ $o | Select-Object -Last 8 | ForEach-Object { Write-Host $_ }; exit 1 }
 }
+'setting'{
+    [IO.File]::WriteAllText($FirstFile,(Get-Date).ToString('o')); $t0=Get-Date
+    function Get-Ex($p){ return @(@($p.ExclusionPath)+@($p.ExclusionExtension)+@($p.ExclusionProcess) | Where-Object { $_ }).Count }
+    $p0=Get-MpPreference; $what='nothing changed'
+    if($Setting -eq 'excl'){
+        foreach($x in @($p0.ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }
+        foreach($x in @($p0.ExclusionExtension)){ if($x){ Remove-MpPreference -ExclusionExtension $x } }
+        foreach($x in @($p0.ExclusionProcess)){ if($x){ Remove-MpPreference -ExclusionProcess $x } }
+        $what='the machine''s exclusions removed, nothing else'
+    } elseif($Setting -eq 'cloud'){
+        Set-MpPreference -DisableBlockAtFirstSeen $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -PUAProtection Enabled
+        $what='cloud protection and unwanted-program protection switched on, nothing else'
+    } elseif($Setting -eq 'file'){
+        $ctl=Join-Path $W 'control'; if(-not (Test-Path -LiteralPath $ctl)){ New-Item -ItemType Directory -Path $ctl | Out-Null }
+        [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+        $ef=Join-Path $ctl 'eicar.com'; $how=''
+        try{ $wr=Invoke-WebRequest -Uri 'https://secure.eicar.org/eicar.com' -OutFile $ef -UseBasicParsing -PassThru -TimeoutSec 30; $how=('downloaded (HTTP {0})' -f [int]$wr.StatusCode) }catch{ $how=('download failed ({0})' -f $_.Exception.Message) }
+        $sw=[Diagnostics.Stopwatch]::StartNew(); $hit=0; $ev=0; $read=$false
+        while($sw.Elapsed.TotalSeconds -lt 120 -and -not ($hit -or $ev)){
+            Start-Sleep 2
+            $hit=@(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -ge $t0.AddSeconds(-2) -and (($_.Resources -join ';') -match 'eicar') }).Count
+            $ev=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';Id=1116,1117;StartTime=$t0.AddSeconds(-2)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match '(?i)eicar' }).Count
+            if(-not $read -and $sw.Elapsed.TotalSeconds -ge 20 -and -not ($hit -or $ev)){ $read=$true; try{ [void][IO.File]::ReadAllBytes($ef) }catch{} }
+        }
+        $what=('the harmless anti-virus test file only: {0}; caught by real-time protection {1} after {2:N0} s' -f $how,[bool]($hit -or $ev),$sw.Elapsed.TotalSeconds)
+    }
+    $p=Get-MpPreference
+    Note ('ONE SETTING ({0}): {1}. Before: exclusions {2}, cloud setting {3}, unwanted-program protection {4}. Now: exclusions {5}, cloud setting {6}, unwanted-program protection {7}, sample sending {8} (2 = never send). {9}' -f $Setting,$what,(Get-Ex $p0),$p0.MAPSReporting,$p0.PUAProtection,(Get-Ex $p),$p.MAPSReporting,$p.PUAProtection,$p.SubmitSamplesConsent,(Facts))
+    if("$($p.SubmitSamplesConsent)" -ne '2'){ Note 'sample sending no longer reads 2: stopping'; exit 1 }
+}
 'install'{
-    [IO.File]::WriteAllText($T0File,(Get-Date).ToString('o')); [IO.File]::WriteAllText($FirstFile,(Get-Date).ToString('o'))
+    [IO.File]::WriteAllText($T0File,(Get-Date).ToString('o')); if(-not (Test-Path -LiteralPath $FirstFile)){ [IO.File]::WriteAllText($FirstFile,(Get-Date).ToString('o')) }
     $setup=@(Get-ChildItem -LiteralPath $Bld -Filter 'YUMRAM-Setup-*.exe')[0].FullName
     $p=Start-Process -FilePath $setup -ArgumentList @('/S',"/D=$Dir",'/NoLaunch') -WorkingDirectory $Bld -PassThru; try{ [void]$p.Handle }catch{}
     $done=$p.WaitForExit(180000); $code=$(if($done){ $p.ExitCode }else{ 'none (3 minutes)' }); if(-not $done){ try{ Stop-Process -Id $p.Id -Force }catch{} }
