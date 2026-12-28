@@ -70,10 +70,10 @@ try{
     $did='no button'; $at=$false; foreach($i in (Get-Items $w)){ if($i.Kind -eq 'Group' -and $i.Name -eq $row.Name){ $at=$true }; if($at -and $i.Kind -eq 'Button' -and $i.Name -eq 'Show more settings'){ $did=('"Show more settings": '+[string](Press $i.El)); break } }
     Say ('the row "{0}" ({1}): {2}' -f $row.Name,$row.Kind,$did); Start-Sleep 4
     $w=Get-SettingsWindow 5; Tell 'A3 the row opened' (Get-Names $w)
-    $more=(Get-Items $w) | Where-Object { $_.Name -match '(?i)additional properties' -and $_.Kind -ne 'Text' } | Select-Object -First 1
+    $more=(Get-Items $w) | Where-Object { $_.Name -match '(?i)additional properties' -and $_.Kind -eq 'Button' } | Select-Object -First 1
     if(-not $more){ throw 'no entry with "additional properties"' }
-    Say ('opening "{0}": {1}' -f $more.Name,(Press $more.El)); Start-Sleep 6
-    $w=Get-SettingsWindow 5; Tell 'A4 the connection page' (Get-Names $w)
+    Say ('opening "{0}": {1}' -f $more.Name,(Press $more.El)); Start-Sleep 8
+    $w=Get-SettingsWindow 5; $script:Seen=@('Minimize Settings','Maximize Settings','Close Settings','Settings','Back'); Tell 'A4 the connection page' (Get-Names $w)
     $d=Open-Dialog; if(-not $d){ throw 'no Edit button next to "DNS server assignment"' }
     if(-not (Choose $d 'Automatic*')){ throw 'Automatic could not be chosen' }
     if(-not (Save-It)){ throw 'Save could not be pressed' }
