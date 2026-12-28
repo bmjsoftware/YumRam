@@ -1,0 +1,49 @@
+# YUMRAM QA (28 Dec 2026, CEO D-224 and D-225): the words of the Security page SEEN IN THE REAL WINDOW of a test machine,
+# before a public text quotes them. The published versions only (fetched inside the run, checked against the release's
+# own SHA-256); nothing is built. The test reads the page's headline and status line through Windows' accessibility
+# interface (what a screen reader is given), with each text's place on the screen.
+#   seen : three starts of 5.29.2 on Server 2022, Server 2025 and Windows 11: the line of a GOOD start, also when the page
+#          was opened in the first seconds and left open.
+#   THIS FORM (second look, 28 Dec): only "seen". In the start where the page is opened early, the page's own button that
+#   runs its checks again is pressed at the end and the text is read once more. The many-starts part runs on qa/guard-line-seen.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test's text results.
+name: qa-guard-line-again
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/guard-line-again' ]
+permissions:
+  contents: read
+jobs:
+  seen:
+    name: seen ${{ matrix.slot }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { slot: w22-5292, os: windows-2022, tag: v5.29.2 }
+          - { slot: w25-5292, os: windows-2025, tag: v5.29.2 }
+          - { slot: w11-5292, os: windows-11-arm, tag: v5.29.2 }
+          - { slot: w22-5290, os: windows-2022, tag: v5.29.0 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Three starts of the published version, the Security page read
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartHunt.ps1 -Out "$env:RUNNER_TEMP/qa" -Kind old -Label '${{ matrix.slot }}' -Tag ${{ matrix.tag }} -Starts 3 -FreshEvery 0 -Minutes 25 -PageLookFirst 3 -PageEarly 2
+          exit $LASTEXITCODE
+      - name: Keep the text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seen-${{ matrix.slot }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/*.txt

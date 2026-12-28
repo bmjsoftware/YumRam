@@ -90,7 +90,7 @@ function Read-Line([int]$i,[int[]]$Pids,[string]$When){
             $off='?'; try{ $off=[string]$e.Current.IsOffscreen }catch{}
             $txt=Wide ([string]$e.Current.Name)
             Say ('S{0}: PAGE {1}: {2}: "{3}"; {4}; off screen: {5}' -f $i,$When,$id,$txt,(Get-Rect $e),$off)
-            if($id -ne 'SumFix' -and $script:PageNotes -lt 9){ $script:PageNotes++; Note ("page S$i") ('{0}: {1}: "{2}"; {3}; off screen: {4}' -f $When,$id,$txt,(Get-Rect $e),$off) }
+            if($id -eq 'ClamStatus' -and $script:PageNotes -lt 14){ $script:PageNotes++; Note ("page S$i") ('{0}: {1}: "{2}"; {3}; off screen: {4}' -f $When,$id,$txt,(Get-Rect $e),$off) }
         }
         $seen=@{}
         foreach($e in $win.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
@@ -156,7 +156,7 @@ for($i=1;$i -le $Starts;$i++){
         $procs=@(Get-YumProcs $dir); $pids=@($procs | ForEach-Object { [int]$_.ProcessId })
         $still=@($log | Where-Object { $_ -match 'Window: no answer|Window timer: STOPPED|Restarting YUMRAM' }).Count
         if($ok -and $still -eq 0 -and $pids.Count -gt 0){
-            if($PageEarly -eq $i){ Read-Line $i $pids 'opened 9 s after the start, page left open, read after the marks'; Start-Sleep 60; Read-Line $i $pids 'opened 9 s after the start, page left open one more minute'; $bw=Get-YumWin $pids; if($null -ne $bw){ Say ('S{0}: PAGE early: Overview button {1}' -f $i,(Press-Id $bw 'NavOverview')); Start-Sleep 3; Say ('S{0}: PAGE early: Security button again {1}' -f $i,(Press-Id $bw 'Security')); Start-Sleep 6; Read-Line $i $pids 'opened 9 s after the start, after leaving the page and coming back' } }
+            if($PageEarly -eq $i){ Read-Line $i $pids 'opened 9 s after the start, page left open, read after the marks'; Start-Sleep 60; Read-Line $i $pids 'opened 9 s after the start, page left open one more minute'; $bw=Get-YumWin $pids; if($null -ne $bw){ Say ('S{0}: PAGE early: Overview button {1}' -f $i,(Press-Id $bw 'NavOverview')); Start-Sleep 3; Say ('S{0}: PAGE early: Security button again {1}' -f $i,(Press-Id $bw 'Security')); Start-Sleep 6; Read-Line $i $pids 'opened 9 s after the start, after leaving the page and coming back'; $rb=Find-Id $bw 'Reload'; if($null -ne $rb){ $rn='?'; try{ $rn=([string]$rb.Current.Name).Trim() }catch{}; Say ('S{0}: PAGE early: the button named Reload on the page reads "{1}"; {2}' -f $i,$rn,(Get-Rect $rb)); Note ("page S$i") ('the button reads "{0}"; {1}' -f $rn,(Get-Rect $rb)) }; Say ('S{0}: PAGE early: that button {1}' -f $i,(Press-Id $bw 'Reload')); Start-Sleep 3; Read-Line $i $pids 'opened 9 s after the start, 3 s after pressing that button'; Start-Sleep 12; Read-Line $i $pids 'opened 9 s after the start, 15 s after pressing that button' } }
             elseif($i -le $PageLookFirst){ Look-Page $i $pids 'good start' }
             if($slow){ $cSlow++; Say ('S{0}: SLOW: the marks were there after 70 s, not after 45 s{1}' -f $i,$(if($fresh){' (first start)'}else{''})) }
             $cClean++
