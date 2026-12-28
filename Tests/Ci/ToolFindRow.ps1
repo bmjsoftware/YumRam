@@ -5,7 +5,7 @@
 # kept in memory only, never printed) and removed at its end.
 #   T0  the account has no administrator rights
 #   T1  the published program takes the database with its own update function and checks
-#   T2  a Quick scan: is a copy of this machine's own nssm.exe a find? is a harmless text file that one rule names a find?
+#   T2  a Quick scan: is a copy of this machine's own nssm.exe a find? is a harmless file that one rule of both databases looks for a find?
 #   T3  "Move to quarantine" for the copy; T4 where the way back is shown; T5 "Put it back": the same file is there again
 # The harmless files are made here only. Defender stays on, no exclusion, samples are never sent (read back first).
 # LIMITS, said in the result: a test machine, not a home PC; a fresh account. GitHub's machines only.
@@ -193,11 +193,11 @@ try{
     # ---- the files: a copy of this machine's own tool and a harmless text file, in the account's Downloads
     $dl=Join-Path $up 'Downloads'; if(-not (Test-Path -LiteralPath $dl)){ New-Item -ItemType Directory -Path $dl -Force | Out-Null }
     $src=@(Get-ChildItem -Path 'C:\ProgramData\chocolatey\lib' -Recurse -Filter 'nssm.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1)
-    $copy=Join-Path $dl 'qa-tool-copy.exe'; $note1=Join-Path $dl 'qa-note.txt'; $note2=Join-Path $dl 'qa-note.bin'; $sha0=''
+    $copy=Join-Path $dl 'qa-tool-copy.exe'; $note1=Join-Path $dl 'qa-note.exe'; $sha0=''
     if($src.Count){ Copy-Item -LiteralPath $src[0].FullName -Destination $copy; $sha0=Get-Sha $copy }
-    $plain='QA note, a harmless text. himawariA himawariB HimawariDemo '
-    [IO.File]::WriteAllText($note1,$plain,[Text.Encoding]::ASCII); [IO.File]::WriteAllText($note2,($plain*60),[Text.Encoding]::ASCII)
-    Say ('Files in the account''s Downloads: the tool''s copy: {0} (signature here: {1}); the two harmless files: {2}, {3}' -f [bool]$sha0,$(if($sha0){[string](Get-AuthenticodeSignature -LiteralPath $copy).Status}else{'no file'}),(Test-Path -LiteralPath $note1),(Test-Path -LiteralPath $note2))
+    # Not a program: two letters and four harmless phrases that one rule of both databases looks for. (A text file would not do: the scan leaves out rule finds in text and data files.)
+    $ms=New-Object IO.MemoryStream; foreach($part in [Text.Encoding]::ASCII.GetBytes("MZ QA note, not a program. "),[Text.Encoding]::Unicode.GetBytes(" nirsoft.net  Another logged-in user  Choose config file to save  AdvancedRun  "),(New-Object byte[] 8192)){ $ms.Write($part,0,$part.Length) }; [IO.File]::WriteAllBytes($note1,$ms.ToArray()); $ms.Dispose()
+    Say ('Files in the account''s Downloads: the tool''s copy: {0} (signature here: {1}); the harmless file: {2}' -f [bool]$sha0,$(if($sha0){[string](Get-AuthenticodeSignature -LiteralPath $copy).Status}else{'no file'}),(Test-Path -LiteralPath $note1))
     if(-not $sha0){ throw 'this machine has no nssm.exe to copy' }
     Start-Sleep 45
     $p1=Press-Id $win 'Security'; Start-Sleep 6; [void](Press-Id (Get-MainWin $pids) 'Reload'); Start-Sleep 8
@@ -218,8 +218,8 @@ try{
     $cards=@(Get-Cards $win); Say-Cards 'AFTER SCAN' $cards
     $finds=@($cards | Where-Object { $_.Name -match '^(YUMRAM found: |Suspicious file: )' })
     $toolCopy=@($finds | Where-Object { $_.Name -match 'qa-tool-copy' }); $toolAny=@($finds | Where-Object { ($_.Name+' '+$_.Text) -match '(?i)nssm' }); $notes=@($finds | Where-Object { $_.Name -match 'qa-note' })
-    Say ('Defender names since the start: {0}; the harmless files are still there: {1}, {2}' -f $(if(@(Defender-Names).Count){ (@(Defender-Names) -join '; ') }else{ 'none' }),(Test-Path -LiteralPath $note1),(Test-Path -LiteralPath $note2))
-    $facts=('finds {0}; the tool''s copy is one: {1}; any find that names the tool: {2}; the harmless files: {3} ({4})' -f $finds.Count,[bool]$toolCopy.Count,$toolAny.Count,$notes.Count,((@($notes | ForEach-Object { $_.Name }) -join ', ')))
+    Say ('Defender names since the start: {0}; the harmless file is still there: {1}' -f $(if(@(Defender-Names).Count){ (@(Defender-Names) -join '; ') }else{ 'none' }),(Test-Path -LiteralPath $note1))
+    $facts=('finds {0}; the tool''s copy is one: {1}; any find that names the tool: {2}; the harmless file: {3} ({4})' -f $finds.Count,[bool]$toolCopy.Count,$toolAny.Count,$notes.Count,((@($notes | ForEach-Object { $_.Name }) -join ', ')))
     if(-not $back){ Row 'T2' $false ('the scan did not end as expected; '+$facts) }
     elseif($notes.Count -eq 0){ Skip 'T2' ('the harmless file was not a find, so this row can''t tell a missing rule from a scan that reads nothing; '+$facts) }
     elseif($ListArm -eq 'public'){ Row 'T2' ($toolCopy.Count -gt 0) ('with the database people have: '+$facts) }
@@ -227,7 +227,7 @@ try{
 
     # ---- T3 to T5: the button, and the way back (for the copy; in the 'new' arm for the harmless file)
     $target=$copy; $sha=$sha0; $card=@($toolCopy | Select-Object -First 1)
-    if(-not $card.Count){ $card=@($notes | Select-Object -First 1); if($card.Count){ $target=$(if($card[0].Name -match 'qa-note\.bin'){ $note2 }else{ $note1 }); $sha=Get-Sha $target } }
+    if(-not $card.Count){ $card=@($notes | Select-Object -First 1); if($card.Count){ $target=$note1; $sha=Get-Sha $target } }
     if(-not $card.Count){ Skip 'T3' 'no find of ours to press the button for'; Skip 'T4' 'as T3'; Skip 'T5' 'as T3' }
     else{
         $leaf=[IO.Path]::GetFileName($target)
