@@ -1,3 +1,5 @@
+# 28 Dec 2026 (line 111, guard-off form): the three machines of the form below once more, with YUMRAM's ransomware guard
+# switched off in its own settings file before the first start. If these machines stay, the guard is in the cause.
 # 28 Dec 2026 (line 111): the form "exclusions removed only" again on three machines, with short looks during the first two
 # minutes that print numbers only: lines of YUMRAM's own log about its guard, and how many programs are paused on the machine.
 # YUMRAM QA (28 Dec 2026, CEO D-207, line 111): nine of GitHub's Windows 11 machines, which come with real-time protection on.
@@ -6,18 +8,19 @@
 # newest test build runs with administrator rights for ten minutes, every minute its own short step.
 # GitHub's machines only, read-only rights, no repository secrets, nothing stored but the log (no setup, no files).
 # Protection only goes up; no exclusion is added; samples are never sent (read back before anything of ours is there).
-name: qa-admin-111-guard
+name: qa-admin-111-noguard
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/admin-111-guard' ]
+    branches: [ 'qa/admin-111-noguard' ]
 permissions:
   contents: read
 env:
   APP_COMMIT: b65ae3d3b87840c2aab17d7d7a1413e7a98a5c34
+  QA_GUARD: 'off'
 jobs:
   watch:
-    name: guard ${{ matrix.setting }} ${{ matrix.name }}
+    name: guard off ${{ matrix.setting }} ${{ matrix.name }}
     strategy:
       fail-fast: false
       max-parallel: 3

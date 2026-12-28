@@ -87,7 +87,11 @@ switch($Stage){
     $exe=Join-Path $Dir 'YUMRAM.exe'
     Note ('setup exit {0}; {1}' -f $code,(Facts))
     if(-not $done -or $code -ne 0 -or -not (Test-Path -LiteralPath $exe)){ exit 1 }
-    [IO.File]::WriteAllText((Join-Path $Dir 'config.json'),'{"ElevationMode":"Never","UpdateCheckEnabled":false}')
+    # 28 Dec (line 111, guard-off form): with QA_GUARD=off the ransomware guard is switched off in YUMRAM's own settings file
+    # before the first start (the same value the Security page's tick box writes), nothing else differs.
+    $cfg='{"ElevationMode":"Never","UpdateCheckEnabled":false}'; if($env:QA_GUARD -eq 'off'){ $cfg='{"ElevationMode":"Never","UpdateCheckEnabled":false,"RansomGuard":false}' }
+    [IO.File]::WriteAllText((Join-Path $Dir 'config.json'),$cfg)
+    Note ('settings file before the first start: ransomware guard {0}' -f $(if($env:QA_GUARD -eq 'off'){ 'SWITCHED OFF' }else{ 'left at its default (on)' }))
 }
 'start'{
     $id=[Security.Principal.WindowsIdentity]::GetCurrent(); $adm=(New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
