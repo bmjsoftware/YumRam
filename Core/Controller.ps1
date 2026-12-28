@@ -27,18 +27,21 @@ $script:YumControllerWorkerScript = {
     $script:Yum = $Shared
     try { Write-YumLog 'Controller worker started.' } catch {}
     $handles=[System.Threading.WaitHandle[]]@($StopEvent.WaitHandle,$script:Yum.ControllerWakeEvent)
-    $warmed=$false
+    $warmed=$false; $turn=0; $quiet=$false
     while($true){
         # Wake every second, or immediately when the UI queues a request.
         if([System.Threading.WaitHandle]::WaitAny($handles,1000) -eq 0){break}
+        $turn++; $quiet=($turn -gt 1); Write-YumStartStep -Who worker -Step ('turn {0}' -f $turn) -Quiet:$quiet   # TEST BUILD (D-207): logging only
         # 5.3.1: warm the executable-identity cache once (Authenticode checks cost ~4-7 s cold) so the
         # first Free RAM / automatic pass does not pay for it. Skipped if a request is already waiting.
         if(-not $warmed -and $null -eq $script:Yum.ReclaimRequest){
             $warmed=$true
+            Write-YumStartStep -Who worker -Step 'program list' -Quiet:$quiet
             try{ [void](Get-YumFastReclaimCandidates -TopN 16) }catch{}
         }
         try {
             # Manual Free RAM / Deep Reclaim requests run here, off the UI thread (5.3.1).
+            Write-YumStartStep -Who worker -Step 'reclaim request' -Quiet:$quiet
             $reclaimMode=$null
             [System.Threading.Monitor]::Enter($script:Yum.RequestLock)
             try{$reclaimMode=$script:Yum.ReclaimRequest;$script:Yum.ReclaimRequest=$null;if($null -ne $reclaimMode){$script:Yum.ReclaimTaken=$true}}finally{[System.Threading.Monitor]::Exit($script:Yum.RequestLock)}
@@ -47,19 +50,25 @@ $script:YumControllerWorkerScript = {
                 catch{ try{Write-YumLogException -Context 'Queued RAM reclaim failed' -Exception $_.Exception}catch{} }
                 finally{ $script:Yum.ReclaimTaken=$false; $script:Yum.ReclaimResultVersion++ }
             }
+            Write-YumStartStep -Who worker -Step 'game state' -Quiet:$quiet
             if([bool]$script:Yum.MonitoringActive){
                 $snap = Get-YumSnapshotCopy
                 if($null -ne $snap){ Update-YumGameState -Snapshot $snap }
             }
             # 5.28.4 (GitHub #27): Gaming power mode - a picked power plan while a game runs, the old one back after.
+            Write-YumStartStep -Who worker -Step 'game power' -Quiet:$quiet
             try{ Invoke-YumGamePowerTick }catch{ try{Write-YumLogException -Context 'Gaming power mode tick failed' -Exception $_.Exception}catch{} }
             # 5.28.4 (GitHub #13): per-game CPU profiles (processors / priority), restored when the program closes.
+            Write-YumStartStep -Who worker -Step 'game processor profile' -Quiet:$quiet
             try{ Invoke-YumGameCpuProfileTick }catch{ try{Write-YumLogException -Context 'Per-game CPU profile tick failed' -Exception $_.Exception}catch{} }
+            Write-YumStartStep -Who worker -Step 'background care' -Quiet:$quiet
             Invoke-YumBackgroundController
             # 5.27.5: YUMRAM Guard checks programs as they start (every 3 s, quiet during games).
+            Write-YumStartStep -Who worker -Step 'guard' -Quiet:$quiet
             try{ Invoke-YumGuardTick }catch{ try{Write-YumLogException -Context 'Guard tick failed' -Exception $_.Exception}catch{} }
             # 5.3.2: refresh the "reachable Available RAM" estimate: once at start, every 30 s while
             # monitoring, and right after a manual reclaim. ~0.5 s CPU (identities are cached).
+            Write-YumStartStep -Who worker -Step 'memory estimate' -Quiet:$quiet
             $estimateAge=([datetime]::UtcNow-[datetime]$script:Yum.ReachableEstimateUtc).TotalSeconds
             # 5.8.1: ~0.5 s CPU per estimate; every 30 s only while the Overview is on screen, else every 120 s.
             $estimateEvery=30;try{if($null -ne $script:Yum.TelemetryCache -and $script:Yum.TelemetryCache.ContainsKey('UiWantsGpu') -and -not [bool]$script:Yum.TelemetryCache['UiWantsGpu']){$estimateEvery=120}}catch{}
@@ -68,6 +77,7 @@ $script:YumControllerWorkerScript = {
                 $script:Yum.ReachableEstimateUtc=[datetime]::UtcNow
                 try{ $script:Yum.ReachableEstimate=Get-YumReachableEstimate }catch{ try{Write-YumLogException -Context 'Reachable estimate failed' -Exception $_.Exception}catch{} }
             }
+            Write-YumStartStep -Who worker -Step ('turn {0}' -f $turn) -When after -Quiet:$quiet
             $script:Yum.ControllerHeartbeatUtc = [datetime]::UtcNow
         } catch {
             try { Write-YumLogException -Context 'Controller worker tick failed' -Exception $_.Exception } catch {}
