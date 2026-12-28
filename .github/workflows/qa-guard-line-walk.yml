@@ -4,19 +4,20 @@
 # interface (what a screen reader is given), with each text's place on the screen.
 #   seen : three starts of 5.29.2 on Server 2022, Server 2025 and Windows 11: the line of a GOOD start, also when the page
 #          was opened in the first seconds and left open.
-#   THIS FORM (second look, 28 Dec): only "seen". In the start where the page is opened early, the page's own button that
-#   runs its checks again is pressed at the end and the text is read once more. The many-starts part runs on qa/guard-line-seen.
+#   THIS FORM (the walk, 28 Dec, CEO D-229): the public text is followed word for word, as a person would: three minutes after
+#   the start, the Security page, its button "Check again", the last words of the small text; the same with the page opened
+#   early; the text during an update of the threat list; "Exit YUMRAM" from the icon next to the clock.
 # GitHub's machines only, read-only rights, no repository secrets, nothing published but the test's text results.
-name: qa-guard-line-again
+name: qa-guard-line-walk
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/guard-line-again' ]
+    branches: [ 'qa/guard-line-walk' ]
 permissions:
   contents: read
 jobs:
   seen:
-    name: seen ${{ matrix.slot }}
+    name: walk ${{ matrix.slot }}
     strategy:
       fail-fast: false
       matrix:
@@ -26,17 +27,17 @@ jobs:
           - { slot: w11-5292, os: windows-11-arm, tag: v5.29.2 }
           - { slot: w22-5290, os: windows-2022, tag: v5.29.0 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Three starts of the published version, the Security page read
+      - name: The public text followed word for word in the published version
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
         run: |
-          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartHunt.ps1 -Out "$env:RUNNER_TEMP/qa" -Kind old -Label '${{ matrix.slot }}' -Tag ${{ matrix.tag }} -Starts 3 -FreshEvery 0 -Minutes 25 -PageLookFirst 3 -PageEarly 2
+          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartHunt.ps1 -Out "$env:RUNNER_TEMP/qa" -Kind old -Label '${{ matrix.slot }}' -Tag ${{ matrix.tag }} -Starts 1 -FreshEvery 0 -Walk
           exit $LASTEXITCODE
       - name: Keep the text results (30 days)
         if: always()
