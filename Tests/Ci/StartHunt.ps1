@@ -87,7 +87,7 @@ function Install-Fresh{
 }
 $logf=Join-Path $dir 'YUMRAM.log'
 
-$cTried=0; $cClean=0; $cSlow=0; $cSuspect=0; $cFresh=0; $cClosed=0; $cForced=0; $cErr=0; $noted=0; $all=[Diagnostics.Stopwatch]::StartNew()
+$tip=@{}; $cTried=0; $cClean=0; $cSlow=0; $cSuspect=0; $cFresh=0; $cClosed=0; $cForced=0; $cErr=0; $noted=0; $all=[Diagnostics.Stopwatch]::StartNew()
 for($i=1;$i -le $Starts;$i++){
     if($Minutes -gt 0 -and $all.Elapsed.TotalMinutes -ge $Minutes){ Say ('Time is up after {0:N0} minutes; {1} starts were asked for.' -f $all.Elapsed.TotalMinutes,$Starts); break }
     $fresh=$false
@@ -98,6 +98,7 @@ for($i=1;$i -le $Starts;$i++){
         if($ControlStart -eq $i){ Start-Sleep 8; foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; Say ('S{0}: CONTROL: YUMRAM was ended by force 8 s into this start, on purpose' -f $i); Start-Sleep 37 } else { Start-Sleep 45 }
         $log=@(Get-LogSince $logf $t0); $m=Get-Marks $log; $ok=Test-Marks $m; $slow=$false
         if(-not $ok){ Start-Sleep 25; $log=@(Get-LogSince $logf $t0); $m=Get-Marks $log; $ok=Test-Marks $m; $slow=$ok }
+        foreach($x in $log){ if($x -match 'Tooltip time before the limit: (-?\d+) ms'){ $tip[$Matches[1]]=1+[int]$tip[$Matches[1]] } }
         $procs=@(Get-YumProcs $dir); $pids=@($procs | ForEach-Object { [int]$_.ProcessId })
         $still=@($log | Where-Object { $_ -match 'Window: no answer|Window timer: STOPPED|Restarting YUMRAM' }).Count
         if($ok -and $still -eq 0 -and $pids.Count -gt 0){
@@ -134,6 +135,9 @@ for($i=1;$i -le $Starts;$i++){
         Start-Sleep 3
     }
 }
+$net='not read'; try{ $net=[string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction Stop).Release }catch{}
+$tipText=(@($tip.Keys | Sort-Object | ForEach-Object { '{0} ms x{1}' -f $_,$tip[$_] }) -join ', '); if(-not $tipText){ $tipText='no such line in the log' }
+Say ('TOOLTIP TIME before the limit, as YUMRAM logged it: {0}; .NET Framework release number {1}' -f $tipText,$net); Note 'tooltip time' ('{0}; .NET Framework release number {1}' -f $tipText,$net)
 $count=('starts {0}, first starts in an empty folder {1}; clean {2} (slow among them {3}); SUSPECT {4}; closed by itself when asked {5}, ended by force {6}; test errors {7}; {8:N0} minutes; {9}; {10} build {11}' -f $cTried,$cFresh,$cClean,$cSlow,$cSuspect,$cClosed,$cForced,$cErr,$all.Elapsed.TotalMinutes,$v,$os.Caption,$os.BuildNumber)
 Say ('COUNT: '+$count); Note 'count' $count
 if($ControlStart -gt 0){ if($cSuspect -eq 1 -and $cErr -eq 0){ Say 'CONTROL PASS: the one start ended on purpose was counted as suspect, and no other.'; exit 0 }; Say ('CONTROL FAIL: {0} suspect start(s) counted, 1 expected' -f $cSuspect); exit 1 }
