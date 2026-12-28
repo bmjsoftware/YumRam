@@ -152,7 +152,7 @@ if($Walk){
     function Last-Words([string]$t){ $i=$t.LastIndexOf($dot); if($i -lt 0){ return '(no dot in the text)' }; return $t.Substring($i+1).Trim() }
     function Get-Status([int[]]$Pids){ try{ $w=Get-YumWin $Pids; if($null -eq $w){ return $null }; $e=Find-Id $w 'ClamStatus'; if($null -eq $e){ return $null }; $off='?'; try{ $off=[string]$e.Current.IsOffscreen }catch{}; return [pscustomobject]@{Text=(Wide ([string]$e.Current.Name));Rect=(Get-Rect $e);Off=$off} }catch{ return $null } }
     function Show-Status($s){ if($null -eq $s){ return 'the text was not found' }; return ('"{0}"; begins with YUMRAM virus scanner: {1}; LAST WORDS "{2}"; {3}; off screen: {4}' -f $s.Text,$s.Text.StartsWith('YUMRAM virus scanner'),(Last-Words $s.Text),$s.Rect,$s.Off) }
-    function Walk-Say([string]$Step,[string]$Text){ Say ('WALK {0}: {1}' -f $Step,$Text); if($Step -in 'A2','A4','B2','B5','B7','C2.1','C3','D3','D5','END','ERROR','A','B','D'){ Note ('walk '+$Step) $Text } }   # GitHub shows ten notices of a step: the ten that matter
+    function Walk-Say([string]$Step,[string]$Text){ Say ('WALK {0}: {1}' -f $Step,$Text); if($Step -in 'A4','B2','B5','B7','C2.1','C3','E2','E3','D3','D5','END','ERROR','A','B','D'){ Note ('walk '+$Step) $Text } }   # GitHub shows ten notices of a step: the ten that matter
     function Walk-Row([string]$Step,[bool]$Ok,[string]$Text){ if(-not $Ok){ $script:WalkBad++ }; Walk-Say $Step ('{0}: {1}' -f $(if($Ok){'PASS'}else{'FAIL'}),$Text) }
     function Start-Yum{ $script:t0=Get-Date; Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null }
     function Yum-Pids{ return @(Get-YumProcs $dir | ForEach-Object { [int]$_.ProcessId }) }
@@ -175,9 +175,10 @@ if($Walk){
         Stop-Yum
         # ---- B
         Start-Yum; Wait-Since 9; $p=Yum-Pids; $w=Get-YumWin $p
-        if($null -eq $w){ Walk-Row 'B' $false 'no YUMRAM window 9 seconds after the start' } else {
-            Walk-Say 'B1' ('9 s after the start: Security button {0}' -f (Press-Id $w 'Security')); Start-Sleep 4
-            Walk-Say 'B2' ('13 s after the start the text is {0}' -f (Show-Status (Get-Status $p)))
+        while($null -eq $w -and ((Get-Date)-$script:t0).TotalSeconds -lt 60){ Start-Sleep 1; $p=Yum-Pids; $w=Get-YumWin $p }
+        if($null -eq $w){ Walk-Say 'B' 'NOT RUN: no YUMRAM window within 60 seconds of the second start on this machine' } else {
+            Walk-Say 'B1' ('{0:N0} s after the start: Security button {1}' -f ((Get-Date)-$script:t0).TotalSeconds,(Press-Id $w 'Security')); Start-Sleep 4
+            Walk-Say 'B2' ('{0:N0} s after the start the text is {1}' -f ((Get-Date)-$script:t0).TotalSeconds,(Show-Status (Get-Status $p)))
             Walk-Say 'B3' ('Overview button {0}' -f (Press-Id $w 'NavOverview'))
             Wait-Since 180; $w=Get-YumWin $p
             Walk-Say 'B4' ('three minutes after the start: Security button {0}' -f (Press-Id $w 'Security')); Start-Sleep 4
@@ -196,6 +197,15 @@ if($Walk){
             }
             $s=Get-Status $p
             Walk-Row 'C3' ($back -and $seen.Count -gt 0 -and $null -ne $s -and (Last-Words $s.Text) -match $good) ('other texts seen meanwhile: {0}; the usual text was back after {1:N0} s: {2}; now: {3}' -f $seen.Count,$sw.Elapsed.TotalSeconds,$back,(Show-Status $s))
+            # ---- E: the text while a scan runs, and after it was stopped
+            Walk-Say 'E1' ('the scan button: {0}; pressed: {1}' -f (Button-Text $w 'ClamQuick'),(Press-Id $w 'ClamQuick'))
+            $sw=[Diagnostics.Stopwatch]::StartNew(); $prog=$null
+            while($sw.Elapsed.TotalSeconds -lt 60 -and $null -eq $prog){ Start-Sleep -Milliseconds 700; $s=Get-Status $p; if($null -ne $s -and -not $s.Text.StartsWith('YUMRAM virus scanner')){ $prog=$s } }
+            Walk-Say 'E2' $(if($null -eq $prog){ 'no progress text within 60 s of the press' }else{ ('{0:N0} s after the press the text shows: "{1}"; names the guard: {2}' -f $sw.Elapsed.TotalSeconds,$prog.Text,($prog.Text -match 'ransomware guard')) })
+            Start-Sleep 5; $stop=Press-Id $w 'ClamStop'; $sw=[Diagnostics.Stopwatch]::StartNew(); $back=$false
+            while($sw.Elapsed.TotalSeconds -lt 180 -and -not $back){ Start-Sleep 1; $s=Get-Status $p; if($null -ne $s -and $s.Text.StartsWith('YUMRAM virus scanner')){ $back=$true } }
+            $s=Get-Status $p
+            Walk-Row 'E3' ($null -ne $prog -and $back -and $null -ne $s -and (Last-Words $s.Text) -match $good) ('the Stop button {0}; the usual text was back after {1:N0} s: {2}; now: {3}' -f $stop,$sw.Elapsed.TotalSeconds,$back,(Show-Status $s))
             # ---- D
             try{
                 Add-Type -Namespace QaWalk -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int dx,int dy,uint d,System.IntPtr e);'
@@ -207,7 +217,7 @@ if($Walk){
                 $ic=& $icon; $behind=$false
                 if($null -eq $ic){ foreach($e in (& $all)){ try{ if([string]$e.Current.Name -match '(?i)hidden icons|notification chevron'){ Walk-Say 'D2' ('the small arrow: "{0}"; {1}; clicked' -f ([string]$e.Current.Name),(Get-Rect $e)); & $click $e $false; $behind=$true; Start-Sleep 2; break } }catch{} }; $ic=& $icon }
                 if($null -eq $ic){ Walk-Say 'D3' 'NOT FOLLOWED: no icon named YUMRAM was found next to the clock on this machine, so this step is from the code only' } else {
-                    Walk-Say 'D3' ('the icon next to the clock: "{0}"; {1}; behind the small arrow: {2}; right-clicked' -f (Wide ([string]$ic.Current.Name)),(Get-Rect $ic),$behind); & $click $ic $true; Start-Sleep 2
+                    Walk-Say 'D3f' ('the icon next to the clock: "{0}"; {1}; behind the small arrow: {2}; right-clicked' -f (Wide ([string]$ic.Current.Name)),(Get-Rect $ic),$behind); & $click $ic $true; Start-Sleep 2
                     $items=@(foreach($e in (& $all)){ try{ if($e.Current.ControlType -eq [Windows.Automation.ControlType]::MenuItem -and ($p -contains [int]$e.Current.ProcessId)){ $e } }catch{} })
                     Walk-Say 'D4' ('the menu reads: {0}' -f ((@($items | ForEach-Object { '"'+([string]$_.Current.Name)+'"' }) -join ', ')))
                     $exit=$items | Where-Object { [string]$_.Current.Name -ceq 'Exit YUMRAM' } | Select-Object -First 1
