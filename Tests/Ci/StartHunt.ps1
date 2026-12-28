@@ -15,7 +15,9 @@ param(
     [int]$Starts=150,
     [int]$FreshEvery=25,
     [int]$Minutes=165,
-    [int]$ControlStart=0   # the test of this test: YUMRAM is ended by force 8 s into that start, so its marks MUST be missing
+    [int]$ControlStart=0,   # the test of this test: YUMRAM is ended by force 8 s into that start, so its marks MUST be missing
+    [int]$PageLookFirst=0,  # 28 Dec: on the first N starts the Security page is opened after the marks and its words are read
+    [int]$PageEarly=0       # 28 Dec: in that start the Security page is opened 9 s after the start and read again later
 )
 $ErrorActionPreference='Stop'; Set-StrictMode -Version 2
 if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC (it installs, starts and ends YUMRAM).' }
@@ -58,6 +60,59 @@ function Get-Cpu([int[]]$Pids){
     return $r
 }
 
+# ---- 28 Dec (CEO D-224, D-225): THE SECURITY PAGE'S OWN WORDS, read from the real window through Windows' accessibility
+# interface (what a screen reader is given): the headline, the line under it and the status line with the guard's words,
+# each with its place on the screen. Done on the first starts of a machine (a good start) and on every suspect start.
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$script:PageNotes=0
+function Wide([string]$t){ $t=((($t -replace '\s+',' ') -replace '(?i)[a-z]:\\Users\\[^\\\s"]+','<profile>') -replace '\S+@\S+','[address]').Trim(); if($t.Length -gt 700){ $t=$t.Substring(0,700)+' (cut)' }; return $t }
+function Get-YumWin([int[]]$Pids){
+    try{
+        foreach($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)){
+            try{ if(($Pids -contains [int]$w.Current.ProcessId) -and [string]$w.Current.Name -match 'YUMRAM'){ return $w } }catch{}
+        }
+    }catch{}
+    return $null
+}
+function Find-Id($Win,[string]$Id){ try{ return $Win.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,$Id))) }catch{ return $null } }
+function Press-Id($Win,[string]$Id){
+    $b=Find-Id $Win $Id; if($null -eq $b){ return ('no button named '+$Id) }
+    try{ ([Windows.Automation.InvokePattern]$b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke(); return 'pressed' }catch{ return ('press failed: '+(Clean ([string]$_.Exception.Message))) }
+}
+function Get-Rect($El){ try{ $r=$El.Current.BoundingRectangle; if($r.IsEmpty){ return 'no rectangle' }; return ('x {0:N0} y {1:N0} wide {2:N0} high {3:N0}' -f $r.X,$r.Y,$r.Width,$r.Height) }catch{ return 'rectangle not read' } }
+function Read-Line([int]$i,[int[]]$Pids,[string]$When){
+    try{
+        $win=Get-YumWin $Pids; if($null -eq $win){ Say ('S{0}: PAGE {1}: no YUMRAM window found' -f $i,$When); return }
+        Say ('S{0}: PAGE {1}: the window: {2}' -f $i,$When,(Get-Rect $win))
+        foreach($id in 'SumState','SumFix','ClamStatus'){
+            $e=Find-Id $win $id
+            if($null -eq $e){ Say ('S{0}: PAGE {1}: {2}: not found' -f $i,$When,$id); continue }
+            $off='?'; try{ $off=[string]$e.Current.IsOffscreen }catch{}
+            $txt=Wide ([string]$e.Current.Name)
+            Say ('S{0}: PAGE {1}: {2}: "{3}"; {4}; off screen: {5}' -f $i,$When,$id,$txt,(Get-Rect $e),$off)
+            if($id -ne 'SumFix' -and $script:PageNotes -lt 9){ $script:PageNotes++; Note ("page S$i") ('{0}: {1}: "{2}"; {3}; off screen: {4}' -f $When,$id,$txt,(Get-Rect $e),$off) }
+        }
+        $seen=@{}
+        foreach($e in $win.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){
+            try{ $n=[string]$e.Current.Name; if($n -match '(?i)ransomware guard' -and -not $seen.ContainsKey($n)){ $seen[$n]=1; $aid=''; try{ $aid=[string]$e.Current.AutomationId }catch{}; Say ('S{0}: PAGE {1}: a text that names the guard ({2}): "{3}"; {4}' -f $i,$When,$(if($aid){$aid}else{'no name of its own'}),(Wide $n),(Get-Rect $e)) } }catch{}
+        }
+    }catch{ Say ('S{0}: PAGE {1}: the look failed: {2}' -f $i,$When,(Clean ([string]$_.Exception.Message))) }
+}
+function Look-Page([int]$i,[int[]]$Pids,[string]$Why){
+    try{
+        $win=Get-YumWin $Pids; if($null -eq $win){ Say ('S{0}: PAGE look ({1}): no YUMRAM window found' -f $i,$Why); return }
+        Say ('S{0}: PAGE look ({1}): Security button {2}' -f $i,$Why,(Press-Id $win 'Security'))
+        Start-Sleep 6; Read-Line $i $Pids ('{0}, 6 s after the page was opened' -f $Why)
+        Start-Sleep 60; Read-Line $i $Pids ('{0}, page left open for 66 s' -f $Why)
+        $win=Get-YumWin $Pids
+        if($null -ne $win){
+            Say ('S{0}: PAGE look ({1}): Overview button {2}' -f $i,$Why,(Press-Id $win 'NavOverview')); Start-Sleep 3
+            Say ('S{0}: PAGE look ({1}): Security button again {2}' -f $i,$Why,(Press-Id $win 'Security')); Start-Sleep 6
+            Read-Line $i $Pids ('{0}, after leaving the page and coming back' -f $Why)
+        }
+    }catch{ Say ('S{0}: PAGE look ({1}) failed: {2}' -f $i,$Why,(Clean ([string]$_.Exception.Message))) }
+}
+
 # ---- the setup
 if($Kind -eq 'new'){
     if(-not $Setup -or -not (Test-Path -LiteralPath $Setup)){ throw 'no setup given for -Kind new' }
@@ -77,7 +132,7 @@ Say ('Machine: {0} build {1}, {2} processors; {3}; setup SHA-256 {4}, {5}; {6} s
 try{ $mp=Get-MpComputerStatus -ErrorAction Stop; Say ('Defender real-time protection on: {0}; definitions {1}' -f $mp.RealTimeProtectionEnabled,$mp.AntivirusSignatureVersion) }catch{ Say ('Defender state not read: '+$_.Exception.Message) }
 
 $dir=Join-Path $env:LOCALAPPDATA 'QaStartHunt\YUMRAM'
-$cfg=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityShareAsked=$true;CommunityShareResults=$false;StartMonitoringAutomatically=$false;ViewMode='Detailed';CloseToBackground=$false}
+$cfg=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityShareAsked=$true;CommunityShareResults=$false;StartMonitoringAutomatically=$false;CloseToBackground=$false}
 function Install-Fresh{
     if(Test-Path -LiteralPath $dir){ $gone=$false; for($k=0;$k -lt 10 -and -not $gone;$k++){ try{ Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Stop; $gone=$true }catch{ Start-Sleep 3 } }; if(-not $gone){ return $false } }
     $p=Start-Process -FilePath $setupFile -ArgumentList @('/S',"/D=$dir",'/NoLaunch') -PassThru; if(-not $p.WaitForExit(300000)){ throw 'setup did not finish in 5 min' }
@@ -94,12 +149,15 @@ for($i=1;$i -le $Starts;$i++){
         if($i -eq 1 -or ($FreshEvery -gt 0 -and (($i-1) % $FreshEvery) -eq 0)){ if(Install-Fresh){ $fresh=$true; $cFresh++ } else { Say ('S{0}: the folder could not be emptied, so this is not a first start' -f $i) } }
         $cTried++; $t0=Get-Date
         Start-Process -FilePath (Join-Path $dir 'YUMRAM.exe') -WorkingDirectory $dir | Out-Null
-        if($ControlStart -eq $i){ Start-Sleep 8; foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; Say ('S{0}: CONTROL: YUMRAM was ended by force 8 s into this start, on purpose' -f $i); Start-Sleep 37 } else { Start-Sleep 45 }
+        if($PageEarly -eq $i){ Start-Sleep 9; $ep=@(Get-YumProcs $dir | ForEach-Object { [int]$_.ProcessId }); $ew=Get-YumWin $ep; Say ('S{0}: PAGE early: Security button {1}' -f $i,$(if($null -ne $ew){ Press-Id $ew 'Security' }else{ 'no window yet' })); Start-Sleep 4; Read-Line $i $ep 'opened 9 s after the start, read at 13 s'; Start-Sleep 32 }
+        elseif($ControlStart -eq $i){ Start-Sleep 8; foreach($q in @(Get-YumProcs $dir)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; Say ('S{0}: CONTROL: YUMRAM was ended by force 8 s into this start, on purpose' -f $i); Start-Sleep 37 } else { Start-Sleep 45 }
         $log=@(Get-LogSince $logf $t0); $m=Get-Marks $log; $ok=Test-Marks $m; $slow=$false
         if(-not $ok){ Start-Sleep 25; $log=@(Get-LogSince $logf $t0); $m=Get-Marks $log; $ok=Test-Marks $m; $slow=$ok }
         $procs=@(Get-YumProcs $dir); $pids=@($procs | ForEach-Object { [int]$_.ProcessId })
         $still=@($log | Where-Object { $_ -match 'Window: no answer|Window timer: STOPPED|Restarting YUMRAM' }).Count
         if($ok -and $still -eq 0 -and $pids.Count -gt 0){
+            if($PageEarly -eq $i){ Read-Line $i $pids 'opened 9 s after the start, page left open, read after the marks'; Start-Sleep 60; Read-Line $i $pids 'opened 9 s after the start, page left open one more minute'; $bw=Get-YumWin $pids; if($null -ne $bw){ Say ('S{0}: PAGE early: Overview button {1}' -f $i,(Press-Id $bw 'NavOverview')); Start-Sleep 3; Say ('S{0}: PAGE early: Security button again {1}' -f $i,(Press-Id $bw 'Security')); Start-Sleep 6; Read-Line $i $pids 'opened 9 s after the start, after leaving the page and coming back' } }
+            elseif($i -le $PageLookFirst){ Look-Page $i $pids 'good start' }
             if($slow){ $cSlow++; Say ('S{0}: SLOW: the marks were there after 70 s, not after 45 s{1}' -f $i,$(if($fresh){' (first start)'}else{''})) }
             $cClean++
         } else {
@@ -117,6 +175,7 @@ for($i=1;$i -le $Starts;$i++){
             # 4. the step files again: did anything move
             $w2=Get-StepFile $dir 'window'; $k2=Get-StepFile $dir 'worker'
             Say ('S{0}: LOOK 4 after ten more seconds: window file {1}; worker file {2}' -f $i,$(if($w2 -ceq $w1){'UNCHANGED'}else{'moved: '+$w2}),$(if($k2 -ceq $k1){'UNCHANGED'}else{'moved: '+$k2}))
+            Look-Page $i $pids 'SUSPECT start'
             if($noted -lt 8){ $noted++; Note ("suspect S$i") ('marks missing: {0}; window file: {1}; worker file: {2}; after ten more seconds window {3}, worker {4}' -f $miss,$w1,$k1,$(if($w2 -ceq $w1){'unchanged'}else{'moved'}),$(if($k2 -ceq $k1){'unchanged'}else{'moved'})) }
             Copy-Item -LiteralPath $logf -Destination (Join-Path $Out ('YUMRAM-suspect-{0}.txt' -f $i)) -Force -ErrorAction SilentlyContinue
         }
