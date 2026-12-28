@@ -11,7 +11,9 @@ detection rules for YUMRAM's own scanner (Core\ScanEngine.cs). Run daily by .git
   2. Compile  - 5.27.6: YUMRAM's own engine (Core\ScanEngine.cs) must read at least one rule of each file.
   3. Clean    - the whole set scans a clean corpus (Windows' own programs) with YUMRAM's engine; a rule that flags a clean
                 file is switched off (yumram_disabled.txt). 5.27.9: ClamAV is no longer used anywhere (user: "remove clam av
-                from program completely") - not here either.
+                from program completely") - not here either. 28 Dec 2026: the rules on YUMRAM's own list
+                (Core\Rules\yumram-false-alarms.txt) are switched off too. YARA Forge's set is taken whole, so a rule in
+                it that names an everyday tool is switched off there, by its name.
   4. Package  - plus YUMRAM's own rules (Core\Rules\yumram-own.yar) and, when an abuse.ch Auth-Key is given,
                 MalwareBazaar's recent malware hashes; zipped with a manifest and SHA-256.
 
@@ -83,9 +85,21 @@ $swc=[Diagnostics.Stopwatch]::StartNew()
 foreach($h in @($all.ScanFilesParallel([string[]]$clean))){ if(-not $fp.ContainsKey($h.Threat)){ $fp[$h.Threat]=$h.Path } }
 Note ('Clean scan: {0:N0} files in {1:N0} s on {2} processors; {3} regex strings without a literal anchor, regex budget reached on {4} files.' -f $clean.Count,$swc.Elapsed.TotalSeconds,[Environment]::ProcessorCount,$all.RegexAlwaysCount,$all.RegexBudgetHits)
 $fp.Remove('EICAR_Test_File')
-[IO.File]::WriteAllLines((Join-Path $rules 'yumram_disabled.txt'),[string[]]@($fp.Keys | Sort-Object))
+# 28 Dec 2026 (CEO, D-252): YUMRAM's own list of switched-off rules (Core\Rules\yumram-false-alarms.txt) goes into the database
+# too, as that file's header says. So a rule put on it is off in every published version after the next daily build, not only
+# after the next release. Rule names are told apart by capital letters, as the engine does. The test file's rule can't be put on it.
+$ownList=Join-Path $root 'Core\Rules\yumram-false-alarms.txt'
+if(-not (Test-Path -LiteralPath $ownList)){ throw 'The list of switched-off rules (Core\Rules\yumram-false-alarms.txt) is missing - nothing is built.' }
+$ownOff=@([IO.File]::ReadAllLines($ownList) | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+if($ownOff -ccontains 'EICAR_Test_File'){ throw 'The test file''s rule is on the list of switched-off rules - nothing is built.' }
+$off=New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
+foreach($r in $fp.Keys){ [void]$off.Add($r) }
+$ownAdded=@($ownOff | Where-Object { $off.Add($_) })
+[IO.File]::WriteAllLines((Join-Path $rules 'yumram_disabled.txt'),[string[]]@($off))
 foreach($r in ($fp.Keys | Sort-Object)){ Note ('  switched off {0}: flagged clean {1}' -f $r,$fp[$r]) }
 Note ('Clean-corpus check: {0} clean Windows files scanned, {1} rule(s) switched off for false alarms.' -f $clean.Count,$fp.Count)
+foreach($r in $ownAdded){ Note ('  switched off {0}: on the list Core\Rules\yumram-false-alarms.txt' -f $r) }
+Note ('List of switched-off rules: {0} more rule name(s) from Core\Rules\yumram-false-alarms.txt; {1} in all.' -f $ownAdded.Count,$off.Count)
 
 # --- 4a. 5.27.8: known-malware hashes from published threat reports (no key needed) -----------------------------------
 # User: "it should just be our antivirus". ClamAV's strength is its millions of hashes; these open sources give YUMRAM's
@@ -160,7 +174,7 @@ if($AbuseChKey){
 }
 New-Item -ItemType Directory $OutDir -Force | Out-Null
 $stamp=(Get-Date).ToUniversalTime().ToString('yyyyMMdd')
-$manifest=[ordered]@{Version=$stamp;Built=(Get-Date).ToUniversalTime().ToString('o');RuleFiles=@($ok | Where-Object { $_ -like '*.yar' }).Count;Rules=$ruleTotal;RulesSwitchedOff=$fp.Count;Hashes=($hashCount+$iocHashes.Count);Files=@($ok)+@('yumram_disabled.txt');Sources=@($sources | ForEach-Object { [ordered]@{Name=$_.Name;Licence=$_.Licence} });CleanFilesScanned=$clean.Count}
+$manifest=[ordered]@{Version=$stamp;Built=(Get-Date).ToUniversalTime().ToString('o');RuleFiles=@($ok | Where-Object { $_ -like '*.yar' }).Count;Rules=$ruleTotal;RulesSwitchedOff=$off.Count;Hashes=($hashCount+$iocHashes.Count);Files=@($ok)+@('yumram_disabled.txt');Sources=@($sources | ForEach-Object { [ordered]@{Name=$_.Name;Licence=$_.Licence} });CleanFilesScanned=$clean.Count}
 [IO.File]::WriteAllText((Join-Path $rules 'yumram-threat-db.json'),($manifest | ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding $false))
 $zip=Join-Path $OutDir 'yumram-threat-db.zip'; if(Test-Path -LiteralPath $zip){ Remove-Item -LiteralPath $zip -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($rules,$zip)

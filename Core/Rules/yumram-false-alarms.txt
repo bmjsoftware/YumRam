@@ -3,6 +3,7 @@
 # (yumram_disabled.txt); this list adds the ones found elsewhere. YUMRAM reads it at every start, and the daily build
 # copies it into yumram_disabled.txt. One rule name per line; lines starting with # are notes.
 # Add a rule only with the clean file it flagged and why the match is wrong.
+# A rule that names an everyday tool: with what the tool is.
 
 # 2026-12-10 (GitHub #11, scan speed check): "wyle" is a Welsh word - flagged Java's own locale data
 # (Program Files\Java\...\lib\ext\cldrdata.jar > LocaleNames_cy.class). Warp fires whenever WarpStrings does.
@@ -60,3 +61,17 @@ Surtr
 # matched (an AI-chat setup script in Documents). YUMRAM's own script check still catches the real thing: '-enc'
 # followed by a long encoded command (Heuristic, B64Run).
 GEN_PowerShell
+
+# 2026-12-28: rules that recognise an everyday tool by its own name and help texts, not a harmful file. They came in with a
+# public rule set that the daily build takes whole. Each was read by its own text before it was put here.
+# SEKOIA_Tool_Nssm_Strings: NSSM, runs a program as a Windows service. Flagged
+# ProgramData\Chocolatey\lib\NSSM\tools\nssm.exe on clean test machines.
+SEKOIA_Tool_Nssm_Strings
+# SEKOIA_Tool_Nping_Strings: Nping, the network test tool that comes with Nmap.
+SEKOIA_Tool_Nping_Strings
+# DITEKSHEN_INDICATOR_TOOL_Dontsleep: Don't Sleep, keeps the PC awake.
+DITEKSHEN_INDICATOR_TOOL_Dontsleep
+# DITEKSHEN_INDICATOR_TOOL_UAC_NSISUAC: a plug-in of the NSIS installer maker; setup files made with NSIS can carry it.
+DITEKSHEN_INDICATOR_TOOL_UAC_NSISUAC
+# SEKOIA_Tool_Win_Snap2Html: Snap2HTML, writes a folder listing as a web page.
+SEKOIA_Tool_Win_Snap2Html
