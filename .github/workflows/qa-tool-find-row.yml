@@ -1,0 +1,47 @@
+# YUMRAM QA (28 Dec 2026, CEO D-251 and D-253): what a virus scan of the published version does with an ordinary tool, with
+# the threat database people have and with the unpublished one of another run; then "Move to quarantine" and the way back.
+# Published files only (checked against the release's own SHA-256) and one database our own build made; nothing is built.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test's text results.
+name: qa-tool-find-row
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/tool-find-row' ]
+permissions:
+  contents: read
+  actions: read   # to fetch the unpublished database that another run of this repository kept
+jobs:
+  row:
+    name: tool ${{ matrix.slot }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { slot: t22-public, os: windows-2022, arm: public }
+          - { slot: t25-public, os: windows-2025, arm: public }
+          - { slot: t11-public, os: windows-11-arm, arm: public }
+          - { slot: t22-new, os: windows-2022, arm: new }
+          - { slot: t25-new, os: windows-2025, arm: new }
+          - { slot: t11-new, os: windows-11-arm, arm: new }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A Quick scan, the quarantine button and the way back
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and the database
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/ToolFindRow.ps1 -Out "$env:RUNNER_TEMP/qa" -Label '${{ matrix.slot }}' -ListArm ${{ matrix.arm }} -ListRun 52365895088
+          exit $LASTEXITCODE
+      - name: Keep the text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tool-find-${{ matrix.slot }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/*.txt
