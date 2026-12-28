@@ -12,6 +12,10 @@ param(
     [string]$Setup='',
     [string]$Tag='v5.29.0',
     [string]$What='the logging build',
+    # 28 Dec: which log lines a good start must have. base = the three every version writes (starting, hotkey, guard);
+    # steps = base plus the two start-step lines; all = steps plus the "Start check" line (the logging build). A build
+    # judged by lines it does not write would count every start as suspect (my fault in runs 52253774512 and 52255205435).
+    [ValidateSet('all','steps','base')][string]$Marks='all',
     [string]$Label='',
     [int]$Starts=150,
     [int]$FreshEvery=25,
@@ -46,8 +50,8 @@ function Get-Marks([string[]]$Log){
     $m['starting']=[bool]($Log | Where-Object { $_ -match 'YUMRAM \S+ starting\.' })
     $m['hotkey']=[bool]($Log | Where-Object { $_ -match 'Global hotkey' })
     $m['guard']=[bool]($Log | Where-Object { $_ -match 'Ransomware guard on' })
-    if($Kind -eq 'new'){
-        $m['start check']=[bool]($Log | Where-Object { $_ -match 'Start check: ' })
+    if($Kind -eq 'new' -and $Marks -ne 'base'){
+        if($Marks -eq 'all'){ $m['start check']=[bool]($Log | Where-Object { $_ -match 'Start check: ' }) }
         $m['window loop']=[bool]($Log | Where-Object { $_ -match 'Start step \(window\): after message loop first turn' })
         $m['worker turn 1']=[bool]($Log | Where-Object { $_ -match 'Start step \(worker\): after turn 1' })
     }
