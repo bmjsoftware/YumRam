@@ -52,7 +52,8 @@ function Choose($Win,[string]$What){
 function Save-It{ $s=(Get-Items (Get-SettingsWindow 5)) | Where-Object { $_.Kind -eq 'Button' -and $_.Name -eq 'Save' } | Select-Object -First 1; if(-not $s){ Say 'no Save button'; return $false }; Say ('pressing "Save": {0}' -f (Press $s.El)); Start-Sleep 6; return $true }
 
 function Tell([string]$Title,[string]$Text){ $x=Clean $Text; if($x.Length -gt 1500){ $x=$x.Substring(0,1500) }; Say ('{0}: {1}' -f $Title,$x); Write-Host ('::notice title={0}::{1}' -f $Title,$x) }
-function Get-Names($Win){ $l=New-Object Collections.Generic.List[string]; foreach($i in (Get-Items $Win)){ if($i.Kind -in 'Text','Button','ComboBox','ListItem','Hyperlink','Group'){ $s=('[{0}] {1}' -f $i.Kind,$i.Name); if(-not $l.Contains($s)){ $l.Add($s) } } }; return (($l | Select-Object -First 70) -join ' / ') }
+$script:Seen=@()
+function Get-Names($Win){ $l=New-Object Collections.Generic.List[string]; foreach($i in (Get-Items $Win)){ if($i.Kind -in 'Text','Button','ComboBox','Hyperlink' -and $i.Name -notin $script:Seen){ $s=('[{0}] {1}' -f $i.Kind,$i.Name); if(-not $l.Contains($s)){ $l.Add($s) } } }; return (($l | Select-Object -First 70) -join ' / ') }
 
 $verdict='NOT RUN'; $name=[string]$adapter.Name
 try{
@@ -66,7 +67,7 @@ try{
     $w=Get-SettingsWindow 10; Tell 'A2 Advanced page' (Get-Names $w)
     $row=(Get-Items $w) | Where-Object { $_.Name -like ($name+'*') -and $_.Kind -in 'Button','Group','ListItem','Custom' } | Select-Object -First 1
     if(-not $row){ throw 'the row of the connection was not found' }
-    $did=''; try{ ([Windows.Automation.ExpandCollapsePattern]$row.El.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand(); $did='opened' }catch{ $did=[string](Press $row.El) }
+    $did='no button'; $at=$false; foreach($i in (Get-Items $w)){ if($i.Kind -eq 'Group' -and $i.Name -eq $row.Name){ $at=$true }; if($at -and $i.Kind -eq 'Button' -and $i.Name -eq 'Show more settings'){ $did=('"Show more settings": '+[string](Press $i.El)); break } }
     Say ('the row "{0}" ({1}): {2}' -f $row.Name,$row.Kind,$did); Start-Sleep 4
     $w=Get-SettingsWindow 5; Tell 'A3 the row opened' (Get-Names $w)
     $more=(Get-Items $w) | Where-Object { $_.Name -match '(?i)additional properties' -and $_.Kind -ne 'Text' } | Select-Object -First 1
