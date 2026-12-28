@@ -1,0 +1,46 @@
+# YUMRAM QA (28 Dec 2026, CEO D-239 point 1 b, D-241 point 4): does the protection run when YUMRAM has no administrator
+# rights? The published version is installed and started by a second account without administrator rights, made for
+# this run and removed at its end. Read: the guard's and the real-time check's own log lines, the Security page after
+# "Check again", the guard's hidden files in that account's folders (counts), a Quick scan to its end, and every text
+# on the screen that names administrator rights.
+# The published version only (fetched inside the run, checked against the release's own SHA-256); nothing is built.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test's text results.
+name: qa-no-admin-row
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/no-admin-row' ]
+permissions:
+  contents: read
+jobs:
+  row:
+    name: no-admin ${{ matrix.slot }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { slot: n22-5292, os: windows-2022, tag: v5.29.2 }
+          - { slot: n25-5292, os: windows-2025, tag: v5.29.2 }
+          - { slot: n11-5292, os: windows-11-arm, tag: v5.29.2 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The published version run by an account without administrator rights
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/NoAdminRow.ps1 -Out "$env:RUNNER_TEMP/qa" -Label '${{ matrix.slot }}' -Tag ${{ matrix.tag }}
+          exit $LASTEXITCODE
+      - name: Keep the text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: no-admin-${{ matrix.slot }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/*.txt
