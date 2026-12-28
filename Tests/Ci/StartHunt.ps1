@@ -18,7 +18,8 @@ param(
     [int]$ControlStart=0,   # the test of this test: YUMRAM is ended by force 8 s into that start, so its marks MUST be missing
     [int]$PageLookFirst=0,  # 28 Dec: on the first N starts the Security page is opened after the marks and its words are read
     [int]$PageEarly=0,      # 28 Dec: in that start the Security page is opened 9 s after the start and read again later
-    [switch]$Walk           # 28 Dec (CEO D-229): the public text followed word for word, nothing else
+    [switch]$Walk,          # 28 Dec (CEO D-229): the public text followed word for word, nothing else
+    [switch]$FaultyRow      # 28 Dec (CEO D-241): in a faulty start press "Check again" and "Exit YUMRAM", as the public text says
 )
 $ErrorActionPreference='Stop'; Set-StrictMode -Version 2
 if([string]$env:GITHUB_ACTIONS -ne 'true'){ throw 'This runs only on a GitHub Actions machine, never on a PC (it installs, starts and ends YUMRAM).' }
@@ -112,6 +113,71 @@ function Look-Page([int]$i,[int[]]$Pids,[string]$Why){
             Read-Line $i $Pids ('{0}, after leaving the page and coming back' -f $Why)
         }
     }catch{ Say ('S{0}: PAGE look ({1}) failed: {2}' -f $i,$Why,(Clean ([string]$_.Exception.Message))) }
+}
+
+# ---- 28 Dec (CEO D-241 point 1 c): THE PUBLIC TEXT'S OWN STEPS IN A FAULTY START. In a start whose guard mark is missing:
+#   open the Security page, press "Check again", read the small text's last words; the same again three minutes after the
+#   start (the text's own rule); then "Exit YUMRAM" from the icon next to the clock. One result line per faulty start.
+#   The test of this test: in start 2 (a good one) the same "Exit YUMRAM" is tried, so a machine where the test itself can't
+#   open the menu is told apart from a YUMRAM that does not close.
+function Get-ClamLast([int[]]$Pids){
+    try{
+        $w=Get-YumWin $Pids; if($null -eq $w){ return '(no window)' }
+        $e=Find-Id $w 'ClamStatus'; if($null -eq $e){ return '(text not found)' }
+        $t=[string]$e.Current.Name; $d=[string][char]0x2022; $k=$t.LastIndexOf($d)
+        if($k -lt 0){ return ('(other text) '+(Wide $t)) }
+        return $t.Substring($k+1).Trim()
+    }catch{ return ('(read failed: '+(Clean ([string]$_.Exception.Message))+')') }
+}
+function Exit-ByTray([int[]]$Pids){
+    try{
+        if(-not ([Management.Automation.PSTypeName]'QaTray.M').Type){
+            Add-Type -Namespace QaTray -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,int dx,int dy,uint d,System.IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte vk,byte scan,uint flags,System.IntPtr e);'
+        }
+        $root=[Windows.Automation.AutomationElement]::RootElement
+        $all={ @(foreach($e in $root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){ $e }) }
+        $click={ param($El,[bool]$Right) $r=$El.Current.BoundingRectangle; $x=[int]($r.X+$r.Width/2); $y=[int]($r.Y+$r.Height/2); [void][QaTray.M]::SetCursorPos($x-3,$y-3); Start-Sleep -Milliseconds 200; [void][QaTray.M]::SetCursorPos($x,$y); [QaTray.M]::mouse_event(1,1,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 400; if($Right){ [QaTray.M]::mouse_event(8,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80; [QaTray.M]::mouse_event(16,0,0,0,[IntPtr]::Zero) }else{ [QaTray.M]::mouse_event(2,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80; [QaTray.M]::mouse_event(4,0,0,0,[IntPtr]::Zero) } }
+        $icon={ foreach($e in (& $all)){ try{ if(($Pids -notcontains [int]$e.Current.ProcessId) -and [string]$e.Current.Name -match '^YUMRAM' -and [string]$e.Current.Name -notmatch '(?i)running window|pinned' -and [string]$e.Current.AutomationId -notmatch '(?i)^Appid' -and -not $e.Current.BoundingRectangle.IsEmpty -and $e.Current.ControlType -eq [Windows.Automation.ControlType]::Button){ return $e } }catch{} }; return $null }
+        $arrow={ foreach($e in (& $all)){ try{ if([string]$e.Current.Name -match '(?i)hidden icons|notification chevron' -and -not $e.Current.BoundingRectangle.IsEmpty){ & $click $e $false; Start-Sleep 2; return ([string]$e.Current.Name) } }catch{} }; return '' }
+        $menu={ @(foreach($e in (& $all)){ try{ if($e.Current.ControlType -eq [Windows.Automation.ControlType]::MenuItem -and ($Pids -contains [int]$e.Current.ProcessId) -and [string]$e.Current.Name -cne 'System'){ $e } }catch{} }) }
+        $how=''; $ic=& $icon; $behind=''
+        if($null -eq $ic){ $behind=& $arrow; $ic=& $icon }
+        if($null -eq $ic){
+            $near=@(foreach($e in (& $all)){ try{ if(($Pids -notcontains [int]$e.Current.ProcessId) -and [string]$e.Current.Name -match '(?i)yumram'){ ('{0} "{1}" class "{2}"' -f ([string]$e.Current.ControlType.ProgrammaticName).Replace('ControlType.',''),(Wide ([string]$e.Current.Name)),[string]$e.Current.ClassName) } }catch{} }) | Select-Object -First 6
+            return ('NOT FOLLOWED: the test found no icon named YUMRAM next to the clock (small arrow pressed: {0}); what names YUMRAM outside its own windows: {1}' -f $(if($behind){'"'+$behind+'"'}else{'none found'}),$(if(@($near).Count){ @($near) -join '; ' }else{'nothing'}))
+        }
+        $name=Wide ([string]$ic.Current.Name); $items=@()
+        for($try=1;$try -le 3 -and @($items).Count -eq 0;$try++){
+            if($try -gt 1){ $ic2=& $icon; if($null -eq $ic2){ [void](& $arrow); $ic2=& $icon }; if($null -eq $ic2){ break }; $ic=$ic2 }
+            if($try -lt 3){ & $click $ic $true; $how=('right-click, try {0}' -f $try) }
+            else { try{ $ic.SetFocus() }catch{}; Start-Sleep -Milliseconds 400; [QaTray.M]::keybd_event(0x5D,0,0,[IntPtr]::Zero); [QaTray.M]::keybd_event(0x5D,0,2,[IntPtr]::Zero); $how='the menu key on the keyboard' }
+            $sw=[Diagnostics.Stopwatch]::StartNew()
+            while($sw.Elapsed.TotalSeconds -lt 8 -and @($items).Count -eq 0){ Start-Sleep -Milliseconds 800; $items=@(& $menu) }
+        }
+        if(@($items).Count -eq 0){ return ('NOT FOLLOWED: the icon "{0}" was found (behind the small arrow: {1}) but neither two right-clicks nor the menu key opened a menu of YUMRAM' -f $name,[bool]$behind) }
+        $exit=$items | Where-Object { [string]$_.Current.Name -ceq 'Exit YUMRAM' } | Select-Object -First 1
+        if($null -eq $exit){ return ('FAIL: the menu opened by {0} has no entry that reads exactly "Exit YUMRAM"; it reads: {1}' -f $how,((@($items | ForEach-Object { '"'+([string]$_.Current.Name)+'"' }) -join ', '))) }
+        try{ & $click $exit $false }catch{}
+        $sw=[Diagnostics.Stopwatch]::StartNew(); $left=@(Get-Process -Id $Pids -ErrorAction SilentlyContinue).Count
+        while($sw.Elapsed.TotalSeconds -lt 40 -and $left -gt 0){ Start-Sleep 1; $left=@(Get-Process -Id $Pids -ErrorAction SilentlyContinue).Count }
+        return ('{0}: icon "{1}" (behind the small arrow: {2}), menu opened by {3}, "Exit YUMRAM" pressed: YUMRAM processes left after {4:N0} s: {5}' -f $(if($left -eq 0){'PASS'}else{'FAIL'}),$name,[bool]$behind,$how,$sw.Elapsed.TotalSeconds,$left)
+    }catch{ return ('NOT FOLLOWED: the try failed: '+(Clean ([string]$_.Exception.Message))) }
+}
+function Faulty-Row([int]$i,[int[]]$Pids,[datetime]$T0){
+    try{
+        $win=Get-YumWin $Pids; if($null -eq $win){ Say ('S{0}: FAULTY ROW: no YUMRAM window found' -f $i); Note ("faulty S$i") 'NOT RUN: no YUMRAM window found'; return }
+        $p1=Press-Id $win 'Security'; Start-Sleep 6; $s1=[int]((Get-Date)-$T0).TotalSeconds; $a=Get-ClamLast $Pids
+        Say ('S{0}: FAULTY ROW 1: Security button {1}; {2} s after the start the last words are "{3}"' -f $i,$p1,$s1,$a)
+        $p2=Press-Id (Get-YumWin $Pids) 'Reload'; Start-Sleep 5; $s2=[int]((Get-Date)-$T0).TotalSeconds; $b=Get-ClamLast $Pids
+        Say ('S{0}: FAULTY ROW 2: "Check again" {1}; {2} s after the start the last words are "{3}"' -f $i,$p2,$s2,$b)
+        $wait=185-((Get-Date)-$T0).TotalSeconds; if($wait -gt 0){ Start-Sleep -Seconds ([int][math]::Ceiling($wait)) }
+        $p3=Press-Id (Get-YumWin $Pids) 'Reload'; Start-Sleep 5; $s3=[int]((Get-Date)-$T0).TotalSeconds; $c=Get-ClamLast $Pids
+        $g=[bool](@(Get-LogSince $logf $T0) | Where-Object { $_ -match 'Ransomware guard on' })
+        Say ('S{0}: FAULTY ROW 3: "Check again" {1}; {2} s after the start the last words are "{3}"; the guard''s own line in the log by now: {4}' -f $i,$p3,$s3,$c,$g)
+        $x=Exit-ByTray $Pids
+        Say ('S{0}: FAULTY ROW 4: Exit YUMRAM: {1}' -f $i,$x)
+        Note ("faulty S$i") ('page opened at {0} s: "{1}" | after "Check again" ({2}) at {3} s: "{4}" | after "Check again" ({5}) at {6} s: "{7}" | guard line in the log by then: {8} | Exit YUMRAM: {9}' -f $s1,$a,$p2,$s2,$b,$p3,$s3,$c,$g,$x)
+    }catch{ Say ('S{0}: FAULTY ROW failed: {1}' -f $i,(Clean ([string]$_.Exception.Message))); Note ("faulty S$i") ('NOT RUN: '+(Clean ([string]$_.Exception.Message))) }
 }
 
 # ---- the setup
@@ -254,6 +320,7 @@ for($i=1;$i -le $Starts;$i++){
             if($PageEarly -eq $i){ Read-Line $i $pids 'opened 9 s after the start, page left open, read after the marks'; Start-Sleep 60; Read-Line $i $pids 'opened 9 s after the start, page left open one more minute'; $bw=Get-YumWin $pids; if($null -ne $bw){ Say ('S{0}: PAGE early: Overview button {1}' -f $i,(Press-Id $bw 'NavOverview')); Start-Sleep 3; Say ('S{0}: PAGE early: Security button again {1}' -f $i,(Press-Id $bw 'Security')); Start-Sleep 6; Read-Line $i $pids 'opened 9 s after the start, after leaving the page and coming back'; $rb=Find-Id $bw 'Reload'; if($null -ne $rb){ $rn='?'; try{ $rn=([string]$rb.Current.Name).Trim() }catch{}; Say ('S{0}: PAGE early: the button named Reload on the page reads "{1}"; {2}' -f $i,$rn,(Get-Rect $rb)); Note ("page S$i") ('the button reads "{0}"; {1}' -f $rn,(Get-Rect $rb)) }; Say ('S{0}: PAGE early: that button {1}' -f $i,(Press-Id $bw 'Reload')); Start-Sleep 3; Read-Line $i $pids 'opened 9 s after the start, 3 s after pressing that button'; Start-Sleep 12; Read-Line $i $pids 'opened 9 s after the start, 15 s after pressing that button' } }
             elseif($i -le $PageLookFirst){ Look-Page $i $pids 'good start' }
             if($slow){ $cSlow++; Say ('S{0}: SLOW: the marks were there after 70 s, not after 45 s{1}' -f $i,$(if($fresh){' (first start)'}else{''})) }
+            if($FaultyRow -and $i -eq 2){ $x=Exit-ByTray $pids; Say ('S2: CONTROL in a good start: Exit YUMRAM: '+$x); Note 'control' ('Exit YUMRAM in a good start: '+$x) }
             $cClean++
         } else {
             $cSuspect++
@@ -270,7 +337,7 @@ for($i=1;$i -le $Starts;$i++){
             # 4. the step files again: did anything move
             $w2=Get-StepFile $dir 'window'; $k2=Get-StepFile $dir 'worker'
             Say ('S{0}: LOOK 4 after ten more seconds: window file {1}; worker file {2}' -f $i,$(if($w2 -ceq $w1){'UNCHANGED'}else{'moved: '+$w2}),$(if($k2 -ceq $k1){'UNCHANGED'}else{'moved: '+$k2}))
-            Look-Page $i $pids 'SUSPECT start'
+            if($FaultyRow){ Faulty-Row $i $pids $t0 } else { Look-Page $i $pids 'SUSPECT start' }
             if($noted -lt 8){ $noted++; Note ("suspect S$i") ('marks missing: {0}; window file: {1}; worker file: {2}; after ten more seconds window {3}, worker {4}' -f $miss,$w1,$k1,$(if($w2 -ceq $w1){'unchanged'}else{'moved'}),$(if($k2 -ceq $k1){'unchanged'}else{'moved'})) }
             Copy-Item -LiteralPath $logf -Destination (Join-Path $Out ('YUMRAM-suspect-{0}.txt' -f $i)) -Force -ErrorAction SilentlyContinue
         }

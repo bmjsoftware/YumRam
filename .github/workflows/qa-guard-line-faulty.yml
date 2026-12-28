@@ -1,0 +1,82 @@
+# YUMRAM QA (28 Dec 2026, CEO D-241 point 1 c): the public text's own steps IN A FAULTY START of the published versions.
+# Plain starts as in the hunt of the same day. In a start whose ransomware guard did not start, the test opens the
+# Security page, presses "Check again" and reads the small text's last words (also three minutes after the start), then
+# chooses "Exit YUMRAM" from the icon next to the clock. The test of this test: the same "Exit YUMRAM" in a good start.
+# The published versions only (fetched inside the run, checked against the release's own SHA-256); nothing is built.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test's text results.
+name: qa-guard-line-faulty
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/guard-line-faulty' ]
+permissions:
+  contents: read
+jobs:
+  control:
+    name: control ${{ matrix.slot }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { slot: w25-c, os: windows-2025 }
+          - { slot: w11-c, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Three good starts of the published 5.29.2, Exit YUMRAM from the icon in the second
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartHunt.ps1 -Out "$env:RUNNER_TEMP/qa" -Kind old -Label '${{ matrix.slot }}' -Tag v5.29.2 -Starts 3 -FreshEvery 0 -Minutes 25 -FaultyRow
+          exit $LASTEXITCODE
+      - name: Keep the text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: control-${{ matrix.slot }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/*.txt
+  faulty:
+    name: faulty ${{ matrix.tag }} ${{ matrix.slot }}
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        include:
+          - { slot: f22-01, tag: v5.29.2 }
+          - { slot: f22-02, tag: v5.29.2 }
+          - { slot: f22-03, tag: v5.29.2 }
+          - { slot: f22-04, tag: v5.29.2 }
+          - { slot: f22-05, tag: v5.29.2 }
+          - { slot: f22-06, tag: v5.29.2 }
+          - { slot: f22-07, tag: v5.29.0 }
+          - { slot: f22-08, tag: v5.29.0 }
+          - { slot: f22-09, tag: v5.29.0 }
+    runs-on: windows-2022
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Plain starts; a faulty start gets the text's own steps
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartHunt.ps1 -Out "$env:RUNNER_TEMP/qa" -Kind old -Label '${{ matrix.slot }}' -Tag ${{ matrix.tag }} -Starts 150 -FreshEvery 25 -Minutes 165 -FaultyRow
+          exit $LASTEXITCODE
+      - name: Keep the text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: faulty-${{ matrix.tag }}-${{ matrix.slot }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/*.txt
