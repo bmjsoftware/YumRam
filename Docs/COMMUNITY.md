@@ -101,9 +101,10 @@ git add Community/cpu-community.json; git commit -m "Community results update"; 
 
 The server stores the cleaned JSON and deletes it at the end of the day it arrived plus 2 years. Once a day it also adds
 the day's results to the month's record, which is deleted 2 years after its newest result (every expiry is
-set to the end of a UTC day, so nothing stored shows a time of day); the IP address is never stored (it is hashed
+set to the end of a UTC day, so nothing stored shows a time of day); the IP address itself is never stored (it is hashed
 with that day's own random salt, which is deleted at the end of the next UTC day like the counters, only
-to limit each address to 30 submissions a day). Each accepted submission also rewrites one key, "pulse", with a
+to limit each address to 30 submissions a day). Until the salt is deleted, someone who can read the server's private
+store could find out an address by trying all possible ones. Each accepted submission also rewrites one key, "pulse", with a
 fresh random code (no time, no address, nothing from the result; deleted at the end of the next UTC day), so the
 owner's Game Stats sees new results within seconds without listing keys. Every submission is checked for plausible values on the
 client, on the server and again by the builder; the builder stores medians, so one odd or fake result cannot
