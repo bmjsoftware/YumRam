@@ -1,8 +1,8 @@
 # YUMRAM QA (27 Dec 2026, CEO D-190): lines 3 and 31 of group A, the start that went silent once in 620.
 # Many plain starts of the build with the start-step logging ("new") and of the published 5.29.0 ("old").
-# FULL FORM (the trial of 27 Dec read both versions right, 6 of 6 clean each): 20 machines x 150 starts per version
-# (14 on windows-2025, 6 on windows-2022), a fresh install every 25th start. Sixteen at a time, so other runs keep room.
-# One more job is the test of this test: a start ended by force on purpose must be counted as suspect.
+# 28 Dec: the full form (run 52147883343) found the silent start in the published 5.29.0 on windows-2022 only
+# (25 of 900 starts; 0 of 2,100 on windows-2025; 0 of 2,850 in the logging build). THIS FORM asks one thing:
+# does the published 5.29.2 show it too? Six windows-2022 machines x 150 starts of 5.29.2, nothing else.
 # GitHub's machines only, read-only rights, no repository secrets, nothing published but the test's text results.
 name: qa-start-hunt
 on:
@@ -15,13 +15,13 @@ env:
   APP_COMMIT: 6459337cf92e0d7ee601545a3b840663e2f2e880
 jobs:
   starts:
-    name: starts ${{ matrix.kind }} ${{ matrix.slot }}
+    name: starts 5.29.2 ${{ matrix.slot }}
     strategy:
       fail-fast: false
-      max-parallel: 16
+      max-parallel: 6
       matrix:
-        kind: [ new, old ]
-        slot: [ w25-01, w25-02, w25-03, w25-04, w25-05, w25-06, w25-07, w25-08, w25-09, w25-10, w25-11, w25-12, w25-13, w25-14, w22-01, w22-02, w22-03, w22-04, w22-05, w22-06 ]
+        kind: [ old ]
+        slot: [ w22-01, w22-02, w22-03, w22-04, w22-05, w22-06 ]
     runs-on: ${{ startsWith(matrix.slot, 'w25') && 'windows-2025' || 'windows-2022' }}
     timeout-minutes: 190
     steps:
@@ -49,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
         run: |
-          $a=@('-NoProfile','-ExecutionPolicy','Bypass','-File','Tests/Ci/StartHunt.ps1','-Out',"$env:RUNNER_TEMP/qa",'-Kind','${{ matrix.kind }}','-Label','${{ matrix.slot }}','-Starts','150','-FreshEvery','25','-Minutes','165')
+          $a=@('-NoProfile','-ExecutionPolicy','Bypass','-File','Tests/Ci/StartHunt.ps1','-Out',"$env:RUNNER_TEMP/qa",'-Kind','${{ matrix.kind }}','-Label','${{ matrix.slot }}-5292','-Tag','v5.29.2','-Starts','150','-FreshEvery','25','-Minutes','165')
           if($env:SETUP){ $a+=@('-Setup',$env:SETUP) }   # an empty value would be dropped and break the call (trial 1, old)
           & powershell @a
           exit $LASTEXITCODE
@@ -58,30 +58,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: starts-${{ matrix.kind }}-${{ matrix.slot }}
-          retention-days: 30
-          if-no-files-found: ignore
-          path: |
-            ${{ runner.temp }}/qa/*.txt
-  control:
-    name: control, a start ended on purpose must be counted
-    runs-on: windows-2025
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Three starts of 5.29.0, the second ended by force after 8 seconds
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartHunt.ps1 -Out "$env:RUNNER_TEMP/qa" -Kind old -Label control -Starts 3 -FreshEvery 3 -Minutes 15 -ControlStart 2
-          exit $LASTEXITCODE
-      - name: Keep the text results (30 days)
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: starts-control
           retention-days: 30
           if-no-files-found: ignore
           path: |
