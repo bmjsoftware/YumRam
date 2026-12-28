@@ -7,13 +7,23 @@
 # 28 Dec 2026 (CEO D-207): -Stage setting does ONE of the three things the one-step test does before YUMRAM is installed
 # (excl = the machine's exclusions removed; cloud = cloud and unwanted-program protection on; file = the harmless
 # anti-virus test file), so that three machines each show whether that one thing alone is enough to lose the machine.
-param([ValidateSet('with','without')][string]$Mode='with',[ValidateSet('build','setting','install','start','mark','minute','end')][string]$Stage='minute',[int]$N=0,[string]$Label='',[string]$App='',[ValidateSet('none','excl','cloud','file')][string]$Setting='none')
+param([ValidateSet('with','without')][string]$Mode='with',[ValidateSet('build','setting','install','start','mark','look','minute','end')][string]$Stage='minute',[int]$N=0,[string]$Label='',[string]$App='',[ValidateSet('none','excl','cloud','file')][string]$Setting='none')
 $ErrorActionPreference='Stop'
 if(-not $env:GITHUB_ACTIONS){ throw 'GitHub machines only: this never runs on a person''s PC.' }
 $W=Join-Path $env:RUNNER_TEMP 'aw'; if(-not (Test-Path -LiteralPath $W)){ New-Item -ItemType Directory -Path $W | Out-Null }
 $Dir=Join-Path $W 'i'; $Bld=Join-Path $W 'b'; $T0File=Join-Path $W 't0.txt'; $FirstFile=Join-Path $W 'first.txt'
 function Note([string]$t){ $t=($t -replace [regex]::Escape($W),'<work>') -replace "[\r\n]+",' '; Write-Host ('::notice title=QA 111 {0} {1} {2}{3}::{4}' -f $Mode,$Label,$Stage,$(if($N){" $N"}else{''}),$t) }
 function Yum-Count{ return @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { [string]$_.CommandLine -like "*$Dir*YUMRAM.ps1*" }).Count }
+# 28 Dec 2026 (line 111): numbers only, no names and no log text. How many lines YUMRAM's own log has about its guard, how many of
+# them are alarms, and how many programs are paused on the machine (Windows pauses store apps by itself, so the number before
+# YUMRAM starts is the base); whether one of the test runner's own programs is among them.
+function Guard-Lines([string]$log){
+    $g=@(); try{ $fs=New-Object IO.FileStream($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]'ReadWrite, Delete')); try{ $sr=New-Object IO.StreamReader($fs,[Text.Encoding]::UTF8,$true); $g=@($sr.ReadToEnd() -split "`r?`n" | Where-Object { $_ -match '(?i)ransom' }) }finally{ $fs.Dispose() } }catch{}
+    $al=@($g | Where-Object { $_ -match '(?i)alarm' }).Count; $pt=@($g | Where-Object { $_ -match '(?i)paused: True' }).Count; $pf=@($g | Where-Object { $_ -match '(?i)paused: False' }).Count
+    $held=@(); try{ $held=@(Get-Process | Where-Object { $_.Id -gt 4 -and $_.Threads.Count -gt 0 -and -not @($_.Threads | Where-Object { $_.ThreadState -ne 'Wait' -or $_.WaitReason -ne 'Suspended' }).Count } | ForEach-Object { $_.ProcessName }) }catch{}
+    $run=@($held | Where-Object { $_ -match '(?i)^(Runner\.|provisioner|hosted|powershell|pwsh|cmd|bash|conhost|node)' }).Count
+    return ('guard lines in the log {0}, alarms {1}, saying paused yes {2}, no {3}; programs paused on the machine {4}, of them the test runner''s own {5}; ' -f $g.Count,$al,$pt,$pf,$held.Count,$run)
+}
 function Facts{
     $os=Get-CimInstance Win32_OperatingSystem; $cpu=(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
     $rt='?'; $defs='?'; try{ $s=Get-MpComputerStatus -ErrorAction Stop; $rt=$s.RealTimeProtectionEnabled; $defs=$s.AntivirusSignatureVersion }catch{ $rt='no answer' }
@@ -27,6 +37,7 @@ function Facts{
         $exe=Join-Path $Dir 'YUMRAM.exe'; $log=Join-Path $Dir 'YUMRAM.log'; $ll=0; $lb=0
         try{ $fs=New-Object IO.FileStream($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite); try{ $lb=$fs.Length }finally{ $fs.Close() } }catch{}
         $f=('YUMRAM running {0}; YUMRAM.exe there {1}; its log {2:N0} bytes; ' -f (Yum-Count),(Test-Path -LiteralPath $exe),$lb)+$f
+        $f=(Guard-Lines $log)+$f
     }
     return $f
 }
@@ -83,11 +94,18 @@ switch($Stage){
     [IO.File]::WriteAllText($T0File,(Get-Date).ToString('o'))
     $p=Start-Process -FilePath (Join-Path $Dir 'YUMRAM.exe') -WorkingDirectory $Dir -PassThru
     Start-Sleep -Seconds 20
+    $ses=@(Get-Process -Name Runner.Listener,Runner.Worker,provisioner,powershell,YUMRAM -ErrorAction SilentlyContinue | ForEach-Object { '{0} session {1}' -f $_.ProcessName,$_.SessionId } | Sort-Object -Unique) -join ', '
+    Note ('sessions: {0}; this step runs in session {1}' -f $ses,[Diagnostics.Process]::GetCurrentProcess().SessionId)
     Note ('started with administrator rights {0}; after 20 s: {1}' -f $adm,(Facts))
 }
 'mark'{
     [IO.File]::WriteAllText($T0File,(Get-Date).ToString('o')); [IO.File]::WriteAllText($FirstFile,(Get-Date).ToString('o'))
     Note ('no YUMRAM file on this machine; the minutes start now: {0}' -f (Facts))
+}
+'look'{
+    $t0=[datetime]::Parse([IO.File]::ReadAllText($T0File)); $wait=($t0.AddSeconds($N)-(Get-Date)).TotalSeconds
+    if($wait -gt 0){ Start-Sleep -Seconds ([int][Math]::Min($wait,60)) }
+    Note ('{0:N0} s after the start: {1}' -f ((Get-Date)-$t0).TotalSeconds,(Facts))
 }
 'minute'{
     $t0=[datetime]::Parse([IO.File]::ReadAllText($T0File)); $at=$t0.AddMinutes($N); $wait=($at-(Get-Date)).TotalSeconds

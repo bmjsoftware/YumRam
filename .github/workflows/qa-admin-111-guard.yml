@@ -1,35 +1,31 @@
+# 28 Dec 2026 (line 111): the form "exclusions removed only" again on three machines, with short looks during the first two
+# minutes that print numbers only: lines of YUMRAM's own log about its guard, and how many programs are paused on the machine.
 # YUMRAM QA (28 Dec 2026, CEO D-207, line 111): nine of GitHub's Windows 11 machines, which come with real-time protection on.
 # The one-step test lost its machine 11 times of 11 with YUMRAM as administrator; the same minutes cut into steps lost 0 of 3.
 # The one-step test does three things before YUMRAM is installed. Here each is done ALONE on three machines, then the
 # newest test build runs with administrator rights for ten minutes, every minute its own short step.
 # GitHub's machines only, read-only rights, no repository secrets, nothing stored but the log (no setup, no files).
 # Protection only goes up; no exclusion is added; samples are never sent (read back before anything of ours is there).
-name: qa-admin-111-one
+name: qa-admin-111-guard
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/admin-111-one' ]
+    branches: [ 'qa/admin-111-guard' ]
 permissions:
   contents: read
 env:
   APP_COMMIT: b65ae3d3b87840c2aab17d7d7a1413e7a98a5c34
 jobs:
   watch:
-    name: one ${{ matrix.setting }} ${{ matrix.name }}
+    name: guard ${{ matrix.setting }} ${{ matrix.name }}
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix:
         include:
           - { name: 1, setting: excl }
           - { name: 2, setting: excl }
           - { name: 3, setting: excl }
-          - { name: 1, setting: cloud }
-          - { name: 2, setting: cloud }
-          - { name: 3, setting: cloud }
-          - { name: 1, setting: file }
-          - { name: 2, setting: file }
-          - { name: 3, setting: file }
     runs-on: windows-11-arm
     timeout-minutes: 50
     steps:
@@ -81,10 +77,50 @@ jobs:
         timeout-minutes: 3
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage start -Label "${{ matrix.setting }} ${{ matrix.name }}"
-      - name: Minute 1
+      - name: Look at 26 seconds
         timeout-minutes: 3
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage minute -N 1 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 26 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Look at 32 seconds
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 32 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Look at 38 seconds
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 38 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Look at 44 seconds
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 44 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Look at 50 seconds
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 50 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Look at 56 seconds
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 56 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Look at 62 seconds
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 62 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Look at 70 seconds
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 70 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Look at 80 seconds
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 80 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Look at 90 seconds
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 90 -Label "${{ matrix.setting }} ${{ matrix.name }}"
+      - name: Look at 105 seconds
+        timeout-minutes: 3
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Ci\AdminWatch.ps1 -Mode with -Stage look -N 105 -Label "${{ matrix.setting }} ${{ matrix.name }}"
       - name: Minute 2
         timeout-minutes: 3
         shell: powershell
