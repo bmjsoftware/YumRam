@@ -11,6 +11,7 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('new','old')][string]$Kind,
     [string]$Setup='',
     [string]$Tag='v5.29.0',
+    [string]$What='the logging build',
     [string]$Label='',
     [int]$Starts=150,
     [int]$FreshEvery=25,
@@ -61,7 +62,7 @@ function Get-Cpu([int[]]$Pids){
 # ---- the setup
 if($Kind -eq 'new'){
     if(-not $Setup -or -not (Test-Path -LiteralPath $Setup)){ throw 'no setup given for -Kind new' }
-    $setupFile=$Setup; $h=(Get-FileHash -LiteralPath $setupFile -Algorithm SHA256).Hash.ToLowerInvariant(); $src='built in this run (not published)'; $v='the logging build'
+    $setupFile=$Setup; $h=(Get-FileHash -LiteralPath $setupFile -Algorithm SHA256).Hash.ToLowerInvariant(); $src='built in this run (not published)'; $v=$What
 } else {
     $v=$Tag.TrimStart('v'); $n="YUMRAM-Setup-$v.exe"
     $o=Invoke-Native { gh api "repos/bmjsoftware/YumRam/releases/tags/$Tag" }; if($LASTEXITCODE){ throw ('release {0}: {1}' -f $Tag,($o -join ' ')) }
