@@ -1,15 +1,15 @@
 # YUMRAM QA (28 Dec 2026, CEO D-274): the way back to automatic DNS through Windows' own Settings, on a Windows 11 test machine.
 # GitHub's machines only, read-only rights, no secrets, nothing published but the text result.
-name: qa-dns-settings-row
+name: qa-dns-advanced-row
 on:
   workflow_dispatch:
   push:
-    branches: [ 'qa/dns-settings-row' ]
+    branches: [ 'qa/dns-advanced-row' ]
 permissions:
   contents: read
 jobs:
   row:
-    name: dns settings w11
+    name: dns advanced w11
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:
@@ -19,5 +19,5 @@ jobs:
       - name: Follow the steps in Windows' Settings
         shell: powershell
         run: |
-          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/DnsSettingsRow.ps1 -Out "$env:RUNNER_TEMP/qa"
+          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/DnsAdvancedRow.ps1 -Out "$env:RUNNER_TEMP/qa"
           exit $LASTEXITCODE

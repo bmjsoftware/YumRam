@@ -1,7 +1,7 @@
 #requires -Version 5.1
-# YUMRAM QA (28 Dec 2026, CEO D-274): the way back to automatic DNS through Windows' own Settings, followed on the screen of a
-# Windows 11 test machine, and where Windows keeps DNS servers that somebody enters there. GitHub's machines only. Nothing of
-# YUMRAM runs. No address of the machine goes into the log.
+# YUMRAM QA (28 Dec 2026, CEO D-274): the way back to automatic DNS through the settings of the network adapter itself (Settings >
+# Network & internet > Advanced network settings), followed on the screen of a Windows 11 test machine. A program that changes DNS
+# changes it at the adapter. GitHub's machines only. Nothing of YUMRAM runs. No address of the machine goes into the log.
 param([string]$Out="$env:RUNNER_TEMP\qa")
 $ErrorActionPreference='Continue'
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){ Write-Host 'This runs only on a GitHub Actions machine.'; exit 2 }
@@ -51,43 +51,34 @@ function Choose($Win,[string]$What){
 }
 function Save-It{ $s=(Get-Items (Get-SettingsWindow 5)) | Where-Object { $_.Kind -eq 'Button' -and $_.Name -eq 'Save' } | Select-Object -First 1; if(-not $s){ Say 'no Save button'; return $false }; Say ('pressing "Save": {0}' -f (Press $s.El)); Start-Sleep 6; return $true }
 
-$verdict='NOT RUN'
+function Tell([string]$Title,[string]$Text){ $x=Clean $Text; if($x.Length -gt 1500){ $x=$x.Substring(0,1500) }; Say ('{0}: {1}' -f $Title,$x); Write-Host ('::notice title={0}::{1}' -f $Title,$x) }
+function Get-Names($Win){ $l=New-Object Collections.Generic.List[string]; foreach($i in (Get-Items $Win)){ if($i.Kind -in 'Text','Button','ComboBox','ListItem','Hyperlink','Group'){ $s=('[{0}] {1}' -f $i.Kind,$i.Name); if(-not $l.Contains($s)){ $l.Add($s) } } }; return (($l | Select-Object -First 70) -join ' / ') }
+
+$verdict='NOT RUN'; $name=[string]$adapter.Name
 try{
-    Say ('before: {0}; a website is found: {1}' -f (Get-State),(Test-Site)); Show-Places 'before'
+    Tell 'A0 start' ('the connection is called "{0}"; before: {1}' -f $name,(Get-State))
     Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses '1.1.1.2','1.0.0.2'; Start-Sleep 2
-    $set=Get-State; Say ('two servers set, as a DNS program does: {0}; a website is found: {1}' -f $set,(Test-Site)); Show-Places 'set'
-    if($set -eq 'automatic'){ throw 'the starting state was not reached' }
-    Start-Process 'ms-settings:network-ethernet'; Start-Sleep 8
-    $w=Get-SettingsWindow; if(-not $w){ throw 'the Settings window did not open' }
-    if(-not (Find-Edit $w)){
-        Show-Items $w 'the page as it opened'
-        $card=(Get-Items $w) | Where-Object { $_.Kind -in 'Button','ListItem','Group' -and ($_.Name -match '(?i)^(ethernet|network)' ) -and $_.Name -notmatch '(?i)internet$' } | Select-Object -Last 1
-        if($card){ Say ('opening "{0}": {1}' -f $card.Name,(Press $card.El)); Start-Sleep 4 }
-    }
-    Show-Items (Get-SettingsWindow 5) 'the page with the network'
+    $set=Get-State; Say ('two servers set at the adapter: {0}' -f $set); if($set -eq 'automatic'){ throw 'the starting state was not reached' }
+    Start-Process 'ms-settings:network'; Start-Sleep 8; $w=Get-SettingsWindow; if(-not $w){ throw 'the Settings window did not open' }
+    Tell 'A1 Network page' (Get-Names $w)
+    $adv=(Get-Items $w) | Where-Object { $_.Name -like 'Advanced network settings*' -and $_.Kind -in 'Button','ListItem','Hyperlink','Group' } | Select-Object -First 1
+    if($adv){ Say ('opening "{0}": {1}' -f $adv.Name,(Press $adv.El)); Start-Sleep 6 }else{ Say 'no such entry on this page; opened by its address'; Start-Process 'ms-settings:network-advancedsettings'; Start-Sleep 8 }
+    $w=Get-SettingsWindow 10; Tell 'A2 Advanced page' (Get-Names $w)
+    $row=(Get-Items $w) | Where-Object { $_.Name -like ($name+'*') -and $_.Kind -in 'Button','Group','ListItem','Custom' } | Select-Object -First 1
+    if(-not $row){ throw 'the row of the connection was not found' }
+    $did=''; try{ ([Windows.Automation.ExpandCollapsePattern]$row.El.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand(); $did='opened' }catch{ $did=[string](Press $row.El) }
+    Say ('the row "{0}" ({1}): {2}' -f $row.Name,$row.Kind,$did); Start-Sleep 4
+    $w=Get-SettingsWindow 5; Tell 'A3 the row opened' (Get-Names $w)
+    $more=(Get-Items $w) | Where-Object { $_.Name -match '(?i)additional properties' -and $_.Kind -ne 'Text' } | Select-Object -First 1
+    if(-not $more){ throw 'no entry with "additional properties"' }
+    Say ('opening "{0}": {1}' -f $more.Name,(Press $more.El)); Start-Sleep 6
+    $w=Get-SettingsWindow 5; Tell 'A4 the connection page' (Get-Names $w)
     $d=Open-Dialog; if(-not $d){ throw 'no Edit button next to "DNS server assignment"' }
-    Show-Items $d 'after Edit'
     if(-not (Choose $d 'Automatic*')){ throw 'Automatic could not be chosen' }
     if(-not (Save-It)){ throw 'Save could not be pressed' }
-    $now=Get-State; $site=Test-Site; Say ('after Save: {0}; a website is found: {1}' -f $now,$site); Show-Places 'after Save'
+    $now=Get-State; $site=Test-Site; Tell 'A5 after Save' ('{0}; a website is found: {1}' -f $now,$site)
     $verdict=if($now -eq 'automatic' -and $site -eq 'yes'){'PASS'}else{'FAIL'}
-}catch{ Say ('stopped: {0}' -f $_.Exception.Message); try{ $w=Get-SettingsWindow 3; if($w){ Show-Items $w 'the page at the stop' } }catch{} }
-Say ('ROW D1 (Windows'' own Settings bring back automatic DNS): {0}' -f $verdict); Write-Host ("::notice title=D1::{0}" -f $verdict)
-
-# D2, a look: where Windows keeps servers entered in Settings (nothing is graded).
-$where='NOT RUN'
-try{
-    if($verdict -ne 'PASS'){ throw 'D1 did not pass' }
-    $d=Open-Dialog; if(-not $d){ throw 'no Edit button' }
-    if(-not (Choose $d 'Manual*')){ throw 'Manual could not be chosen' }
-    Start-Sleep 2; $w=Get-SettingsWindow 5
-    $t=(Get-Items $w) | Where-Object { $_.Name -match 'IPv4' } | Select-Object -First 1
-    if($t){ $tog=(Get-Items $w) | Where-Object { $_.Name -match 'IPv4' -and $_.Kind -in 'Button','CheckBox' } | Select-Object -First 1; if($tog){ try{ ([Windows.Automation.TogglePattern]$tog.El.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)).Toggle(); Say 'IPv4 switched on' }catch{ Say 'IPv4 switch not pressed' } } }
-    Start-Sleep 2; $w=Get-SettingsWindow 5; Show-Items $w 'after Manual and IPv4'
-    $e=@((Get-Items $w) | Where-Object { $_.Kind -eq 'Edit' }) | Select-Object -First 1; if(-not $e){ throw 'no field' }
-    ([Windows.Automation.ValuePattern]$e.El.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)).SetValue('9.9.9.9'); Start-Sleep 1
-    [void](Save-It); Show-Places 'entered in Settings'; $where=Get-State
-}catch{ Say ('D2 stopped: {0}' -f $_.Exception.Message) }
-Say ('LOOK D2 (servers entered in Settings are kept as): {0}' -f $where); Write-Host ("::notice title=D2::{0}" -f $where)
+}catch{ Tell 'A stopped' ([string]$_.Exception.Message); try{ $w=Get-SettingsWindow 3; if($w){ Tell 'A the page at the stop' (Get-Names $w) } }catch{} }
+Tell 'ROW A' ('back to automatic DNS through "Advanced network settings": {0}; a cable connection, no Wi-Fi on this machine' -f $verdict)
 Set-DnsClientServerAddress -InterfaceIndex $idx -ResetServerAddresses -ErrorAction SilentlyContinue
 if($verdict -eq 'PASS'){ exit 0 }; exit 1
