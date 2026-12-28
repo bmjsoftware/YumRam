@@ -63,6 +63,13 @@ function Admin-Texts($Win){
     return @($seen)
 }
 
+function Dump-Texts($Win,[string]$Tag,[int]$Max=90){
+    if($null -eq $Win){ Say ($Tag+': no window'); return }
+    $seen=New-Object Collections.Generic.List[string]
+    try{ foreach($e in $Win.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){ try{ $n=Wide ([string]$e.Current.Name); if($n.Length -gt 2 -and -not $seen.Contains($n)){ $seen.Add($n) } }catch{} } }catch{}
+    $k=0; foreach($x in $seen){ $k++; if($k -gt $Max){ Say ('{0}: ({1} more texts not printed)' -f $Tag,($seen.Count-$Max)); break }; if($x.Length -gt 220){ $x=$x.Substring(0,220)+' (cut)' }; Say ('{0} {1}: "{2}"' -f $Tag,$k,$x) }
+}
+
 # ---- the published setup
 $v=$Tag.TrimStart('v'); $n="YUMRAM-Setup-$v.exe"
 $o=Invoke-Native { gh api "repos/bmjsoftware/YumRam/releases/tags/$Tag" }; if($LASTEXITCODE){ throw ('release {0}: {1}' -f $Tag,($o -join ' ')) }
@@ -101,6 +108,7 @@ try{
     # ---- the setup, run by that account into its own default place
     $dir=Join-Path $la 'Programs\YUMRAM'
     $p=Start-Process -FilePath (Join-Path $work 'setup.exe') -ArgumentList '/S','/NoLaunch',"/D=$dir" -Credential $cred -LoadUserProfile -WorkingDirectory $work -PassThru
+    $null=$p.Handle
     if(-not $p.WaitForExit(300000)){ throw 'setup did not finish in 5 min' }
     $exe=Join-Path $dir 'YUMRAM.exe'
     if(-not (Test-Path -LiteralPath $exe)){ throw ('setup by the account without administrator rights left no YUMRAM.exe (exit {0})' -f $p.ExitCode) }
@@ -148,10 +156,15 @@ try{
         }
         $secs=[int]$sw.Elapsed.TotalSeconds; $win=Get-YumWin $pids; $txt2=Get-Text $win 'ClamStatus'
         Say ('SCAN: "Quick scan" {0}; first progress text "{1}"; last progress text "{2}"; the usual text was back: {3} after {4} s' -f $p4,(Wide $firstProg),(Wide $lastProg),$back,$secs)
-        Say ('SCAN: the small text now: "{0}"; virus scan "{1}"; headline "{2}"' -f (Wide $txt2),(Wide (Get-Text $win 'SumClamRun')),(Wide (Get-Text $win 'SumState')))
+        Say ('SCAN: the small text now: "{0}"; headline "{1}"' -f (Wide $txt2),(Wide (Get-Text $win 'SumState')))
         $slog=@(Get-LogSince $logf $t0 | Where-Object { $_ -match '(?i)scan' } | Select-Object -Last 12)
         foreach($x in $slog){ Say ('LOG scan: '+(Clean $x)) }
         Row 'R4' ([bool]$firstProg -and $back -and ((Last-Words $txt2) -match '^ransomware guard on \(.+\)$')) ('a Quick scan without administrator rights: progress seen: {0}; ended and the usual text back: {1} after {2} s; the virus scan line then reads "{3}"; the last words then "{4}"' -f [bool]$firstProg,$back,$secs,(Wide (Get-Text $win 'SumClamRun')),(Last-Words $txt2))
+
+        # what the page shows about the scan's result (every text of the window, so that a find is named, not guessed)
+        Dump-Texts (Get-YumWin $pids) 'AFTER SCAN'
+        $found=''; if($txt2 -match 'Last scan[^.]*?:\s*([\d,]+) files, ([\d,]+) found'){ $found=$Matches[2] }
+        Info 'R4b' ('the page after the scan says: files {0}; found {1}' -f $(if($txt2 -match 'Last scan[^.]*?:\s*([\d,]+) files'){ $Matches[1] }else{ 'not read' }),$(if($found -ne ''){ $found }else{ 'not read' }))
 
         # R5: what the screen says about administrator rights
         $adm=New-Object Collections.Generic.List[string]; foreach($x in $adm1){ if(-not $adm.Contains($x)){ $adm.Add($x) } }; foreach($x in @(Admin-Texts $win)){ if(-not $adm.Contains($x)){ $adm.Add($x) } }
