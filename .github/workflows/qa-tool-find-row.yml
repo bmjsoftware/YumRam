@@ -1,5 +1,5 @@
 # YUMRAM QA (28 Dec 2026, CEO D-251 and D-253): what a virus scan of the published version does with an ordinary tool, with
-# the threat database people have and with the unpublished one of another run; then "Move to quarantine" and the way back.
+# the threat database people have now (28 Dec: the first one published after the change); then "Move to quarantine" and the way back.
 # Published files only (checked against the release's own SHA-256) and one database our own build made; nothing is built.
 # GitHub's machines only, read-only rights, no repository secrets, nothing published but the test's text results.
 name: qa-tool-find-row
@@ -17,12 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { slot: t22-public, os: windows-2022, arm: public }
-          - { slot: t25-public, os: windows-2025, arm: public }
-          - { slot: t11-public, os: windows-11-arm, arm: public }
-          - { slot: t22-new, os: windows-2022, arm: new }
-          - { slot: t25-new, os: windows-2025, arm: new }
-          - { slot: t11-new, os: windows-11-arm, arm: new }
+          - { slot: t22-live, os: windows-2022, arm: live }
+          - { slot: t25-live, os: windows-2025, arm: live }
+          - { slot: t11-live, os: windows-11-arm, arm: live }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
@@ -34,7 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and the database
         run: |
-          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/ToolFindRow.ps1 -Out "$env:RUNNER_TEMP/qa" -Label '${{ matrix.slot }}' -ListArm ${{ matrix.arm }} -ListRun 52365895088
+          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/ToolFindRow.ps1 -Out "$env:RUNNER_TEMP/qa" -Label '${{ matrix.slot }}' -ListArm ${{ matrix.arm }} -OldSha 0dd090e43fe62312ca24a3c408aa4fc2ef5153923ed1bc61cd1973e40c5ab240
           exit $LASTEXITCODE
       - name: Keep the text results (30 days)
         if: always()

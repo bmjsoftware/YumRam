@@ -3,6 +3,8 @@
 # The published setup and a threat database (-ListArm: 'public' = the one people have; 'new' = the unpublished one of
 # another run, -ListRun) are used by a second account without administrator rights, made for this run (random password,
 # kept in memory only, never printed) and removed at its end.
+# -ListArm live = the list people have now, after the one with the tool's rule was replaced: the tool must be no find any more.
+# -OldSha = the replaced one; if that is still the public one, nothing is run.
 #   T0  the account has no administrator rights
 #   T1  the published program takes the database with its own update function and checks
 #   T2  a Quick scan: is a copy of this machine's own nssm.exe a find? is a harmless file that one rule of both databases looks for a find?
@@ -12,8 +14,9 @@
 param(
     [Parameter(Mandatory=$true)][string]$Out,
     [string]$Tag='v5.29.2',
-    [ValidateSet('public','new')][string]$ListArm='public',
+    [ValidateSet('public','new','live')][string]$ListArm='public',
     [string]$ListRun='',
+    [string]$OldSha='',
     [string]$Label=''
 )
 $ErrorActionPreference='Stop'; Set-StrictMode -Version 2
@@ -111,12 +114,13 @@ $who='qanoadmin'; $work='C:\QaNoAdmin'; $made=$false; $pids=@(); $dir=''; $serve
 try{
     # ---- the threat database of this arm
     $list=Join-Path $work 'list'; New-Item -ItemType Directory -Path $list,(Join-Path $work 'out') -Force | Out-Null
-    if($ListArm -eq 'public'){ $o=Invoke-Native { gh release download threat-db --repo bmjsoftware/YumRam --dir $list --clobber } }
+    if($ListArm -in 'public','live'){ $o=Invoke-Native { gh release download threat-db --repo bmjsoftware/YumRam --dir $list --clobber } }
     else { $o=Invoke-Native { gh run download $ListRun --repo bmjsoftware/YumRam --name new-list --dir $list } }
     if($LASTEXITCODE){ throw ('the threat database was not fetched: '+(Clean ($o -join ' '))) }
     $zipSha=Get-Sha (Join-Path $list 'yumram-threat-db.zip')
     Say ('Threat database of this arm: {0}{1}; files {2}; zip SHA-256 {3}; its signature file is there: {4}' -f $ListArm,$(if($ListArm -eq 'new'){' (run '+$ListRun+')'}else{''}),@(Get-ChildItem -LiteralPath $list -File).Count,$zipSha,(Test-Path -LiteralPath (Join-Path $list 'yumram-threat-db.sig')))
     if(-not $zipSha){ throw 'there is no database file' }
+    if($ListArm -eq 'live' -and $OldSha -and $zipSha -eq $OldSha){ throw 'the public list is still the old one; nothing is run' }
 
     # ---- the second account, without administrator rights
     $b=New-Object byte[] 18; $rng=[Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($b); $rng.Dispose()
@@ -223,7 +227,7 @@ try{
     if(-not $back){ Row 'T2' $false ('the scan did not end as expected; '+$facts) }
     elseif($notes.Count -eq 0){ Skip 'T2' ('the harmless file was not a find, so this row can''t tell a missing rule from a scan that reads nothing; '+$facts) }
     elseif($ListArm -eq 'public'){ Row 'T2' ($toolCopy.Count -gt 0) ('with the database people have: '+$facts) }
-    else { Row 'T2' (($toolCopy.Count -eq 0) -and ($toolAny.Count -eq 0)) ('with the unpublished database: '+$facts) }
+    else { Row 'T2' (($toolCopy.Count -eq 0) -and ($toolAny.Count -eq 0)) ('with the '+$(if($ListArm -eq 'live'){'list published now'}else{'unpublished database'})+': '+$facts) }
 
     # ---- T3 to T5: the button, and the way back (for the copy; in the 'new' arm for the harmless file)
     $target=$copy; $sha=$sha0; $card=@($toolCopy | Select-Object -First 1)
