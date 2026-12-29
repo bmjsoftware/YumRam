@@ -1,0 +1,42 @@
+# YUMRAM QA (29 Dec 2026): an old published version whose folder was moved with a link, with automatic updates on, and the way out of it.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 3 machines.
+name: qa-linked-folder
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/linked-folder' ]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: LinkedFolder ${{ matrix.tag }} ${{ matrix.case }}
+    runs-on: windows-2025
+    timeout-minutes: 260
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tag: v5.28.4, case: Linked }
+          - { tag: v5.27.0, case: Linked }
+          - { tag: v5.28.4, case: Plain }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The test
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/LinkedFolder5284.ps1 -Out "$env:RUNNER_TEMP/qa" -Tag ${{ matrix.tag }} -Case ${{ matrix.case }}
+          exit $LASTEXITCODE
+      - name: Keep the pictures and text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linked-folder-${{ matrix.tag }}-${{ matrix.case }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/pictures/*.png
+            ${{ runner.temp }}/qa/*.txt
