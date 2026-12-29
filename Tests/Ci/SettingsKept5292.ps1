@@ -7,6 +7,8 @@
 #   A1  answer: taken off while another program has the file open: what does the page say?
 #   A2  answer: what is in the file?
 #   A3  answer: the file is free again, YUMRAM stays open for 90 seconds: is it saved by itself?
+#       Only for this box: it is the one that turns the update check off. With the check on, 5.29.2 saves all settings after each check (every
+#       15 to 20 minutes), and any other save does it too. A3 does not count when an update check ended between A1 and A3.
 #   A4  answer: "Apply" once more: is it saved now?
 #   B1  answer: put on, saved; taken off while the file is open; YUMRAM closed and started again: how is the box?
 #   D1  answer: the box is off and saved; YUMRAM is started while another program reads the file and lets nobody else open it, only until
@@ -75,7 +77,8 @@ try{
 
     $from=@(Get-LogLines).Count; Set-Box 'off'; Block-File; $said=Push-Apply; Save-Screen '2-file-in-use'
     Answer 'A1' ('taken off while the file is open elsewhere: the page says "{0}"' -f $said); Answer 'A2' ('in the file: {0}; the box: {1}' -f (Get-Saved),(Get-Box)); Show-SaveLog $from
-    Free-File; Start-Sleep 90; Answer 'A3' ('90 seconds after the file was free again, YUMRAM still open: in the file: {0}' -f (Get-Saved))
+    Free-File; Start-Sleep 90; $checks=@(Get-LogLines | Select-Object -Skip $from | Where-Object { $_ -match 'Update check:' }).Count
+    Answer 'A3' ('90 seconds after the file was free again, YUMRAM still open: in the file: {0}; update checks in the log since A1: {1}{2}' -f (Get-Saved),$checks,$(if($checks){ ', SO THIS ANSWER DOES NOT COUNT' }else{ '' }))
     $said=Push-Apply; Answer 'A4' ('"Apply" once more: the page says "{0}", in the file: {1}' -f $said,(Get-Saved))
 
     Set-Box 'on'; [void](Push-Apply); if((Get-Saved) -ne 'on'){ throw 'NO RESULT for B1: it could not be put on again' }
