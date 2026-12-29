@@ -4,6 +4,7 @@
 #   -Part list   : the threat list could not be downloaded yet: the Security page's headline, the small text, the button
 #                  "Try now"; then the list can be downloaded and the button is pressed. After that the questions before a
 #                  program update are opened on the Updates page and closed with Cancel.
+#   -Part questions : only the questions before a program update.
 #   -Part update : the download of a new version fails three times: the message, no fourth try by itself, the button
 #                  "Install and restart" starts a new one; then downloads work again and the button is pressed once more.
 # "Can't be downloaded" is made with this machine's own hosts file (GitHub's file server is not reachable). It is not a PC
@@ -12,7 +13,7 @@
 # "NOT FOLLOWED", never a pass.
 param(
     [Parameter(Mandatory=$true)][string]$Out,
-    [Parameter(Mandatory=$true)][ValidateSet('list','update')][string]$Part,
+    [Parameter(Mandatory=$true)][ValidateSet('list','update','questions')][string]$Part,
     [Parameter(Mandatory=$true)][string]$Tag,
     [string]$Label=''
 )
@@ -79,18 +80,35 @@ function Get-Question{
     foreach($top in @($AE::RootElement,$w)){ if($null -eq $top){ continue }; foreach($x in $top.FindAll($Kids,$Any)){ try{ if(($p -contains [int]$x.Current.ProcessId) -and [string]$x.Current.ClassName -eq '#32770'){ return $x } }catch{} } }
     return $null
 }
-function Follow-Question([string]$Step,[string]$How){
-    if(-not (Wait-For 15 { $null -ne (Get-Question) })){ Not-Followed $Step ('no question opened after: '+$How); return }
-    $q=Get-Question; $said=@(); $buttons=@{}
+Add-Type -Namespace Qa -Name Dlg -MemberDefinition @'
+[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindowEx(System.IntPtr parent,System.IntPtr after,string cls,string title);
+[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr w,System.Text.StringBuilder s,int max);
+[DllImport("user32.dll")] public static extern System.IntPtr PostMessage(System.IntPtr w,uint m,System.IntPtr a,System.IntPtr b);
+'@
+# What a question says and which buttons it has: first as a screen reader reads it, else from its own windows.
+function Read-Question($q){
+    $said=@(); $buttons=@{}
     foreach($x in $q.FindAll($Deep,$Any)){ try{ $c=$x.Current.ControlType; if($c -eq [Windows.Automation.ControlType]::Text){ $said+=[string]$x.Current.Name }elseif($c -eq [Windows.Automation.ControlType]::Button){ $buttons[[string]$x.Current.Name]=$x } }catch{} }
-    $text=$said -join ' '
+    if(-not $buttons.Count){
+        $top=[IntPtr][int]$q.Current.NativeWindowHandle
+        foreach($cls in 'Static','Button'){ $h=[IntPtr]::Zero; while(($h=[Qa.Dlg]::FindWindowEx($top,$h,$cls,[NullString]::Value)) -ne [IntPtr]::Zero){ $s=New-Object Text.StringBuilder 8000; [void][Qa.Dlg]::GetWindowText($h,$s,8000); $one=([string]$s).Replace('&',''); if($one){ if($cls -eq 'Static'){ $said+=$one }else{ $buttons[$one]=$h } } } }
+    }
+    return @{Text=($said -join ' ');Buttons=$buttons}
+}
+function Follow-Question([string]$Step,[string]$How){
+    $script:Read=$null
+    $ready=Wait-For 20 { $x=Get-Question; if($null -eq $x){ return $false }; $script:Read=Read-Question $x; return ($script:Read.Buttons.Count -gt 0 -and $script:Read.Text.Length -gt 0) }
+    $q=Get-Question; if($null -eq $q){ Not-Followed $Step ('no question opened after: '+$How); return }
+    if(-not $ready){ Not-Followed $Step ('the question "{0}" opened, but its text could not be read by the test' -f [string]$q.Current.Name); return }
+    $text=$script:Read.Text; $buttons=$script:Read.Buttons
     Say ('{0}: the question "{1}" reads: "{2}"; buttons: {3}' -f $Step,[string]$q.Current.Name,$text,(@($buttons.Keys | Sort-Object) -join ', '))
     Row $Step ($text.Length -gt 20 -and $buttons.ContainsKey('OK') -and $buttons.ContainsKey('Cancel') -and $text -notmatch '(?i)licen[cs]e|terms') ('"{0}" has OK and Cancel and says nothing about licence terms: "{1}"' -f [string]$q.Current.Name,$text)
-    if($buttons.ContainsKey('Cancel')){ $r=Press-El $buttons['Cancel']; Row ($Step+' cancel') (Wait-For 15 { $null -eq (Get-Question) }) ('Cancel {0}; the question is closed and nothing was started; the page says: "{1}"' -f $r,(Get-Text 'Details')) }
+    if($buttons.ContainsKey('Cancel')){ $b=$buttons['Cancel']; $r=$(if($b -is [IntPtr]){ [void][Qa.Dlg]::PostMessage($b,0xF5,[IntPtr]::Zero,[IntPtr]::Zero); 'pressed' }else{ Press-El $b }); Row ($Step+' cancel') (Wait-For 15 { $null -eq (Get-Question) }) ('Cancel {0}; the question is closed and nothing was started; the page says: "{1}"' -f $r,(Get-Text 'Details')) }
 }
 
 try{
-    if($Part -eq 'list'){
+    if($Part -ne 'update'){
+        if($Part -eq 'questions'){ Install-Fresh; Start-Yum; Start-Sleep 60 } else {
         Set-Reachable $false; Install-Fresh; Start-Yum; Start-Sleep 60
         Say ('Security button {0}' -f (Press-Id 'Security')); [void](Wait-For 60 { (Get-Text 'ClamStatus').Length -gt 0 -and (Get-Text 'SumState') -notmatch 'Checking' }); Start-Sleep 10
         foreach($id in 'SumState','SumFix','ClamStatus','ClamUpdate'){ Say (Show-Id $id) }
@@ -106,17 +124,21 @@ try{
             $ok=Wait-For 600 { $t=Get-Text 'ClamStatus'; $t.StartsWith('YUMRAM virus scanner') -and $t -notmatch 'not fully protected yet' }
             Row 'L4 press' $ok ('"Try now" {0}; after {1:N0} s the small text reads "{2}"; the button now reads "{3}"' -f $r,$sw.Elapsed.TotalSeconds,(Get-Text 'ClamStatus'),(Get-Text 'ClamUpdate'))
         }
+        }
         # ---- the questions before a program update
         Say ('Updates button {0}' -f (Press-Id 'Updates'))
         $done=Wait-For 480 { $t=Get-Text 'SumApps'; $t.Length -gt 0 -and $t -ne '--' -and $t -notmatch 'checking' }
         Say ('the program check has ended: {0}; {1}' -f $done,(Show-Id 'SumApps')); Start-Sleep 5
         $count=0; if(-not [int]::TryParse((Get-Text 'SumApps'),[ref]$count) -or $count -lt 1){ Not-Followed 'T1 one program' ('no program update was offered on this machine: "{0}"' -f (Get-Text 'SumApps')) } else {
-            $list=Find-Id (Get-Win) 'Items'; $got=$false
-            foreach($x in @($list.FindAll($Deep,(New-Object Windows.Automation.PropertyCondition($AE::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem))) | Select-Object -First 12)){
-                try{ ([Windows.Automation.SelectionItemPattern]$x.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select() }catch{ continue }
-                Start-Sleep 1; if((Get-Text 'Act') -match '^Update to '){ $got=$true; break }
+            $list=Find-Id (Get-Win) 'Items'; $got=$false; $seen=0
+            for($page=0; $page -lt 25 -and -not $got; $page++){
+                foreach($x in @($list.FindAll($Deep,(New-Object Windows.Automation.PropertyCondition($AE::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem))))){
+                    try{ ([Windows.Automation.SelectionItemPattern]$x.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); $seen++ }catch{ continue }
+                    Start-Sleep 1; if((Get-Text 'Act') -match '^Update to '){ $got=$true; break }
+                }
+                if(-not $got){ try{ $sp=[Windows.Automation.ScrollPattern]$list.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern); if($sp.Current.VerticalScrollPercent -ge 100 -or -not $sp.Current.VerticallyScrollable){ break }; $sp.ScrollVertical([Windows.Automation.ScrollAmount]::LargeIncrement); Start-Sleep 1 }catch{ break } }
             }
-            if(-not $got){ Not-Followed 'T1 one program' 'no line with a button "Update to ..." among the first twelve' } else { Say (Show-Id 'Act'); $r=Press-Id 'Act'; Follow-Question 'T1 one program' ('the button on the right was '+$r) }
+            if(-not $got){ Not-Followed 'T1 one program' ('no line with a button "Update to ..." among {0} lines looked at; the button of the last one: "{1}"' -f $seen,(Get-Text 'Act')) } else { Say (Show-Id 'Act'); $r=Press-Id 'Act'; Follow-Question 'T1 one program' ('the button on the right was '+$r) }
             $r=Press-Id 'UpdateAll'; Follow-Question 'T2 all programs' ('"Update all programs" was '+$r)
         }
     } else {
