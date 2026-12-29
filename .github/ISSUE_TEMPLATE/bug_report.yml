@@ -4,7 +4,7 @@ labels: ["bug"]
 body:
   - type: markdown
     attributes:
-      value: "Thanks for helping make YUMRAM better. Only \"What happened\" is needed. You can leave the rest empty."
+      value: "Thanks for helping make YUMRAM better. Only a title and \"What happened\" are needed. You can leave the rest empty."
   - type: markdown
     attributes:
       value: |
