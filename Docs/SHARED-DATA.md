@@ -5,7 +5,7 @@ data), covers both kinds below. Before anything is sent, YUMRAM shows you the ex
 shared") and asks once: **Yes, share automatically** or **No thanks**. Nothing is sent without that one yes. Once it is
 on, new results are sent by themselves after each game YUMRAM noticed and after each "Measure games" (at most 5 sends a day; from version 5.29.1 game results at least 10 minutes apart and at most 20 sends a day). YUMRAM notices games while Automatic care is on. A game it noticed is still sent if you turn Automatic care off later; turning off "Share my game results" is what stops sending.
 You never have to send anything yourself, and Settings > Privacy and data > "See what is shared" shows it any
-time, in plain words, with the exact text one click away. Turning it off stops sending at once and drops what was not sent yet.
+time, in plain words, with the exact text one click away. Turning it off stops sending at once and drops what was not sent yet. One mistake of ours: up to and including YUMRAM 5.29.2, turning it off may not be saved, for example when another program is using YUMRAM's settings file at that moment. Sharing can then be on again after you close YUMRAM and open it again, and games you played in between can be sent too. [Point 53 on our list of known problems](https://github.com/bmjsoftware/YumRam/issues/158) says how to see whether your choice was kept.
 This page shows what the YUMRAM results
 server keeps from it, field by field. The proof is the server's own code, which is short and public:
 [`Server/community-worker.js`](../Server/community-worker.js). The server keeps only the fields listed in its two
@@ -187,8 +187,7 @@ kept off.
 ## 5. Changing your mind
 
 Turn sharing off any time in Settings > Privacy and data. To have a result you already sent removed, e-mail
-bmjsoftware@gmail.com with the day you sent it (UTC) and your processor name, plus your graphics card and one game you
-played if you shared game results. The server keeps no name, address or account, so these are what we can match on, and
+bmjsoftware@gmail.com with your processor name, plus your graphics card and one game you played if you shared game results. You don't have to look these up: open Settings > Privacy and data in YUMRAM and press "See what is shared…". Once YUMRAM has noticed a game, that window shows them as "CPU", "Graphics card" and your games. If you still know roughly on which day you played, tell us that too; it helps, but it isn't needed. The server keeps no name, address or account, so these are what we can match on, and
 we will delete the matching results. At the moment, we can't take them out of the monthly record described in section 4.
-What was already added there stays until that record is deleted. A very similar result from someone else on the same day could be removed with it. Please use e-mail rather than a GitHub issue, so your PC details do not
+What was already added there stays until that record is deleted, and it can still count in the combined numbers built from it. A very similar result from someone else could be removed with it. Please use e-mail rather than a GitHub issue, so your PC details do not
 have to be posted in public.
