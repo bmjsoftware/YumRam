@@ -1,13 +1,17 @@
 #requires -Version 5.1
 # QA, 29 Dec 2026: the steps of a text about settings that weren't kept, followed on a screen, on the published 5.29.2.
-# GITHUB'S MACHINES ONLY. It stops at once anywhere else. No app code is built or changed. No game runs here, so nothing is shared.
+# GITHUB'S MACHINES ONLY. It stops at once anywhere else. No app code is built or changed. NOTHING IS SENT: no game runs here, and this copy has
+# no address of a results server in its settings (checked again before and after).
 #   W0  control: "About" says that update checks and sharing are on, as in the settings file
 #   W1  both are switched off while another program has the settings file open: the page says it is saved. (A click on the sharing box saves at once,
 #       so the file is open before that. The boxes are switched by Windows' own way for programs, not by a mouse click.)
 #   W2  step 1: "Exit YUMRAM" from the icon next to the clock
 #   W3  steps 2 and 3: YUMRAM is opened again, "About", "ON THIS PC NOW": the lines say that both are on again
+#   P1  answer by the published program's own functions, called by this test: which games would it pick for sending now? One made-up game,
+#       started after the switch was set to off in W1. It is in a file of this test only; YUMRAM never sees it.
 #   W4  set again in Settings, "Apply", nothing in the way
 #   W5  steps 1 to 3 once more: the lines say that both are off
+#   P2  control: after a save that worked, the same made-up game is not picked
 param([Parameter(Mandatory=$true)][string]$Out,[string]$Tag='v5.29.2')
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
@@ -53,6 +57,21 @@ function Set-BothOff{
     Open-Part 'Privacy and data' 'Game results'; Set-Off 'CommunityShareResults' 'Share my game results'
     Open-Part 'General' 'Updates'; Set-Off 'UpdateCheckEnabled' 'Check GitHub for a new YUMRAM'
 }
+# The published program's own choice of games, with the settings file as it is now and one made-up game.
+function Get-Picked([datetime]$Started){
+    $own=Join-Path $Out 'pick'; New-Item -ItemType Directory -Path $own -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $own 'game-sessions.json'),('[{{"Name":"QA made-up game","Started":"{0}","Minutes":30,"Local":false}}]' -f $Started.ToString('o')))
+    $c=@{}; foreach($p in ([IO.File]::ReadAllText($cfg) | ConvertFrom-Json).PSObject.Properties){ $c[$p.Name]=$p.Value }
+    $script:Yum=@{Config=$c;ConfigDirectory=$own}
+    $need=@{'Core\Community.ps1'=@('Get-YumGamesShareSince','Get-YumGameSessionsForSharing','Test-YumGameSessionShareable','Test-YumHasField','Get-YumFieldNames');'Core\Games.ps1'=@('Get-YumGameSessionPath','Read-YumJsonList')}
+    foreach($k in $need.Keys){
+        $tk=$null; $er=$null; $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $dir $k),[ref]$tk,[ref]$er); $have=$ast.FindAll({$args[0] -is [Management.Automation.Language.FunctionDefinitionAst]},$true)
+        foreach($n in $need[$k]){ $x=@($have | Where-Object { $_.Name -eq $n })[0]; if(-not $x){ throw "no function $n in the published $k" }; . ([scriptblock]::Create($x.Extent.Text)) }
+    }
+    $since=[string](Get-YumGamesShareSince); $n=@(Get-YumGameSessionsForSharing -Since $since).Count
+    Say ('the published functions: games count from "{0}", games picked: {1}' -f $since,$n); return $n
+}
+function Test-NoServer{ $c=[IO.File]::ReadAllText($cfg) | ConvertFrom-Json; return [string]::IsNullOrWhiteSpace([string]$c.CommunityEndpoint) }
 # "About": the heading, and the line below it.
 function Read-Now{
     $b=Get-El 'About'; if(-not $b){ throw 'no "About"' }; Say ('the button reads "{0}"' -f $b.Current.Name); Invoke-El $b; Start-Sleep 6
@@ -69,17 +88,21 @@ try{
     $d=Join-Path $Out 'pub'; $o=Invoke-Native { gh release download $Tag --repo bmjsoftware/YumRam --dir $d --clobber --pattern $n }; if($LASTEXITCODE){ throw ($o -join ' ') }
     $file=Join-Path $d $n; if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $sha){ throw 'not the published file' }
     Say ('DOWNLOADS: 1 installer of {0} by this job' -f $v)
-    Install-Qa $file; Set-Config @{UpdateCheckEnabled=$true;CommunityShareResults=$true;CommunityShareAsked=$true;Logging=$true}; Start-Yum
+    Install-Qa $file; Set-Config @{UpdateCheckEnabled=$true;CommunityShareResults=$true;CommunityShareAsked=$true;CommunityGamesListVersion=2;CommunityEndpoint='';CommunityEndpoint5287=$true;Logging=$true}; Start-Yum
+    if(-not (Test-NoServer)){ throw 'NO RESULT: the settings hold the address of a server' }
     $t=Read-Now; Result 'W0' (Test-Line $t 'on') ('at first: file: update check {0}, sharing {1}; the line: "{2}"' -f (Get-Saved 'UpdateCheckEnabled'),(Get-Saved 'CommunityShareResults'),$t)
     if(-not (Test-Line $t 'on')){ throw 'NO RESULT: both were not on at first' }
 
     Block-File; Set-BothOff; $said=Push-Apply; Save-Screen '1-said-saved'
     Result 'W1' ($said -match 'saved' -and (Get-Saved 'UpdateCheckEnabled') -eq 'on' -and (Get-Saved 'CommunityShareResults') -eq 'on') ('the page says "{0}"; in the file: update check {1}, sharing {2}' -f $said,(Get-Saved 'UpdateCheckEnabled'),(Get-Saved 'CommunityShareResults'))
+    $game=Get-Date; Start-Sleep 5
     Step-One 'W2'; Free-File
     Start-Yum; $t=Read-Now; Save-Screen '2-about'; Result 'W3' (Test-Line $t 'on') ('steps 2 and 3: the line shows that both are on again: "{0}"' -f $t)
+    $n=Get-Picked $game; Result 'P1' ((Get-Saved 'CommunityShareResults') -eq 'on' -and $n -eq 1) ('sharing is {0} in the file, and of 1 game played after it was switched off, {1} would be picked for sending' -f (Get-Saved 'CommunityShareResults'),$n)
 
     Set-BothOff; $said=Push-Apply; Result 'W4' ($said -match 'saved' -and (Get-Saved 'UpdateCheckEnabled') -eq 'off' -and (Get-Saved 'CommunityShareResults') -eq 'off') ('set again: the page says "{0}"; in the file: update check {1}, sharing {2}' -f $said,(Get-Saved 'UpdateCheckEnabled'),(Get-Saved 'CommunityShareResults'))
-    Step-One 'W5-1'; Start-Yum; $t=Read-Now; Save-Screen '3-about-again'; Result 'W5' (Test-Line $t 'off') ('steps 1 to 3 once more: "{0}"' -f $t)
+    $n=Get-Picked $game; Result 'P2' ((Get-Saved 'CommunityShareResults') -eq 'off' -and $n -eq 0) ('after a save that worked: sharing is {0} in the file, games picked: {1}' -f (Get-Saved 'CommunityShareResults'),$n)
+    Step-One 'W5-1'; Start-Yum; $t=Read-Now; Save-Screen '3-about-again'; Result 'W5' (Test-Line $t 'off') ('steps 1 to 3 once more: "{0}"' -f $t); Say ('no address of a server in the settings at the end: {0}' -f (Test-NoServer))
 }catch{ Result 'WHOLE' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen 'error' }finally{ Free-File }
-$ran=@($script:Rows).Count; Result 'END' ($ran -eq 7) ('rows run / rows planned: {0} / 7' -f $ran)
+$ran=@($script:Rows).Count; Result 'END' ($ran -eq 9) ('rows run / rows planned: {0} / 9' -f $ran)
 Say ('pictures: {0}, not looked at yet' -f @(Get-ChildItem $pics).Count); Stop-Yum; Finish
