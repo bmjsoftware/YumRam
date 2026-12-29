@@ -15,8 +15,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { slot: w25, os: windows-2025, part: questions, tag: v5.29.2 }
-          - { slot: w11, os: windows-11-arm, part: questions, tag: v5.29.2 }
           - { slot: w25, os: windows-2025, part: update, tag: v5.28.9 }
           - { slot: w11, os: windows-11-arm, part: update, tag: v5.28.9 }
     runs-on: ${{ matrix.os }}

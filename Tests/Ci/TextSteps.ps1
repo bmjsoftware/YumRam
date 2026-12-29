@@ -155,8 +155,9 @@ try{
             # The message goes back to its first text at a later look for updates (about every 15 minutes), still without a try.
             $sw=[Diagnostics.Stopwatch]::StartNew(); $back=Wait-For 1500 { (Get-Text 'UpdateText') -match 'downloads it in the background' }; $min=$sw.Elapsed.TotalMinutes+10; Start-Sleep 150
             Row 'U3b the message later' ($back -and (Get-Fails) -eq $was) ('about {0:N0} minutes after the third failure the message reads: "{1}"; tries before {2}, two and a half minutes after that {3}' -f $min,(Get-Text 'UpdateText'),$was,(Get-Fails))
-            # YUMRAM ended completely and started again: it tries by itself again.
-            Stop-Yum; Start-Yum; $again=Wait-For 900 { (Get-Fails) -gt $was }; Row 'U3c after a new start' $again ('YUMRAM ended and started again: tries before {0}, now {1}' -f $was,(Get-Fails))
+            # YUMRAM ended completely and started again: it tries by itself again. It looks 15 minutes after its last look at the
+            # earliest and asks itself every 5 minutes, so up to 20 minutes can pass. Run 52443154674 waited 15 and was too short.
+            Stop-Yum; Start-Yum; $sw=[Diagnostics.Stopwatch]::StartNew(); $again=Wait-For 1500 { (Get-Fails) -gt $was }; Row 'U3c after a new start' $again ('YUMRAM ended and started again: tries before {0}, now {1}, {2:N0} minutes after the new start' -f $was,(Get-Fails),$sw.Elapsed.TotalMinutes)
             if(-not (Wait-For 900 { (Get-Fails) -ge ($was+3) })){ Say ('three more tries were not seen, only {0}' -f ((Get-Fails)-$was)) }
             $was=Get-Fails; $r=Press-Id 'UpdateInstall'; $new=Wait-For 180 { (Get-Fails) -gt $was }
             Row 'U4 the button tries again' $new ('"Install and restart" {0}; a new download was tried: {1}; the message now: "{2}"' -f $r,$new,(Get-Text 'UpdateText'))
