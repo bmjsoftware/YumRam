@@ -132,5 +132,5 @@ try{
     Step-One 'W5-1'; Start-Yum; $t=Read-Now; Save-Screen '3-about-again'; Result 'W5' (Test-Line $t 'off') ('steps 1 to 3 once more: "{0}"' -f $t); Say ('no address of a server in the settings at the end: {0}' -f (Test-NoServer))
     try{ Test-WhatIsShared }catch{ Result 'S1' $false ('not followed: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen 'error-s1' }
 }catch{ Result 'WHOLE' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen 'error' }finally{ Free-File }
-$ran=@($script:Rows).Count; Result 'END' ($ran -eq 10) ('rows run / rows planned: {0} / 10' -f $ran)
+$ran=$script:Rows.Count; Result 'END' ($ran -eq 10) ('rows run / rows planned: {0} / 10' -f $ran)
 Say ('pictures: {0}, not looked at yet' -f @(Get-ChildItem $pics).Count); Stop-Yum; Finish
