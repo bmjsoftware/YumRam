@@ -86,9 +86,10 @@ try{
     Answer 'B1' ('the page said "{0}", in the file: {1}; after a restart of YUMRAM the box is {2}, in the file: {3}' -f $said,$then,(Get-Box),(Get-Saved))
 
     Set-Box 'off'; [void](Push-Apply); if((Get-Saved) -ne 'off'){ throw 'NO RESULT for D1: it could not be taken off' }
-    Stop-Yum; $size=(New-Object IO.FileInfo $cfg).Length; Start-ShortLock; Start-Yum; $held=[string]($script:Short.EndInvoke($script:ShortRun) | Select-Object -First 1); $script:Short.Dispose(); Save-Screen '4-read-once'
+    Stop-Yum; $size=(New-Object IO.FileInfo $cfg).Length; $from=@(Get-LogLines).Count; Start-ShortLock; Start-Yum; $held=[string]($script:Short.EndInvoke($script:ShortRun) | Select-Object -First 1); $script:Short.Dispose(); Save-Screen '4-read-once'
     $kept=@(Get-ChildItem -LiteralPath $dir -Filter 'config.damaged-*.json' -ErrorAction SilentlyContinue).Count
     Answer 'D1' ('file held, {0}; it was off, now it is {1} in the file; size of the file {2} before, {3} now; copies of the old file: {4}' -f $held,(Get-Saved),$size,(New-Object IO.FileInfo $cfg).Length,$kept)
+    Show-SaveLog $from   # a failed save here means: freed too late, so "kept" would not count
     Open-General; Answer 'D1' ('the box on the page: {0}' -f (Get-Box))
 }catch{ Result 'WHOLE' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen 'error' }finally{ Free-File }
 Say ('pictures: {0}, not looked at yet' -f @(Get-ChildItem $pics).Count); Stop-Yum; Finish
