@@ -68,7 +68,9 @@ if($Sums -and $Sums -cne $have){ throw 'These are not the files the build made.'
 if(-not (Test-Path -LiteralPath (Join-Path $List 'yumram-threat-db.sig'))){ throw 'The list has no signature.' }
 Say ('Machine: {0} build {1}, {2} account; list SHA-256 {3}' -f $os.Caption,$os.BuildNumber,$Account,$sha)
 
+# "next: ..." before each long step: when a machine hangs, its log ends with the step it hung in.
 try{
+    Say 'next: "never send samples"'
     # Samples are never sent from this machine: set first, read back, and go on only when Windows took it.
     function Test-NeverSend($Value){ return ("$Value" -eq '2') }
     try{ Set-MpPreference -SubmitSamplesConsent NeverSend -ErrorAction Stop }catch{ Say ('setting "never send samples": {0}' -f $_.Exception.Message) }
@@ -77,19 +79,23 @@ try{
     if(-not (Test-NeverSend $consentNow)){ Stop-Check 2 'not checked: Windows did not take "never send samples" on this machine' }
     Write-Host '::notice title=Defender on this machine::samples not sent; not equal to a home PC with Windows'' defaults'   # said with every result of this check
     # ---- the published YUMRAM, compared with its published checksum
+    Say 'next: which version is published'
     $o=Invoke-Native { gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" }; if($LASTEXITCODE){ Stop-Check 2 'the published version could not be read' }
     $rel=($o -join "`n") | ConvertFrom-Json; $a=@($rel.assets | Where-Object { [string]$_.name -match '^YUMRAM-Setup-[\d.]+\.exe$' })[0]
     if(-not $a -or [string]$a.digest -notmatch '^sha256:([0-9a-f]{64})$'){ Stop-Check 2 'no published setup with a checksum' }; $want=$Matches[1]
     # ---- Defender as on a normal PC, with its newest definitions
+    Say 'next: Defender as on a normal PC'
     Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend
     $pf=Get-MpPreference
     foreach($x in @($pf.ExclusionPath)){ if($x){ Remove-MpPreference -ExclusionPath $x } }; foreach($x in @($pf.ExclusionProcess)){ if($x){ Remove-MpPreference -ExclusionProcess $x } }; foreach($x in @($pf.ExclusionExtension)){ if($x){ Remove-MpPreference -ExclusionExtension $x } }
+    Say 'next: fetching the newest definitions'
     $fetched=$false; for($i=1;$i -le 6;$i++){ try{ Update-MpSignature -ErrorAction Stop; $fetched=$true; break }catch{ Say ('fetching the definitions, try {0}: {1}' -f $i,$_.Exception.Message); Start-Sleep 40 } }
     if(-not $fetched){ $defs=[string](Get-Mp).AntivirusSignatureVersion; Stop-Check 2 'the newest definitions could not be fetched' }
     for($i=0;$i -lt 24;$i++){ $q=Get-Mp; if($q.RealTimeProtectionEnabled -and $q.BehaviorMonitorEnabled){ break }; Start-Sleep 5 }; Start-Sleep 15
     $st=Get-Mp; $pf=Get-MpPreference; $left=@(@($pf.ExclusionPath)+@($pf.ExclusionProcess)+@($pf.ExclusionExtension) | Where-Object { $_ }).Count; $defs=[string]$st.AntivirusSignatureVersion
     $mp=Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
     # Asked again for up to 3 minutes: right after new definitions the first question can fail (run 51321709606). Without the cloud there is no result.
+    Say 'next: cloud check'
     for($i=1;$i -le 9;$i++){ $cloud=(Invoke-Native { & $mp -ValidateMapsConnection }) -join ' '; $cloudOk=($LASTEXITCODE -eq 0); if($cloudOk){ break }; Say ('cloud check, try {0}: {1}' -f $i,$cloud.Trim()); Start-Sleep 20 }
     Say ('Defender: definitions {0}, {1} day(s) old; real-time {2}; behaviour {3}; cloud check reached {4}; exclusions {5}' -f $defs,$st.AntivirusSignatureAge,$st.RealTimeProtectionEnabled,$st.BehaviorMonitorEnabled,$cloudOk,$left)
     if(-not $st.RealTimeProtectionEnabled -or $left -or -not $cloudOk -or [int]$st.AntivirusSignatureAge -gt 1){ Stop-Check 2 'Defender is not as on a normal, up-to-date PC' }
@@ -122,6 +128,7 @@ try{
 
     # ---- install and load, as this account or as a normal one
     $share=Join-Path $env:SystemDrive ('yumlist-'+[guid]::NewGuid().ToString('N').Substring(0,8)); New-Item -ItemType Directory -Path $share | Out-Null
+    Say 'next: downloading the published setup'
     $o=Invoke-Native { gh release download ([string]$rel.tag_name) --repo $env:GITHUB_REPOSITORY --dir $share --pattern ([string]$a.name) }; if($LASTEXITCODE){ Test-Reports; Stop-Check 2 'the published setup could not be downloaded' }
     $Setup=Join-Path $share ([string]$a.name); if((Get-FileHash -LiteralPath $Setup -Algorithm SHA256).Hash -ne $want){ Stop-Check 2 'the setup is not the published file' }
     Say ('YUMRAM {0}, the published setup (checksum compared)' -f $rel.tag_name); $env:GH_TOKEN=''
@@ -138,6 +145,7 @@ try{
         $o=Invoke-Native { icacls.exe $share /grant ('{0}:(OI)(CI)M' -f $name) }; if($LASTEXITCODE){ throw ($o -join ' ') }
         $p=Start-Process powershell.exe -Credential (New-Object Management.Automation.PSCredential(".\$name",$sec)) -LoadUserProfile -WorkingDirectory $share -PassThru -ArgumentList $arg
     }else{ $p=Start-Process powershell.exe -WindowStyle Hidden -WorkingDirectory $share -PassThru -ArgumentList $arg }
+    Say 'next: installing YUMRAM and loading the list, 15 minutes at most'
     $null=$p.Handle; if(-not $p.WaitForExit(900000)){ try{ $p.Kill() }catch{}; Test-Reports; Stop-Check 2 'loading did not end within 15 minutes' }
     $jf=Join-Path $share 'load.json'; if(-not (Test-Path -LiteralPath $jf)){ Test-Reports; Stop-Check 2 'the loading part gave no answer' }
     $j=[IO.File]::ReadAllText($jf) | ConvertFrom-Json
@@ -159,11 +167,14 @@ try{
     if($xsha){ $files['extensions.txt']=[BitConverter]::ToString($hash.ComputeHash([IO.File]::ReadAllBytes($xf))) }
     function Get-Gone{ @($files.Keys | Where-Object { $ok=$false; try{ $s=[IO.File]::OpenRead((Join-Path ([string]$j.Folder) $_)); try{ $ok=([BitConverter]::ToString($hash.ComputeHash($s)) -eq $files[$_]) }finally{ $s.Dispose() } }catch{}; -not $ok }) }
     $g=@(Get-Gone); Say ('{0} files in the list; not whole right after: {1} {2}' -f $files.Count,$g.Count,($g -join ', ')); Test-Reports; if($g.Count){ Stop-Check 1 'files of the list are missing or changed' }
+    Say 'next: 3 minutes of waiting, then the files again'
     Start-Sleep 180; Test-Reports; $g=@(Get-Gone); Say ('3 minutes later, not whole: {0}' -f $g.Count); if($g.Count){ Stop-Check 1 'files of the list went missing' }
-    try{ Start-MpScan -ScanType CustomScan -ScanPath ([string]$j.Folder) -ErrorAction Stop; Say 'Defender scanned the list folder' }catch{ Test-Reports; Stop-Check 2 ('Defender could not scan the folder: '+$_.Exception.Message) }
+    Say 'next: Defender scans the list folder'
+    try{ Start-MpScan -ScanType CustomScan -ScanPath ([string]$j.Folder) -ErrorAction Stop; Say 'Defender scanned the list folder; next: the files again' }catch{ Test-Reports; Stop-Check 2 ('Defender could not scan the folder: '+$_.Exception.Message) }
     Start-Sleep 45; Test-Reports; $g=@(Get-Gone); Say ('after that scan, not whole: {0}' -f $g.Count); if($g.Count){ Stop-Check 1 'files of the list went missing after the scan' }
 
     # ---- is Defender awake? The harmless antivirus test file must be reported, or "nothing reported" means nothing
+    Say 'next: the harmless test file'
     try{ Invoke-WebRequest -Uri 'https://secure.eicar.org/eicar.com' -OutFile (Join-Path $share 'eicar.com') -UseBasicParsing; [void][IO.File]::ReadAllBytes((Join-Path $share 'eicar.com')) }catch{ Say ('the test file: {0}' -f $_.Exception.Message) }
     $seen=$false; $t0=Get-Date; for($i=0;$i -lt 60 -and -not $seen;$i++){ Start-Sleep 5; Read-Reports; $seen=@($script:Reports | Where-Object { $_.Threat -match 'EICAR' }).Count -gt 0 }
     $defsEnd=[string](Get-Mp).AntivirusSignatureVersion
