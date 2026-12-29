@@ -132,7 +132,7 @@ try{
         $count=0; if(-not [int]::TryParse((Get-Text 'SumApps'),[ref]$count) -or $count -lt 1){ Not-Followed 'T1 one program' ('no program update was offered on this machine: "{0}"' -f (Get-Text 'SumApps')) } else {
             $list=Find-Id (Get-Win) 'Items'; $got=$false; $seen=0
             for($page=0; $page -lt 25 -and -not $got; $page++){
-                foreach($x in @($list.FindAll($Deep,(New-Object Windows.Automation.PropertyCondition($AE::ControlTypeProperty,[Windows.Automation.ControlType]::ListItem))))){
+                foreach($x in @($list.FindAll($Deep,$Any) | Where-Object { try{ $k=$_.Current.ControlType; $k -eq [Windows.Automation.ControlType]::ListItem -or $k -eq [Windows.Automation.ControlType]::DataItem }catch{ $false } })){   # a list with columns has data items
                     try{ ([Windows.Automation.SelectionItemPattern]$x.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select(); $seen++ }catch{ continue }
                     Start-Sleep 1; if((Get-Text 'Act') -match '^Update to '){ $got=$true; break }
                 }
@@ -152,6 +152,12 @@ try{
             Row 'U1 message' ((Get-Text 'UpdateText') -match 'It is tried again later' -and (Test-Seen 'UpdateText')) ('after three failed downloads the message can be seen: "{0}"' -f (Get-Text 'UpdateText'))
             Row 'U2 button' ((Get-Text 'UpdateInstall') -ceq 'Install and restart' -and (Test-Seen 'UpdateInstall')) (Show-Id 'UpdateInstall')
             $was=Get-Fails; Start-Sleep 600; Row 'U3 no more tries' ((Get-Fails) -eq $was) ('ten minutes later: {0} tries before, {1} now' -f $was,(Get-Fails))
+            # The message goes back to its first text at a later look for updates (about every 15 minutes), still without a try.
+            $sw=[Diagnostics.Stopwatch]::StartNew(); $back=Wait-For 1500 { (Get-Text 'UpdateText') -match 'downloads it in the background' }; $min=$sw.Elapsed.TotalMinutes+10; Start-Sleep 150
+            Row 'U3b the message later' ($back -and (Get-Fails) -eq $was) ('about {0:N0} minutes after the third failure the message reads: "{1}"; tries before {2}, two and a half minutes after that {3}' -f $min,(Get-Text 'UpdateText'),$was,(Get-Fails))
+            # YUMRAM ended completely and started again: it tries by itself again.
+            Stop-Yum; Start-Yum; $again=Wait-For 900 { (Get-Fails) -gt $was }; Row 'U3c after a new start' $again ('YUMRAM ended and started again: tries before {0}, now {1}' -f $was,(Get-Fails))
+            if(-not (Wait-For 900 { (Get-Fails) -ge ($was+3) })){ Say ('three more tries were not seen, only {0}' -f ((Get-Fails)-$was)) }
             $was=Get-Fails; $r=Press-Id 'UpdateInstall'; $new=Wait-For 180 { (Get-Fails) -gt $was }
             Row 'U4 the button tries again' $new ('"Install and restart" {0}; a new download was tried: {1}; the message now: "{2}"' -f $r,$new,(Get-Text 'UpdateText'))
             Set-Reachable $true; $r=Press-Id 'UpdateInstall'

@@ -20,7 +20,7 @@ jobs:
           - { slot: w25, os: windows-2025, part: update, tag: v5.28.9 }
           - { slot: w11, os: windows-11-arm, part: update, tag: v5.28.9 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
