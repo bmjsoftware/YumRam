@@ -9,6 +9,8 @@
 #   A3  answer: the file is free again, YUMRAM stays open for 90 seconds: is it saved by itself?
 #   A4  answer: "Apply" once more: is it saved now?
 #   B1  answer: put on, saved; taken off while the file is open; YUMRAM closed and started again: how is the box?
+#   D1  answer: the box is off and saved; YUMRAM is started while another program reads the file and lets nobody else open it, only until
+#       YUMRAM has noticed that it can't read it: are the settings still the person's, in the file and on the page, and what does YUMRAM say?
 # Answers are not passes: they say what happens. They count only when C1 to C3 are right.
 # LIMITS: a test machine, not a home PC. The other program is this test: it opens the file to read it and lets nobody replace it.
 param([Parameter(Mandatory=$true)][string]$Out,[string]$Tag='v5.29.2')
@@ -47,6 +49,12 @@ function Push-Apply{
 }
 function Block-File{ $script:Hold=New-Object IO.FileStream($cfg,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite); Say 'the settings file is open in another program now' }
 function Free-File{ if($null -ne $script:Hold){ $script:Hold.Dispose(); $script:Hold=$null; Say 'the settings file is free again' } }
+# Holds the file for itself until YUMRAM writes its note that the settings could not be read (2 minutes at most).
+function Start-ShortLock{
+    $note=Join-Path $dir 'config-reset-notice.txt'; if([IO.File]::Exists($note)){ [IO.File]::Delete($note) }
+    $script:Short=[PowerShell]::Create(); [void]$script:Short.AddScript({ param($f,$n) $h=New-Object IO.FileStream($f,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None); $w=[Diagnostics.Stopwatch]::StartNew(); $seen=$false; try{ while($w.Elapsed.TotalSeconds -lt 120){ if([IO.File]::Exists($n)){ $seen=$true; break }; [Threading.Thread]::Sleep(5) } }finally{ $h.Dispose() }; $at=$w.Elapsed.TotalSeconds; $text=''; if($seen){ [Threading.Thread]::Sleep(50); try{ $text=[IO.File]::ReadAllText($n) }catch{} }; '{0} after {1:N1} s; its note: "{2}"' -f $(if($seen){ 'freed when YUMRAM had noticed' }else{ 'YUMRAM noticed nothing' }),$at,$text }).AddArgument($cfg).AddArgument($note)
+    $script:ShortRun=$script:Short.BeginInvoke(); Start-Sleep 1; try{ [IO.File]::ReadAllText($cfg) | Out-Null; throw 'NO RESULT for D1: the file is not held' }catch [IO.IOException]{ Say 'the settings file is held by another program now' }
+}
 function Answer([string]$Id,[string]$Text){ Say ('ANSWER {0}: {1}' -f $Id,$Text) }
 function Show-SaveLog([int]$From){ $n=@(Get-LogLines | Select-Object -Skip $From | Where-Object { $_ -match 'Config save failed|Settings apply failed' }); Say ('log: {0} line(s) about a failed save{1}' -f $n.Count,$(if($n.Count){ ', the first: '+(([string]$n[0]) -replace '[A-Za-z]:\\[^''"]+','<path>') }else{ '' })) }
 try{
@@ -73,5 +81,11 @@ try{
     Set-Box 'on'; [void](Push-Apply); if((Get-Saved) -ne 'on'){ throw 'NO RESULT for B1: it could not be put on again' }
     Set-Box 'off'; Block-File; $said=Push-Apply; $then=Get-Saved; Stop-Yum; Free-File; Start-Yum; Open-General; Save-Screen '3-after-restart'
     Answer 'B1' ('the page said "{0}", in the file: {1}; after a restart of YUMRAM the box is {2}, in the file: {3}' -f $said,$then,(Get-Box),(Get-Saved))
+
+    Set-Box 'off'; [void](Push-Apply); if((Get-Saved) -ne 'off'){ throw 'NO RESULT for D1: it could not be taken off' }
+    Stop-Yum; $size=(New-Object IO.FileInfo $cfg).Length; Start-ShortLock; Start-Yum; $held=[string]($script:Short.EndInvoke($script:ShortRun) | Select-Object -First 1); $script:Short.Dispose(); Save-Screen '4-read-once'
+    $kept=@(Get-ChildItem -LiteralPath $dir -Filter 'config.damaged-*.json' -ErrorAction SilentlyContinue).Count
+    Answer 'D1' ('file held, {0}; it was off, now it is {1} in the file; size of the file {2} before, {3} now; copies of the old file: {4}' -f $held,(Get-Saved),$size,(New-Object IO.FileInfo $cfg).Length,$kept)
+    Open-General; Answer 'D1' ('the box on the page: {0}' -f (Get-Box))
 }catch{ Result 'WHOLE' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen 'error' }finally{ Free-File }
 Say ('pictures: {0}, not looked at yet' -f @(Get-ChildItem $pics).Count); Stop-Yum; Finish
