@@ -9,22 +9,25 @@
 #   W0  control: Task Manager without the rights switches on an app that starts only for this account
 #   W1  answer: Task Manager without the rights, the app for everyone
 #   W2  answer: Windows' Settings > Apps > Startup without the rights (NOT RUN when Windows doesn't open it for that account)
+#   S1  the same as W2, but the account has really signed in (a remote desktop session on the machine itself, Server only)
 #   W3  answer: Windows' Settings with the rights
 #   W4  answer: Task Manager with the rights
 # Answers are not passes. W1 counts only with W0. "On" is what Windows keeps for its own switch; nobody signs in again here.
 # LIMITS: test machines, not home PCs; a fresh second account that is started from the first one's desktop, not signed in
 # by itself; the two apps are made by this test and do nothing.
 # GitHub's machines only. Account names and profile folders are never printed.
-param([Parameter(Mandatory=$true)][string]$Out,[string]$Tag='v5.29.2',[string]$Label='')
+param([Parameter(Mandatory=$true)][string]$Out,[string]$Tag='v5.29.2',[string]$Label='',[switch]$SignedIn)
 $ErrorActionPreference='Stop'; Set-StrictMode -Version 2
-if([string]$env:GITHUB_ACTIONS -ne 'true' -or [string]$env:RUNNER_ENVIRONMENT -ne 'github-hosted'){ throw 'This runs only on a GitHub Actions machine, never on a PC (it makes an account, installs, starts and ends YUMRAM).' }
+$mark='C:\QaPerson\github-machine.txt'   # made below, only after this guard: the signed-in account has no GitHub variables
+if(-not ($SignedIn -and [IO.File]::Exists($mark)) -and ([string]$env:GITHUB_ACTIONS -ne 'true' -or [string]$env:RUNNER_ENVIRONMENT -ne 'github-hosted')){ throw 'This runs only on a GitHub Actions machine, never on a PC (it makes an account, installs, starts and ends YUMRAM).' }
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
-$script:OutFile=Join-Path $Out 'startup-switch-walk.txt'; $script:Bad=0; $script:Dir=''
+$script:OutFile=Join-Path $Out $(if($SignedIn){'signed-in.txt'}else{'startup-switch-walk.txt'}); $script:RowFile=Join-Path $Out $(if($SignedIn){'signed-in-rows.txt'}else{'rows.txt'}); $script:Bad=0; $script:Dir=''
 $who='qaperson'; $work='C:\QaPerson'; $made=$false; $everyone='QA Harbour Everyone'; $ownApp='QA Harbour Own'
 $approved='SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'; $run='SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 function Clean([string]$t){ $t=((($t -replace '\s+',' ') -replace '(?i)[a-z]:\\Users\\(?!Public)[^\\\s";]+','<profile>') -replace '\S+@\S+','[address]' -replace [regex]::Escape($who),'<the person>' -replace [regex]::Escape($env:USERNAME),'<the other account>' -replace [regex]::Escape($env:COMPUTERNAME),'<the PC>').Trim(); if($t.Length -gt 500){ $t=$t.Substring(0,500)+' (cut)' }; return $t }
 function Say([string]$t){ $l=('[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'),(Clean $t)); Write-Host $l; Add-Content -LiteralPath $script:OutFile -Value $l -Encoding UTF8 }
-function Note([string]$Step,[string]$Text){ Say ('ROW {0}: {1}' -f $Step,$Text); Write-Host ('::notice title=QA startup walk {0} {1}::{2}' -f $Label,$Step,(Clean $Text)) }
+function Keep([string]$Step,[string]$Text){ $t=((($Text -replace '\s+',' ') -replace '(?i)[a-z]:\\Users\\(?!Public)[^\\\s";]+','<profile>') -replace '\S+@\S+','[address]' -replace [regex]::Escape($who),'<the person>' -replace [regex]::Escape($env:COMPUTERNAME),'<the PC>'); if($t.Length -gt 3500){ $t=$t.Substring(0,3500)+' (cut)' }; Add-Content -LiteralPath $script:RowFile -Value ('{0}|{1}' -f $Step,$t) -Encoding UTF8 }   # the workflow shows these lines, nine a step
+function Note([string]$Step,[string]$Text){ Say ('ROW {0}: {1}' -f $Step,$Text); Keep $Step (Clean $Text) }
 function Row([string]$Step,[bool]$Ok,[string]$Text){ if(-not $Ok){ $script:Bad++ }; Note $Step ('{0}: {1}' -f $(if($Ok){'PASS'}else{'FAIL'}),$Text) }
 function Invoke-Native([scriptblock]$Call){ $e=$ErrorActionPreference; $ErrorActionPreference='Continue'; try{ return @(& $Call 2>&1 | ForEach-Object { [string]$_ }) }finally{ $ErrorActionPreference=$e } }
 
@@ -58,8 +61,9 @@ function Get-Items($Win){
     return ,$r
 }
 function Show-Items($Win,[string]$Title,[int]$Max=70){
-    $n=0; Say ('--- '+$Title); $seen=New-Object Collections.Generic.HashSet[string]
-    foreach($i in (Get-Items $Win)){ if($i.Name.Length -lt 2 -or -not $seen.Add($i.Kind+$i.Name)){ continue }; $n++; if($n -gt $Max){ Say '  (more not printed)'; break }; Say ('  {0} | {1} | enabled {2}' -f $i.Kind,$i.Name,$i.On) }
+    $all=New-Object Collections.Generic.List[string]; $n=0; Say ('--- '+$Title); $seen=New-Object Collections.Generic.HashSet[string]
+    foreach($i in (Get-Items $Win)){ if($i.Name.Length -lt 2 -or -not $seen.Add($i.Kind+$i.Name)){ continue }; $n++; if($n -gt $Max){ Say '  (more not printed)'; break }; $all.Add(('{0} "{1}"{2}' -f $i.Kind,$i.Name,$(if($i.On){''}else{' (grey)'}))); Say ('  {0} | {1} | enabled {2}' -f $i.Kind,$i.Name,$i.On) }
+    Keep ('screen, '+$Title) ($all -join '; ')
 }
 function Get-Pattern($El,$Type){ $p=$null; if($El.TryGetCurrentPattern($Type::Pattern,[ref]$p)){ return $p }; return $null }
 function Find-Id($Win,[string]$Id){ if($null -eq $Win){ return $null }; try{ return $Win.FindFirst($tree::Descendants,(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,$Id))) }catch{ return $null } }
@@ -72,7 +76,7 @@ function Test-Question{ return (@(Get-Process -Name consent -ErrorAction Silentl
 function Get-YumProcs{ $d=$script:Dir; if(-not $d){ return @() }; return @(Get-CimInstance Win32_Process | Where-Object { ([string]$_.Name -in 'powershell.exe','YUMRAM.exe') -and ([string]$_.CommandLine -like "*$d*" -or [string]$_.ExecutablePath -like "$d*") }) }
 function Stop-Yum{ foreach($q in @(Get-YumProcs)){ try{ Stop-Process -Id $q.ProcessId -Force -ErrorAction SilentlyContinue }catch{} }; for($i=0;$i -lt 20 -and @(Get-YumProcs).Count;$i++){ Start-Sleep 1 } }
 function Get-YumWin{ $ids=@(Get-YumProcs | ForEach-Object { [int]$_.ProcessId }); foreach($w in @(Get-Windows)){ try{ if(($ids -contains [int]$w.Current.ProcessId) -and [string]$w.Current.Name -match 'YUMRAM' -and $null -ne (Find-Id $w 'Startup')){ return $w } }catch{} }; return $null }
-function Save-Config{ $c=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityShareAsked=$true;CommunityShareResults=$false;StartMonitoringAutomatically=$false;CloseToBackground=$false}; [IO.File]::WriteAllText((Join-Path $script:Dir 'config.json'),($c | ConvertTo-Json),(New-Object Text.UTF8Encoding $false)) }
+function Save-Config{ $c=[ordered]@{ElevationMode='Never';UpdateCheckEnabled=$false;CommunityShareAsked=$true;CommunityShareResults=$false;StartWithWindows=$true;StartMonitoringAutomatically=$false;CloseToBackground=$false}; [IO.File]::WriteAllText((Join-Path $script:Dir 'config.json'),($c | ConvertTo-Json),(New-Object Text.UTF8Encoding $false)) }
 function Open-StartupPage{
     $sw=[Diagnostics.Stopwatch]::StartNew(); $w=$null
     while($sw.Elapsed.TotalSeconds -lt 240 -and $null -eq $w){ Start-Sleep 5; $w=Get-YumWin }
@@ -102,10 +106,14 @@ function Use-TaskManager([bool]$Person,[string]$Name){
     Get-Process -Name Taskmgr -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
     $exe=Join-Path $env:SystemRoot 'System32\Taskmgr.exe'
     if($Person){ [void](Invoke-Person $exe @('/0','/startup')) }else{ [void](Start-Process -FilePath $exe -ArgumentList '/0','/startup') }
-    $w=$null; $hit=$null; $sw=[Diagnostics.Stopwatch]::StartNew()
+    $w=$null; $hit=$null; $gone=$false; $sw=[Diagnostics.Stopwatch]::StartNew()
     while($sw.Elapsed.TotalSeconds -lt 45 -and $null -eq $hit){
         Start-Sleep 3; $ids=@(Get-Process -Name Taskmgr -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }); $w=@(Get-Windows | Where-Object { try{ $ids -contains [int]$_.Current.ProcessId }catch{ $false } } | Select-Object -First 1); $w=$(if($w.Count){$w[0]}else{$null})
-        $hit=(Get-Items $w) | Where-Object { $_.Name -like "$Name*" } | Select-Object -First 1
+        $hit=(Get-Items $w) | Where-Object { $_.Name -like "*$Name*" } | Select-Object -First 1
+        if($null -eq $hit -and $null -ne $w -and -not $gone -and $sw.Elapsed.TotalSeconds -gt 12){   # not on the page by itself: its own page button
+            $gone=$true; $nav=(Get-Items $w) | Where-Object { $_.Name -match '^Startup( apps)?$' -and $_.Kind -in 'ListItem','TabItem','Button' } | Select-Object -First 1
+            if($nav){ $np=Get-Pattern $nav.El ([Windows.Automation.SelectionItemPattern]); if($np){ $np.Select() }else{ [void](Press $nav.El) } }
+        }
     }
     if($null -eq $w){ return 'NOT RUN: no window of Task Manager' }
     if($null -eq $hit){ Show-Items $w 'Task Manager, the app was not found'; return 'NOT RUN: the app was not found in Task Manager' }
@@ -149,7 +157,32 @@ function Use-Settings([bool]$Person,[string]$Name){
     Get-Process -Name SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     return ('the switch read "{0}", {1}, then "{2}"; Windows'' question for rights was open: {3}' -f $before,$r,$after,$ask)
 }
+function Start-SignIn([string]$Plain){
+    # The account signs in on this machine itself, over remote desktop; its own start entry then runs the part above.
+    $ts='SYSTEM\CurrentControlSet\Control\Terminal Server'; $k=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($ts); try{ $k.SetValue('fDenyTSConnections',0,'DWord') }finally{ $k.Close() }
+    $k=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SOFTWARE\Policies\Microsoft\Windows\OOBE'); try{ $k.SetValue('DisablePrivacyExperience',1,'DWord') }finally{ $k.Close() }
+    $k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Terminal Server Client'); try{ $k.SetValue('AuthenticationLevelOverride',0,'DWord') }finally{ $k.Close() }
+    Start-Service TermService -ErrorAction SilentlyContinue; Add-LocalGroupMember -SID 'S-1-5-32-555' -Member $who -ErrorAction SilentlyContinue
+    [IO.File]::WriteAllText($mark,'GitHub test machine'); Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $work 'walk.ps1') -Force
+    [void](Invoke-Person $cmd @('/c',('reg add "HKCU\{0}" /v "QA Walk" /t REG_SZ /d "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\QaPerson\walk.ps1 -Out C:\QaPerson\out -SignedIn" /f' -f $run)) -Wait)
+    [void](Invoke-Native { cmdkey /generic:TERMSRV/127.0.0.2 ("/user:"+$env:COMPUTERNAME+"\"+$who) ('/pass:'+$Plain) })
+    [void](Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\mstsc.exe') -ArgumentList '/v:127.0.0.2','/w:1280','/h:900')
+    $done=Join-Path $work 'out\signed-in-done.txt'; $sw=[Diagnostics.Stopwatch]::StartNew(); $shown=$false
+    while($sw.Elapsed.TotalSeconds -lt 300 -and -not [IO.File]::Exists($done)){
+        Start-Sleep 5
+        $ids=@(Get-Process -Name mstsc,CredentialUIBroker -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+        foreach($w in @(Get-Windows)){ try{ if($ids -contains [int]$w.Current.ProcessId){ $yes=(Get-Items $w) | Where-Object { $_.Kind -eq 'Button' -and $_.Name -in 'Yes','Connect' -and $_.On } | Select-Object -First 1; if($yes){ if(-not $shown){ $shown=$true; Show-Items $w 'the remote desktop''s question' 25 }; [void](Press $yes.El) }elseif($sw.Elapsed.TotalSeconds -gt 90 -and -not $shown){ $shown=$true; Show-Items $w 'the remote desktop''s window' 25 } } }catch{} }
+    }
+    [void](Invoke-Native { cmdkey /delete:TERMSRV/127.0.0.2 }); Get-Process -Name mstsc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $rf=Join-Path $work 'out\signed-in-rows.txt'; $sess=@(Invoke-Native { query session } | Where-Object { $_ -match [regex]::Escape($who) }).Count
+    if([IO.File]::Exists($rf)){ foreach($l in [IO.File]::ReadAllLines($rf)){ $p=$l -split '\|',2; if($p.Count -eq 2){ Keep $p[0] $p[1] } } }else{ Note 'S1' ('NOT RUN: the signed-in part wrote nothing; the account had a session: {0}' -f ($sess -gt 0)) }
+}
 function Step([string]$Id,[scriptblock]$Do){ try{ Note $Id (& $Do) }catch{ Note $Id ('NOT RUN: '+$_.Exception.Message) } }
+
+if($SignedIn){   # run by the person's own sign-in; the first part reads the lines
+    try{ Start-Sleep 20; $b=Get-Everyone; $t=Use-Settings $false $everyone; Note 'S1' ('ANSWER: signed in without the rights, Settings, the app for everyone was {0}: {1}; it is {2}' -f $b,$t,(Get-Everyone)) }catch{ Note 'S1' ('NOT RUN: '+$_.Exception.Message) }
+    [IO.File]::WriteAllText((Join-Path $Out 'signed-in-done.txt'),'done'); exit 0
+}
 
 # ---- no sample goes to Microsoft (stop unless Windows says so)
 $s=-1; try{ Set-MpPreference -SubmitSamplesConsent NeverSend -ErrorAction Stop; Start-Sleep 3; $s=[int](Get-MpPreference -ErrorAction Stop).SubmitSamplesConsent }catch{}
@@ -168,7 +201,7 @@ Say ('Machine: {0} build {1}; {2}, equal to the published SHA-256; samples not s
 try{
     # ---- the account without administrator rights
     $b=New-Object byte[] 18; $rng=[Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($b); $rng.Dispose()
-    $sec=ConvertTo-SecureString -String ([Convert]::ToBase64String($b)+'aZ9!') -AsPlainText -Force; $b=$null
+    $plain=([Convert]::ToBase64String($b) -replace '[^A-Za-z0-9]','x')+'aZ9!'; $sec=ConvertTo-SecureString -String $plain -AsPlainText -Force; $b=$null
     [void](New-LocalUser -Name $who -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description 'QA test account, removed at the end of the run'); $made=$true
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $who
     $script:Cred=New-Object Management.Automation.PSCredential((".\"+$who),$sec)
@@ -188,7 +221,7 @@ try{
     $k=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($run); try{ $k.SetValue($everyone,('"{0}"' -f (Join-Path $place 'everyone.exe'))) }finally{ $k.Close() }
     [void](Invoke-Person $cmd @('/c',('reg add "HKCU\{0}" /v "{1}" /t REG_SZ /d "{2}" /f' -f $run,$ownApp,(Join-Path $place 'own.exe'))) -Wait); Set-OwnOff
     $acl=Get-Acl -LiteralPath ('Registry::HKEY_LOCAL_MACHINE\'+$approved) -ErrorAction SilentlyContinue
-    if($acl){ Say ('who may change Windows'' switch for everyone: {0}' -f (@($acl.Access | Where-Object { ([int]$_.RegistryRights -band 2) -and [string]$_.AccessControlType -eq 'Allow' } | ForEach-Object { [string]$_.IdentityReference } | Select-Object -Unique) -join ', ')) }
+    if($acl){ Note 'facts' ('EnableLUA {0}; who may change Windows'' switch for everyone: {1}' -f $lua, (@($acl.Access | Where-Object { ([int]$_.RegistryRights -band 2) -and [string]$_.AccessControlType -eq 'Allow' } | ForEach-Object { [string]$_.IdentityReference } | Select-Object -Unique) -join ', ')) }
     Say ('before: the app for everyone is {0}; the person''s own app is {1}' -f (Get-Everyone),(Get-Own))
 
     # ---- YUMRAM with administrator rights
@@ -200,6 +233,7 @@ try{
         Open-StartupPage; Say ('the app in the list: '+(Select-App $everyone)); $r=Press-Later 'with the rights, first press'; $now=Get-Everyone; $lf=Join-Path $script:Dir 'delayed-start.json'
         if([IO.File]::Exists($lf)){ $list=[IO.File]::ReadAllText($lf) }
         Row 'Y0' ($now -eq 'off' -and $list.Contains($everyone)) ('with the rights, "{0}": the app for everyone is {1}; YUMRAM''s list has it: {2}' -f $r.Label,$now,$list.Contains($everyone))
+        if($now -ne 'off'){ throw 'the first press did not switch it off' }
         [void](Select-App $everyone); $r=Press-Later 'with the rights, second press'; $now=Get-Everyone
         Row 'Y1' ($now -like 'on*') ('with the rights, "{0}": the app for everyone is {1}; the page says "{2}"' -f $r.Label,$now,$r.Said)
     }catch{ $script:Bad++; Note 'Y1' ('NOT RUN: '+$_.Exception.Message); $w=Get-YumWin; if($w){ Show-Items $w 'YUMRAM at the stop' 60 } }
@@ -229,6 +263,7 @@ try{
     try{ $t=Use-TaskManager $true $ownApp; $o=Get-Own; if($t -like 'NOT RUN*'){ $script:Bad++; Note 'W0' $t }else{ Row 'W0' ($o -eq 'on') ('Task Manager without the rights, the person''s own app: {0}; it is {1}' -f $t,$o) } }catch{ $script:Bad++; Note 'W0' ('NOT RUN: '+$_.Exception.Message) }
     Step 'W1' { Set-EveryoneOff; $t=Use-TaskManager $true $everyone; 'ANSWER: Task Manager without the rights, the app for everyone: {0}; it is {1}' -f $t,(Get-Everyone) }
     Step 'W2' { Set-EveryoneOff; $t=Use-Settings $true $everyone; 'ANSWER: Settings without the rights, the app for everyone: {0}; it is {1}' -f $t,(Get-Everyone) }
+    if([int]$os.ProductType -ne 1){ try{ Set-EveryoneOff; Start-SignIn $plain }catch{ Note 'S1' ('NOT RUN: '+$_.Exception.Message) } }
     Step 'W3' { Set-EveryoneOff; $t=Use-Settings $false $everyone; 'ANSWER: Settings with the rights, the app for everyone: {0}; it is {1}' -f $t,(Get-Everyone) }
     Step 'W4' { Set-EveryoneOff; $t=Use-TaskManager $false $everyone; 'ANSWER: Task Manager with the rights, the app for everyone: {0}; it is {1}' -f $t,(Get-Everyone) }
 }

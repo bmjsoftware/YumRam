@@ -31,6 +31,26 @@ jobs:
         run: |
           & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartupSwitchWalk.ps1 -Out "$env:RUNNER_TEMP/qa" -Label '${{ matrix.slot }}' -Tag v5.29.2
           exit $LASTEXITCODE
+      - name: Result lines, part 1
+        if: always()
+        shell: powershell
+        run: |
+          $f="$env:RUNNER_TEMP/qa/rows.txt"; if(Test-Path -LiteralPath $f){ foreach($l in @(Get-Content -LiteralPath $f -Encoding UTF8 | Select-Object -Skip 0 -First 9)){ $p=$l -split '\|',2; Write-Host ('::notice title=QA startup walk ${{ matrix.slot }} {0}::{1}' -f ($p[0] -replace '[,:]',' '),($p[1] -replace '%','%25')) } }
+      - name: Result lines, part 2
+        if: always()
+        shell: powershell
+        run: |
+          $f="$env:RUNNER_TEMP/qa/rows.txt"; if(Test-Path -LiteralPath $f){ foreach($l in @(Get-Content -LiteralPath $f -Encoding UTF8 | Select-Object -Skip 9 -First 9)){ $p=$l -split '\|',2; Write-Host ('::notice title=QA startup walk ${{ matrix.slot }} {0}::{1}' -f ($p[0] -replace '[,:]',' '),($p[1] -replace '%','%25')) } }
+      - name: Result lines, part 3
+        if: always()
+        shell: powershell
+        run: |
+          $f="$env:RUNNER_TEMP/qa/rows.txt"; if(Test-Path -LiteralPath $f){ foreach($l in @(Get-Content -LiteralPath $f -Encoding UTF8 | Select-Object -Skip 18 -First 9)){ $p=$l -split '\|',2; Write-Host ('::notice title=QA startup walk ${{ matrix.slot }} {0}::{1}' -f ($p[0] -replace '[,:]',' '),($p[1] -replace '%','%25')) } }
+      - name: Result lines, part 4
+        if: always()
+        shell: powershell
+        run: |
+          $f="$env:RUNNER_TEMP/qa/rows.txt"; if(Test-Path -LiteralPath $f){ foreach($l in @(Get-Content -LiteralPath $f -Encoding UTF8 | Select-Object -Skip 27 -First 9)){ $p=$l -split '\|',2; Write-Host ('::notice title=QA startup walk ${{ matrix.slot }} {0}::{1}' -f ($p[0] -replace '[,:]',' '),($p[1] -replace '%','%25')) } }
       - name: Keep the text results (30 days)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
