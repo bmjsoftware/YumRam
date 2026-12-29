@@ -1,0 +1,40 @@
+# YUMRAM QA (29 Dec 2026): what published versions do in a folder that carries the mark a cloud folder such as OneDrive has.
+# GitHub's machines only, read-only rights, no repository secrets, nothing published but the test logs and pictures. 2 machines.
+# There is no OneDrive on them and nothing is synced: the mark is made with Windows' own functions for such programs.
+name: qa-cloud-folder
+on:
+  workflow_dispatch:
+  push:
+    branches: [ 'qa/cloud-folder' ]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: CloudFolder ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2025, windows-2022 ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The test
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setups and their checksums
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/CloudFolder5284.ps1 -Out "$env:RUNNER_TEMP/qa"
+          exit $LASTEXITCODE
+      - name: Keep the pictures and text results (30 days)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-folder-${{ matrix.os }}
+          retention-days: 30
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/qa/pictures/*.png
+            ${{ runner.temp }}/qa/*.txt
