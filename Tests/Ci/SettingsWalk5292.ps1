@@ -5,9 +5,9 @@
 #   W1  both are switched off while another program has the settings file open: the page says it is saved. (A click on the sharing box saves at once,
 #       so the file is open before that. The boxes are switched by Windows' own way for programs, not by a mouse click.)
 #   W2  step 1: "Exit YUMRAM" from the icon next to the clock
-#   W3  steps 2 and 3: YUMRAM is opened again, "About", "ON THIS PC NOW": the line says that both are on again
+#   W3  steps 2 and 3: YUMRAM is opened again, "About", "ON THIS PC NOW": the lines say that both are on again
 #   W4  set again in Settings, "Apply", nothing in the way
-#   W5  steps 1 to 3 once more: the line says that both are off
+#   W5  steps 1 to 3 once more: the lines say that both are off
 param([Parameter(Mandatory=$true)][string]$Out,[string]$Tag='v5.29.2')
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
@@ -57,7 +57,8 @@ function Set-BothOff{
 function Read-Now{
     $b=Get-El 'About'; if(-not $b){ throw 'no "About"' }; Say ('the button reads "{0}"' -f $b.Current.Name); Invoke-El $b; Start-Sleep 6
     $h=$script:Win.FindFirst($TS::Descendants,(New-Cond $AE::NameProperty 'ON THIS PC NOW')); if(-not $h){ throw 'the page has no "ON THIS PC NOW"' }
-    $t=Wide (Get-Text 'PrivacyState'); Say ('"ON THIS PC NOW": "{0}"' -f $t); return $t
+    foreach($w in 'Privacy','ON THIS PC NOW'){ $x=$script:Win.FindFirst($TS::Descendants,(New-Cond $AE::NameProperty $w)); Say ('"{0}": {1}' -f $w,$(if(-not $x){ 'not found' }elseif($x.Current.IsOffscreen){ 'on the page, but only after scrolling down' }else{ 'on the screen without scrolling' })) }
+    $raw=Get-Text 'PrivacyState'; $t=Wide $raw; Say ('below it, {0} line(s): "{1}"' -f @($raw -split "\r?\n").Count,($raw -replace "\r?\n",' / ')); return $t
 }
 function Test-Line([string]$Text,[string]$Want){ return ($Text -match ('update checks {0}\b' -f $Want) -and $Text -match ('sharing your game results {0}\b' -f $Want)) }
 function Step-One([string]$Id){ $said=Exit-ByTray ([int[]]$script:Pids); Result $Id ($said -like 'PASS*') ('step 1: {0}' -f $said); if($said -notlike 'PASS*'){ throw 'NO RESULT: step 1 was not followed' } }
