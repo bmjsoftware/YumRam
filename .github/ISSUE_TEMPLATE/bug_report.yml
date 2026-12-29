@@ -4,7 +4,7 @@ labels: ["bug"]
 body:
   - type: markdown
     attributes:
-      value: "Thanks for helping make YUMRAM better. Please fill in what you can. Tip: **About › Report a problem** in YUMRAM fills in the version, PC details and log for you."
+      value: "Thanks for helping make YUMRAM better. Only \"What happened\" is needed. You can leave the rest empty."
   - type: markdown
     attributes:
       value: |
@@ -13,13 +13,12 @@ body:
     id: version
     attributes:
       label: "YUMRAM version"
-      description: "About page, e.g. 5.27.2"
-    validations:
-      required: true
+      description: "You can leave this empty. If you came here from \"Report a problem\", YUMRAM has filled it in."
   - type: dropdown
     id: admin
     attributes:
       label: "Administrator rights"
+      description: "You can leave this empty."
       options:
         - "Ask each time"
         - "Start without asking"
@@ -36,10 +35,10 @@ body:
     id: pc
     attributes:
       label: "Your PC"
-      description: "Windows version, CPU and RAM."
+      description: "You can leave this empty. If you came here from \"Report a problem\", YUMRAM has filled it in."
   - type: textarea
     id: log
     attributes:
       label: "Log"
-      description: "About › Log: paste the last 30 lines. Report a problem fills this in with your user name, PC name and user folder removed."
+      description: "If you opened this form yourself, please leave this empty: logs can show your name and your folders. If you came here from \"Report a problem\", YUMRAM has filled it in. It takes out your user name, PC name and user folder, but it can miss something. Please look through it before you press Create, and delete what you don't want others to see."
       render: text
