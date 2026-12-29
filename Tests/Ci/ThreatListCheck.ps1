@@ -137,6 +137,7 @@ try{
     $up=$false; for($i=0;$i -lt 40 -and -not $up;$i++){ try{ $up=(@((Invoke-RestMethod -Uri "http://localhost:$Port/list.json" -TimeoutSec 5).assets).Count -gt 0) }catch{ Start-Sleep 1 } }; if(-not $up){ Test-Reports; Stop-Check 2 'the list could not be handed out on this machine' }
     $arg=@('-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$me`"",'-Step','part','-Out',"`"$share`"",'-Setup',"`"$Setup`"",'-Port',$Port)
     if($Account -eq 'normal'){
+        Say 'next: starting it as the normal account'
         # A normal account made for this. Its password is made here, used once and never written down.
         $name='yumlist'+(Get-Random -Minimum 1000 -Maximum 9999); $rng=New-Object Security.Cryptography.RNGCryptoServiceProvider; $b=New-Object byte[] 24; $rng.GetBytes($b); $rng.Dispose()
         $sec=New-Object Security.SecureString; foreach($x in $b){ $sec.AppendChar([char](35+($x % 90))) }; foreach($c in [char[]]'Aa1!'){ $sec.AppendChar($c) }; $sec.MakeReadOnly(); $b=$null
