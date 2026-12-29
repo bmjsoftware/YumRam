@@ -29,7 +29,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}   # this run's own read-only token: fetches the published setup and its checksum
         run: |
-          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartupSwitchWalk.ps1 -Out "$env:RUNNER_TEMP/qa" -Label '${{ matrix.slot }}' -Tag v5.29.2
+          & powershell -NoProfile -ExecutionPolicy Bypass -File Tests/Ci/StartupSwitchWalk.ps1 -Out "$env:RUNNER_TEMP/qa" -Label '${{ matrix.slot }}' -Tag v5.29.2 -Short
           exit $LASTEXITCODE
       - name: Result lines, part 1
         if: always()

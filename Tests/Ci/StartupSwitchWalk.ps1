@@ -12,11 +12,14 @@
 #   S1  the same as W2, but the account has really signed in (a remote desktop session on the machine itself, Server only)
 #   W3  answer: Windows' Settings with the rights
 #   W4  answer: Task Manager with the rights
+#   S2  the same as S1 for an app that starts only for this account
+#   W5  answer: Windows' Settings, an app that starts only for the account in use and has a curly bracket in its name
+# -Short: only S2, S1, W3 and W5 (the other answers are from the second go, 38d416f).
 # Answers are not passes. W1 counts only with W0. "On" is what Windows keeps for its own switch; nobody signs in again here.
 # LIMITS: test machines, not home PCs; a fresh second account that is started from the first one's desktop, not signed in
 # by itself; the two apps are made by this test and do nothing.
 # GitHub's machines only. Account names and profile folders are never printed.
-param([Parameter(Mandatory=$true)][string]$Out,[string]$Tag='v5.29.2',[string]$Label='',[switch]$SignedIn)
+param([Parameter(Mandatory=$true)][string]$Out,[string]$Tag='v5.29.2',[string]$Label='',[switch]$SignedIn,[switch]$Short)
 $ErrorActionPreference='Stop'; Set-StrictMode -Version 2
 $mark='C:\QaPerson\github-machine.txt'   # made below, only after this guard: the signed-in account has no GitHub variables
 if(-not ($SignedIn -and [IO.File]::Exists($mark)) -and ([string]$env:GITHUB_ACTIONS -ne 'true' -or [string]$env:RUNNER_ENVIRONMENT -ne 'github-hosted')){ throw 'This runs only on a GitHub Actions machine, never on a PC (it makes an account, installs, starts and ends YUMRAM).' }
@@ -38,6 +41,8 @@ function Get-Everyone{
     if($v -isnot [byte[]]){ return 'on (no entry)' }; if($v[0] -band 1){ return 'off' }; return 'on'
 }
 function Set-EveryoneOff{ $k=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($approved); try{ $b=New-Object byte[] 12; $b[0]=3; $k.SetValue($everyone,$b,[Microsoft.Win32.RegistryValueKind]::Binary) }finally{ $k.Close() } }
+function Get-Here([string]$Name){ $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($approved); if($null -eq $k){ return "no entry" }; try{ $v=$k.GetValue($Name) }finally{ $k.Close() }; if($v -isnot [byte[]]){ return "no entry" }; if($v[0] -band 1){ return "off" }; return "on" }
+function Set-HereOff([string]$Name){ $k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($approved); try{ $b=New-Object byte[] 12; $b[0]=3; $k.SetValue($Name,$b,[Microsoft.Win32.RegistryValueKind]::Binary) }finally{ $k.Close() } }
 function Invoke-Person([string]$File,[string[]]$With,[switch]$Wait){
     $p=Start-Process -FilePath $File -ArgumentList $With -Credential $script:Cred -LoadUserProfile -WorkingDirectory $work -PassThru; $null=$p.Handle
     if($Wait -and -not $p.WaitForExit(300000)){ throw ('a program of the person did not end in 5 min: '+[IO.Path]::GetFileName($File)) }
@@ -180,7 +185,9 @@ function Start-SignIn([string]$Plain){
 function Step([string]$Id,[scriptblock]$Do){ try{ Note $Id (& $Do) }catch{ Note $Id ('NOT RUN: '+$_.Exception.Message) } }
 
 if($SignedIn){   # run by the person's own sign-in; the first part reads the lines
-    try{ Start-Sleep 20; $b=Get-Everyone; $t=Use-Settings $false $everyone; Note 'S1' ('ANSWER: signed in without the rights, Settings, the app for everyone was {0}: {1}; it is {2}' -f $b,$t,(Get-Everyone)) }catch{ Note 'S1' ('NOT RUN: '+$_.Exception.Message) }
+    Start-Sleep 20
+    try{ Set-HereOff $ownApp; $t=Use-Settings $false $ownApp; Note 'S2' ('ANSWER: signed in without the rights, Settings, the account''s own app: {0}; it is {1}' -f $t,(Get-Here $ownApp)) }catch{ Note 'S2' ('NOT RUN: '+$_.Exception.Message) }
+    try{ $b=Get-Everyone; $t=Use-Settings $false $everyone; Note 'S1' ('ANSWER: signed in without the rights, Settings, the app for everyone was {0}: {1}; it is {2}' -f $b,$t,(Get-Everyone)) }catch{ Note 'S1' ('NOT RUN: '+$_.Exception.Message) }
     [IO.File]::WriteAllText((Join-Path $Out 'signed-in-done.txt'),'done'); exit 0
 }
 
@@ -224,6 +231,7 @@ try{
     if($acl){ Note 'facts' ('EnableLUA {0}; who may change Windows'' switch for everyone: {1}' -f $lua, (@($acl.Access | Where-Object { ([int]$_.RegistryRights -band 2) -and [string]$_.AccessControlType -eq 'Allow' } | ForEach-Object { [string]$_.IdentityReference } | Select-Object -Unique) -join ', ')) }
     Say ('before: the app for everyone is {0}; the person''s own app is {1}' -f (Get-Everyone),(Get-Own))
 
+    if(-not $Short){
     # ---- YUMRAM with administrator rights
     $list=''
     try{
@@ -258,14 +266,23 @@ try{
         'ANSWER: uninstalled by the person (exit {0}, YUMRAM.exe gone: {1}): the app for everyone is {2}' -f $p.ExitCode,(-not (Test-Path -LiteralPath $y)),(Get-Everyone)
     }
 
+    }
+
     # ---- Windows' own places
     Set-OwnOff; Set-EveryoneOff
+    if(-not $Short){
     try{ $t=Use-TaskManager $true $ownApp; $o=Get-Own; if($t -like 'NOT RUN*'){ $script:Bad++; Note 'W0' $t }else{ Row 'W0' ($o -eq 'on') ('Task Manager without the rights, the person''s own app: {0}; it is {1}' -f $t,$o) } }catch{ $script:Bad++; Note 'W0' ('NOT RUN: '+$_.Exception.Message) }
     Step 'W1' { Set-EveryoneOff; $t=Use-TaskManager $true $everyone; 'ANSWER: Task Manager without the rights, the app for everyone: {0}; it is {1}' -f $t,(Get-Everyone) }
     Step 'W2' { Set-EveryoneOff; $t=Use-Settings $true $everyone; 'ANSWER: Settings without the rights, the app for everyone: {0}; it is {1}' -f $t,(Get-Everyone) }
+    }
     if([int]$os.ProductType -ne 1){ try{ Set-EveryoneOff; Start-SignIn $plain }catch{ Note 'S1' ('NOT RUN: '+$_.Exception.Message) } }
     Step 'W3' { Set-EveryoneOff; $t=Use-Settings $false $everyone; 'ANSWER: Settings with the rights, the app for everyone: {0}; it is {1}' -f $t,(Get-Everyone) }
-    Step 'W4' { Set-EveryoneOff; $t=Use-TaskManager $false $everyone; 'ANSWER: Task Manager with the rights, the app for everyone: {0}; it is {1}' -f $t,(Get-Everyone) }
+    if(-not $Short){ Step 'W4' { Set-EveryoneOff; $t=Use-TaskManager $false $everyone; 'ANSWER: Task Manager with the rights, the app for everyone: {0}; it is {1}' -f $t,(Get-Everyone) } }
+    Step 'W5' {
+        $odd='QA Harbour {1A2B} Mine'; $k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($run); try{ $k.SetValue($odd,('"{0}"' -f (Join-Path $place 'odd.exe'))) }finally{ $k.Close() }
+        Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $place 'odd.exe') -TypeDefinition ('using System.Reflection;[assembly: AssemblyTitle("'+$odd+'")][assembly: AssemblyCompany("QA")][assembly: AssemblyVersion("1.0.0.0")]public static class HOdd{public static int Main(){return 0;}}')
+        Set-HereOff $odd; $t=Use-Settings $false $odd; 'ANSWER: Settings, an own app with a curly bracket in its name: {0}; it is {1}' -f $t,(Get-Here $odd)
+    }
 }
 catch{ $script:Bad++; Note 'ERROR' $_.Exception.Message }
 finally{
