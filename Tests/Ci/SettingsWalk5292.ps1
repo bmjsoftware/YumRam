@@ -8,10 +8,13 @@
 #   W2  step 1: "Exit YUMRAM" from the icon next to the clock
 #   W3  steps 2 and 3: YUMRAM is opened again, "About", "ON THIS PC NOW": the lines say that both are on again
 #   P1  answer by the published program's own functions, called by this test: which games would it pick for sending now? One made-up game,
-#       started after the switch was set to off in W1. It is in a file of this test only; YUMRAM never sees it.
+#       started after the switch was set to off in W1. It is in a file of this test only; YUMRAM doesn't see it there.
 #   W4  set again in Settings, "Apply", nothing in the way
 #   W5  steps 1 to 3 once more: the lines say that both are off
 #   P2  control: after a save that worked, the same made-up game is not picked
+#   S1  for our page about shared results: with sharing off, the made-up game is put into YUMRAM's own list, YUMRAM is started, Settings > Privacy and data,
+#       "See what is shared...": the window shows the processor, the graphics card and the game; "Show the exact text that is sent", "Copy": the
+#       same is in the copied text. This window can only be closed; it has no way to send. A fault here doesn't touch the rows above.
 param([Parameter(Mandatory=$true)][string]$Out,[string]$Tag='v5.29.2')
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true'){ throw 'GitHub machines only.' }
@@ -71,6 +74,30 @@ function Get-Picked([datetime]$Started){
     $since=[string](Get-YumGamesShareSince); $n=@(Get-YumGameSessionsForSharing -Since $since).Count
     Say ('the published functions: games count from "{0}", games picked: {1}' -f $since,$n); return $n
 }
+# The window that shows what is shared (it hangs under YUMRAM's window or under the desktop).
+function Find-ShareWindow{
+    $c=New-Cond $AE::NameProperty 'YUMRAM - Help make games run better'
+    foreach($p in $script:Pids){ foreach($w in @($AE::RootElement.FindAll($TS::Children,(New-Cond $AE::ProcessIdProperty ([int]$p))))){ if([string]$w.Current.Name -ceq 'YUMRAM - Help make games run better'){ return $w }; $q=$w.FindFirst($TS::Descendants,$c); if($q){ return $q } } }
+    return $null
+}
+function Test-WhatIsShared{
+    if((Get-Saved 'CommunityShareResults') -ne 'off' -or -not (Test-NoServer)){ throw 'sharing is not off, or there is the address of a server' }
+    Stop-Yum
+    $one=[ordered]@{Name='QA made-up game';Started=(Get-Date).AddHours(-1).ToString('o');Minutes=30;StartAvailableGB=8;MinAvailableGB=6;TopUps=1;FreedGB=1;CpuAvg=20;CpuMax=50;GpuMax=60;PowerMode='Balanced';OnBattery=$false;CareLevel='Balanced';Local=$false}
+    [IO.File]::WriteAllText((Join-Path $dir 'game-sessions.json'),('['+($one | ConvertTo-Json -Compress)+']'))
+    Start-Yum; Invoke-El (Get-El 'Settings'); Start-Sleep 8; Open-Part 'Privacy and data' 'Game results'
+    $b=Get-El 'CommunityShareNow'; if(-not $b){ throw 'no button for what is shared' }; Say ('the button reads "{0}"' -f $b.Current.Name); Invoke-El $b; Start-Sleep 6
+    $w=Find-ShareWindow; if(-not $w){ throw 'the window did not open' }; Save-Screen '4-what-is-shared'
+    $names=@(foreach($e in @($w.FindAll($TS::Descendants,(New-Cond $AE::ControlTypeProperty $CT::Text)))){ ([string]$e.Current.Name) -replace '^: ','' }); $cpu=''; $gpu=''
+    for($i=0;$i -lt $names.Count-1;$i++){ if($names[$i] -ceq 'CPU' -and -not $cpu){ $cpu=$names[$i+1] }; if($names[$i] -ceq 'Graphics card' -and -not $gpu){ $gpu=$names[$i+1] } }
+    $game=[bool]@($names | Where-Object { $_ -like '*QA made-up game*' }).Count; Say ('the window shows: CPU "{0}", Graphics card "{1}", the game: {2}' -f $cpu,$gpu,$game)
+    $x=$w.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'ExactBox')); if(-not $x){ throw 'no "Show the exact text that is sent"' }
+    ([Windows.Automation.ExpandCollapsePattern]$x.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand(); Start-Sleep 2
+    $k=$w.FindFirst($TS::Descendants,(New-Cond $AE::AutomationIdProperty 'CopyExact')); if(-not $k){ throw 'no "Copy"' }
+    [Windows.Forms.Clipboard]::Clear(); Invoke-El $k; Start-Sleep 2; $copied=[string][Windows.Forms.Clipboard]::GetText(); Save-Screen '5-exact-text'
+    $in=($cpu -and $copied.Contains($cpu) -and $copied.Contains('QA made-up game') -and (-not $gpu -or $copied.Contains($gpu)))
+    Result 'S1' ([bool]$cpu -and [bool]$gpu -and $game -and $in) ('the window shows processor: {0}, graphics card: {1}, game: {2}; copied text: {3} characters, holds the same: {4}' -f [bool]$cpu,[bool]$gpu,$game,$copied.Length,[bool]$in)
+}
 function Test-NoServer{ $c=[IO.File]::ReadAllText($cfg) | ConvertFrom-Json; return [string]::IsNullOrWhiteSpace([string]$c.CommunityEndpoint) }
 # "About": the heading, and the line below it.
 function Read-Now{
@@ -103,6 +130,7 @@ try{
     Set-BothOff; $said=Push-Apply; Result 'W4' ($said -match 'saved' -and (Get-Saved 'UpdateCheckEnabled') -eq 'off' -and (Get-Saved 'CommunityShareResults') -eq 'off') ('set again: the page says "{0}"; in the file: update check {1}, sharing {2}' -f $said,(Get-Saved 'UpdateCheckEnabled'),(Get-Saved 'CommunityShareResults'))
     $n=Get-Picked $game; Result 'P2' ((Get-Saved 'CommunityShareResults') -eq 'off' -and $n -eq 0) ('after a save that worked: sharing is {0} in the file, games picked: {1}' -f (Get-Saved 'CommunityShareResults'),$n)
     Step-One 'W5-1'; Start-Yum; $t=Read-Now; Save-Screen '3-about-again'; Result 'W5' (Test-Line $t 'off') ('steps 1 to 3 once more: "{0}"' -f $t); Say ('no address of a server in the settings at the end: {0}' -f (Test-NoServer))
+    try{ Test-WhatIsShared }catch{ Result 'S1' $false ('not followed: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen 'error-s1' }
 }catch{ Result 'WHOLE' $false ('error: {0} (line {1})' -f $_.Exception.Message,$_.InvocationInfo.ScriptLineNumber); Save-Screen 'error' }finally{ Free-File }
-$ran=@($script:Rows).Count; Result 'END' ($ran -eq 9) ('rows run / rows planned: {0} / 9' -f $ran)
+$ran=@($script:Rows).Count; Result 'END' ($ran -eq 10) ('rows run / rows planned: {0} / 10' -f $ran)
 Say ('pictures: {0}, not looked at yet' -f @(Get-ChildItem $pics).Count); Stop-Yum; Finish
