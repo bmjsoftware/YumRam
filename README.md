@@ -106,9 +106,9 @@ This is only for you if you used the VPN in YUMRAM, removed its tunnel, have alr
    That's for the free VPN. If you used your own VPN file, the last word is different: `yum-` and then the name of your file without `.conf`, with a `-` where there's a space. Capital and small letters count. For "Office VPN.conf" it's `yum-Office-VPN`. If the name of your file is longer than 28 characters, or has anything other than letters from A to Z, numbers and spaces in it, please stop here.
 4. It should answer "OK" and how many filters it removed. Open a website to check. If it says "removed 0 filters", compare the line with the one above once more. If it's the same, please don't try other names.
 
-**If you had to stop, or websites still don't load:** open an issue here from another device. Tell us your YUMRAM version and which step you got to. Please don't post the name or the content of your VPN file.
+**If you had to stop, or websites still don't load:** open an issue here from another device. Tell us which step you got to and what you saw. Please don't post the name or the content of your VPN file.
 
-**If Windows Security stops the installation or the line:** please leave Windows Security on, don't press Allow, and don't restore anything. Tell us in an issue the name it shows, your YUMRAM version and when it happened.
+**If Windows Security stops the installation or the line:** please leave Windows Security on, don't press Allow, and don't restore anything. Tell us in an issue the name it shows and when it happened.
 
 The line starts YUMRAM's own VPN program for a moment. It removes the internet block YUMRAM made for that one tunnel, and nothing else. It doesn't connect to anything.
 
@@ -142,7 +142,7 @@ Measured on a Ryzen 7 4800H laptop: a simulated 8-thread game next to a 32-threa
   program YUMRAM cannot identify locally is sent to Bing search; up to 4 trustworthy result pages (e.g. the publisher's site) are then opened to check the answer.
 - **Update check** (every 15 minutes, can be turned off): one request to GitHub's public releases API; an update is downloaded from GitHub only when there is one.
 - **Checks for program and driver updates** (when you open the Updates or the Health check page, and by itself about every 4 hours): YUMRAM asks Windows Package Manager (winget) and Windows Update. YUMRAM 5.29.0 has no switch for this; the next version will bring one. More on our [privacy page](https://bmjsoftware.github.io/privacy.html).
-- **Community game results** ([details](Docs/COMMUNITY.md)): one switch, **Share my game results** (Settings › Privacy and data), covers how your games run and your "Measure games" results. It is **off unless you turn it on**, and you see the exact text first. After your one yes it is automatic: sent after each game YUMRAM noticed (it notices games while Automatic care is on) and each "Measure games" (at most 5 times a day; from version 5.29.1 at least 10 minutes apart and at most 20 times a day), nothing to send by hand; turning it off stops at once and drops what was not sent yet. [Every field the server keeps, in plain words](Docs/SHARED-DATA.md): your PC's model parts (CPU, graphics card, RAM size, laptop/desktop, Windows build), each game's name and how it ran - never your IP address, time of day, user name, file paths or program list. Using other people's results for your CPU needs no switch: with the update check, YUMRAM downloads a public file of game tips once a week. It sends nothing about you and does not depend on sharing.
+- **Community game results** ([details](Docs/COMMUNITY.md)): one switch, **Share my game results** (Settings › Privacy and data), covers how your games run and your "Measure games" results. It is **off unless you turn it on**, and you see the exact text first. After your one yes it is automatic: sent after each game YUMRAM noticed (it notices games while Automatic care is on) and each "Measure games" (at most 5 times a day; from version 5.29.1 at least 10 minutes apart and at most 20 times a day), nothing to send by hand; turning it off stops at once and drops what was not sent yet. [Every field the server keeps, in plain words](Docs/SHARED-DATA.md): your PC's model parts (CPU, graphics card, RAM size, laptop/desktop, Windows build), each game's name and how it ran - never your IP address itself, time of day, user name, file paths or program list. For its daily send limit the server also keeps a scrambled code made from your IP address for one to two days; until it is deleted, that code is tied to your address and is not anonymous. Using other people's results for your CPU needs no switch: with the update check, YUMRAM downloads a public file of game tips once a week. It sends nothing about you and does not depend on sharing.
 
 ## Requirements
 
@@ -197,7 +197,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE
 
 ## Status
 
-YUMRAM is **beta** software: feature-complete for everyday use and tested on real hardware. Please report anything odd with **About › Report a problem**.
+YUMRAM is **beta** software: feature-complete for everyday use and tested on real hardware. Please open an issue and tell us what you did and what happened.
 ## License
 
 YUMRAM is free software, © 2026 **BMJ Software**, released under the **GNU General Public License v3.0 or later** ([LICENSE](LICENSE)).

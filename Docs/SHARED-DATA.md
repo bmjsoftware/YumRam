@@ -154,8 +154,10 @@ not from games you own.
   possible ones.
 - **The time of day.** Each result is stored with the date only, and every deletion is set to the end of a day, so even the expiry times
   show no time of day.
-- **Your user name, PC name, e-mail or any account.** None of these is sent. A game whose name holds your user or PC
-  name is left out, and the server refuses names that look like a PC name or a user folder.
+- **Your user name, PC name, e-mail or any account.** YUMRAM doesn't send these. Only the name of a game could hold
+  your user or PC name. YUMRAM leaves out a game when it finds one of them there, but it can miss a name, or part of a
+  name, that is very short or has letters like ö or é. The server also refuses names that look like a PC name Windows
+  made up, or like a user folder.
 - **File paths, folders or your other programs.** None of these is sent; only the names of the games you played.
 - **Anything you were not shown.** The server drops every field that is not in the tables above.
 
